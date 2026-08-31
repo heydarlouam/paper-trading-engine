@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv python *)",
+      "Bash(uv sync *)",
+      "Bash(uv run *)",
+      "Bash(python -)",
+      "Bash(rm -f src/tengine/persistence/migrations/versions/*.py)",
+      "Bash(rm -f data/tengine.db)",
+      "Bash(printf '\\\\n# Claude Code local settings\\\\n.claude/settings.local.json\\\\n')",
+      "Bash(git rm *)",
+      "Bash(git add *)"
+    ]
+  }
+}

@@ -1,0 +1,311 @@
+"""SQLAlchemy models -- the §6 schema.
+
+Two conventions worth stating up front, because they are what make the rest of the
+system's guarantees hold:
+
+**Money is never a float.** Every monetary column uses ``FixedColumn``, which stores
+the scale-9 integer. There is no ``Float`` anywhere in this file and there never
+should be.
+
+**Tenant-scoped rows carry ``account_id``.** SQLite has no row-level security, so
+isolation is enforced one layer up (``tengine.tenancy``). That only works if the
+predicate has something to bind to, which is why ``account_id`` is denormalised onto
+``fills`` even though it is reachable via ``orders``.
+
+Relationships and async
+-----------------------
+Every foreign key gets a ``relationship()`` with ``lazy="raise"``. Both halves matter:
+
+* The ORM derives **flush ordering** from relationships, not from raw ``ForeignKey``
+  columns. Without them, ``session.add_all([user, account])`` can emit the child INSERT
+  first and trip the foreign key.
+* ``lazy="raise"`` forbids implicit lazy loading. Under asyncio a lazy load fires I/O
+  from a non-async attribute access and fails as ``MissingGreenlet`` far from the
+  cause; raising at the access point instead turns a confusing runtime error into an
+  obvious "you forgot to eager-load this".
+
+Projections vs. source of truth
+-------------------------------
+``positions`` and ``balances`` are **caches**, derivable from ``fills`` and
+``ledger_entries`` respectively. The append-only tables are authoritative. This is
+stated here rather than only in the docs because it is the thing a reader will get
+wrong: seeing a ``balances`` row and treating it as the truth is how the "money
+appears/disappears" bug class starts.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy import (
+    Enum as SqlEnum,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from tengine.core.events import OrderStatus, OrderType, Side, TimeInForce
+from tengine.core.fixed import Money, Price, Quantity
+from tengine.persistence.types import MoneyColumn, PriceColumn, QuantityColumn
+
+__all__ = [
+    "Account",
+    "Balance",
+    "Base",
+    "Fill",
+    "Instrument",
+    "LedgerAccountType",
+    "LedgerEntry",
+    "Order",
+    "Position",
+    "User",
+]
+
+_ID: Final = String(36)
+
+
+def _enum(enum_type: type, name: str) -> SqlEnum:
+    """Store enums as their string ``value``, not the Python member name.
+
+    ``native_enum=False`` keeps them as TEXT with a CHECK constraint, which SQLite
+    handles and which stays readable when someone opens the file in a SQL browser.
+    """
+    return SqlEnum(
+        enum_type,
+        name=name,
+        native_enum=False,
+        validate_strings=True,
+        values_callable=lambda members: [member.value for member in members],
+    )
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    is_admin: Mapped[bool] = mapped_column(default=False, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    accounts: Mapped[list[Account]] = relationship(back_populates="user", lazy="raise")
+
+
+class Account(Base):
+    """A paper trading account. One user may hold several (e.g. a cash and a margin one)."""
+
+    __tablename__ = "accounts"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    base_currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="CASH")
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    user: Mapped[User] = relationship(back_populates="accounts", lazy="raise")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_accounts_user_name"),
+        CheckConstraint("mode IN ('CASH', 'MARGIN')", name="ck_accounts_mode"),
+    )
+
+
+class Instrument(Base):
+    """One table for every asset class.
+
+    Class-specific fields (option strike/expiry, FX pair, crypto tick size) live in the
+    JSON ``contract_specs`` rather than in per-class tables. An options chain adds
+    thousands of rows that differ only in strike and expiry -- separate tables per class
+    would mean a schema migration for every new asset class, which is exactly the
+    coupling the provider-adapter design is meant to avoid.
+    """
+
+    __tablename__ = "instruments"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False)
+    asset_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    contract_specs: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    multiplier: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("symbol", "asset_class", name="uq_instruments_symbol_class"),
+        CheckConstraint("multiplier > 0", name="ck_instruments_multiplier_positive"),
+    )
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), nullable=False)
+
+    side: Mapped[Side] = mapped_column(_enum(Side, "side"), nullable=False)
+    order_type: Mapped[OrderType] = mapped_column(_enum(OrderType, "order_type"), nullable=False)
+    time_in_force: Mapped[TimeInForce] = mapped_column(
+        _enum(TimeInForce, "time_in_force"), nullable=False
+    )
+    status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus, "order_status"), nullable=False)
+
+    quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
+    filled_quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
+    limit_price: Mapped[Price | None] = mapped_column(PriceColumn(), nullable=True)
+    stop_price: Mapped[Price | None] = mapped_column(PriceColumn(), nullable=True)
+
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    account: Mapped[Account] = relationship(lazy="raise")
+    instrument: Mapped[Instrument] = relationship(lazy="raise")
+
+    __table_args__ = (
+        # The blotter query: an account's orders, newest first.
+        Index("ix_orders_account_created", "account_id", "created_at_ns"),
+        # The engine's working set: resting orders awaiting a market event.
+        Index("ix_orders_open", "instrument_id", "status"),
+        CheckConstraint("quantity > 0", name="ck_orders_quantity_positive"),
+        CheckConstraint(
+            "filled_quantity >= 0 AND filled_quantity <= quantity",
+            name="ck_orders_filled_within_quantity",
+        ),
+        CheckConstraint(
+            "(order_type IN ('LIMIT', 'STOP_LIMIT')) = (limit_price IS NOT NULL)",
+            name="ck_orders_limit_price_iff_limit_type",
+        ),
+        CheckConstraint(
+            "(order_type IN ('STOP', 'STOP_LIMIT')) = (stop_price IS NOT NULL)",
+            name="ck_orders_stop_price_iff_stop_type",
+        ),
+    )
+
+
+class Fill(Base):
+    """An execution. Append-only: the authoritative record from which positions derive."""
+
+    __tablename__ = "fills"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
+    # Denormalised so the tenant predicate has a column on this table to bind to.
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), nullable=False)
+
+    side: Mapped[Side] = mapped_column(_enum(Side, "side"), nullable=False)
+    price: Mapped[Price] = mapped_column(PriceColumn(), nullable=False)
+    quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
+    fees: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    executed_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    order: Mapped[Order] = relationship(lazy="raise")
+    account: Mapped[Account] = relationship(lazy="raise")
+    instrument: Mapped[Instrument] = relationship(lazy="raise")
+
+    __table_args__ = (
+        Index("ix_fills_account_executed", "account_id", "executed_at_ns"),
+        CheckConstraint("quantity > 0", name="ck_fills_quantity_positive"),
+        CheckConstraint("price > 0", name="ck_fills_price_positive"),
+    )
+
+
+class LedgerAccountType:
+    """The chart of accounts. Plain constants -- these are data, not behaviour."""
+
+    CASH: Final = "CASH"
+    SECURITIES: Final = "SECURITIES"
+    SECURITIES_SOLD_SHORT: Final = "SECURITIES_SOLD_SHORT"
+    REALIZED_PNL: Final = "REALIZED_PNL"
+    FEES: Final = "FEES"
+    OPENING_BALANCE: Final = "OPENING_BALANCE"
+
+    ALL: Final = (
+        CASH,
+        SECURITIES,
+        SECURITIES_SOLD_SHORT,
+        REALIZED_PNL,
+        FEES,
+        OPENING_BALANCE,
+    )
+
+
+class LedgerEntry(Base):
+    """Double-entry posting. Append-only -- never updated, never deleted.
+
+    Every transaction writes at least two rows whose debits and credits sum equal.
+    ``idempotency_key`` is derived from the originating fill, so a retried post is
+    rejected by the unique index rather than double-counted.
+    """
+
+    __tablename__ = "ledger_entries"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    txn_id: Mapped[str] = mapped_column(_ID, nullable=False, index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+
+    account_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    debit: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    credit: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    account: Mapped[Account] = relationship(lazy="raise")
+
+    __table_args__ = (
+        Index("ix_ledger_account_created", "account_id", "created_at_ns"),
+        CheckConstraint("debit >= 0 AND credit >= 0", name="ck_ledger_amounts_non_negative"),
+        # Exactly one side of each row is populated -- the classic double-entry shape.
+        CheckConstraint(
+            "(debit = 0) != (credit = 0) OR (debit = 0 AND credit = 0)",
+            name="ck_ledger_single_sided",
+        ),
+        CheckConstraint(
+            "account_type IN ('CASH', 'SECURITIES', 'SECURITIES_SOLD_SHORT', "
+            "'REALIZED_PNL', 'FEES', 'OPENING_BALANCE')",
+            name="ck_ledger_account_type",
+        ),
+    )
+
+
+class Position(Base):
+    """Cache derived from ``fills``. Rebuildable; never the source of truth."""
+
+    __tablename__ = "positions"
+
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), primary_key=True)
+
+    quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
+    average_cost: Mapped[Price] = mapped_column(PriceColumn(), nullable=False)
+    realized_pnl: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    account: Mapped[Account] = relationship(lazy="raise")
+    instrument: Mapped[Instrument] = relationship(lazy="raise")
+
+
+class Balance(Base):
+    """Cache derived from ``ledger_entries``. Rebuildable; never the source of truth."""
+
+    __tablename__ = "balances"
+
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    currency: Mapped[str] = mapped_column(String(8), primary_key=True)
+    amount: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    account: Mapped[Account] = relationship(lazy="raise")

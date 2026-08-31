@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+
+# Application data -- databases and journals are runtime state, never committed.
+data/
+*.db
+*.db-wal
+*.db-shm
+*.duckdb
+journal/
+snapshots/
+
+# Secrets. API keys for market-data providers live here and must never be committed.
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Frontend (Phase 7)
+node_modules/
+clients/web/dist/
+
+# Claude Code local settings
+.claude/settings.local.json

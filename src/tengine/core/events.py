@@ -1,0 +1,409 @@
+"""Domain events and their deterministic codec.
+
+Events are frozen, slotted dataclasses carrying **event time** (``ts_ns``, from a
+``Clock``) but *not* a sequence number. Ordering is assigned by the journal when the
+event is appended, which keeps events pure values that can be constructed and compared
+freely in tests without inventing sequence numbers.
+
+Every event class declares ``EVENT_TYPE`` and ``VERSION``. The type string is what
+lands in the journal, so renaming a Python class never breaks replay of an old journal;
+the version is bumped whenever a field's meaning changes, so a future reader can
+migrate old records instead of misreading them. This matters because the journal is
+the audit trail and is meant to be replayable for the life of the project.
+
+The codec is deliberately hand-written rather than pydantic/attrs-based for one reason:
+it must be **exactly** deterministic and must never emit a float. Money is written as
+a canonical decimal string, keys are sorted, and separators are fixed, so the same
+event sequence always produces byte-identical journal output. The replay determinism
+test depends on that.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, is_dataclass
+from enum import Enum
+from types import UnionType
+from typing import (
+    ClassVar,
+    Final,
+    NewType,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+)
+
+from tengine.core.fixed import Fixed, Money, Price, Quantity
+
+__all__ = [
+    "AccountId",
+    "Event",
+    "FillId",
+    "InstrumentId",
+    "JsonValue",
+    "MarketQuote",
+    "MarketTrade",
+    "OrderAccepted",
+    "OrderCanceled",
+    "OrderFilled",
+    "OrderId",
+    "OrderRejected",
+    "OrderStatus",
+    "OrderSubmitted",
+    "OrderType",
+    "Side",
+    "TimeInForce",
+    "decode_event",
+    "encode_event",
+    "event_class_for",
+    "register_event",
+]
+
+type JsonScalar = str | int | bool | None
+"""What a single encoded field may be. Deliberately excludes float."""
+
+type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
+"""Any JSON-representable value. Floats are excluded system-wide, on purpose."""
+
+
+AccountId = NewType("AccountId", str)
+OrderId = NewType("OrderId", str)
+FillId = NewType("FillId", str)
+InstrumentId = NewType("InstrumentId", str)
+
+
+class Side(Enum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+    @property
+    def is_buy(self) -> bool:
+        return self is Side.BUY
+
+    def opposite(self) -> Side:
+        return Side.SELL if self is Side.BUY else Side.BUY
+
+
+class OrderType(Enum):
+    MARKET = "MARKET"
+    LIMIT = "LIMIT"
+    STOP = "STOP"
+    STOP_LIMIT = "STOP_LIMIT"
+
+
+class TimeInForce(Enum):
+    DAY = "DAY"
+    GTC = "GTC"
+    IOC = "IOC"
+    FOK = "FOK"
+
+
+class OrderStatus(Enum):
+    """The OMS lifecycle. Transitions are enforced in ``tengine.oms.state_machine``."""
+
+    NEW = "NEW"
+    PENDING = "PENDING"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    FILLED = "FILLED"
+    CANCELED = "CANCELED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self in _TERMINAL_STATUSES
+
+
+_TERMINAL_STATUSES: Final = frozenset(
+    {OrderStatus.FILLED, OrderStatus.CANCELED, OrderStatus.REJECTED, OrderStatus.EXPIRED}
+)
+
+
+# --------------------------------------------------------------------------------------
+# Base
+# --------------------------------------------------------------------------------------
+
+_REGISTRY: Final[dict[str, type[Event]]] = {}
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Event:
+    """Base for all domain events.
+
+    ``ts_ns`` is event time from a ``Clock``, never a wall-clock read at construction.
+    """
+
+    EVENT_TYPE: ClassVar[str] = ""
+    VERSION: ClassVar[int] = 1
+
+    ts_ns: int
+
+
+def register_event[E: Event](cls: type[E]) -> type[E]:
+    """Register an event class for decoding. Apply *above* ``@dataclass``.
+
+    Registration is an explicit decorator rather than ``__init_subclass__`` because
+    ``@dataclass(slots=True)`` does not mutate a class -- it builds a replacement one.
+    A subclass hook therefore fires twice and captures the pre-slots class, so the
+    registry would hand back a type whose instances the codec never actually produces.
+    Decorators apply bottom-up, so this always sees the final class.
+    """
+    event_type = cls.__dict__.get("EVENT_TYPE")
+    if not event_type:
+        raise TypeError(f"{cls.__name__} must declare a non-empty EVENT_TYPE")
+    existing = _REGISTRY.get(event_type)
+    if existing is not None:
+        raise RuntimeError(
+            f"duplicate EVENT_TYPE {event_type!r}: {existing.__name__} and {cls.__name__}"
+        )
+    _REGISTRY[event_type] = cls
+    return cls
+
+
+def event_class_for(event_type: str) -> type[Event]:
+    try:
+        return _REGISTRY[event_type]
+    except KeyError:
+        raise LookupError(
+            f"unknown event type {event_type!r}; a journal written by a newer build "
+            "cannot be replayed by this one"
+        ) from None
+
+
+# --------------------------------------------------------------------------------------
+# Market data events
+# --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MarketQuote(Event):
+    """Top-of-book bid/ask. Market orders fill against these, never against last price."""
+
+    EVENT_TYPE: ClassVar[str] = "market.quote"
+
+    instrument_id: InstrumentId
+    bid: Price
+    ask: Price
+    bid_size: Quantity
+    ask_size: Quantity
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MarketTrade(Event):
+    """A print that actually happened. Limit fills require the market to trade through."""
+
+    EVENT_TYPE: ClassVar[str] = "market.trade"
+
+    instrument_id: InstrumentId
+    price: Price
+    size: Quantity
+
+
+# --------------------------------------------------------------------------------------
+# Order lifecycle events
+# --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderSubmitted(Event):
+    EVENT_TYPE: ClassVar[str] = "order.submitted"
+
+    account_id: AccountId
+    order_id: OrderId
+    instrument_id: InstrumentId
+    side: Side
+    order_type: OrderType
+    quantity: Quantity
+    time_in_force: TimeInForce
+    limit_price: Price | None = None
+    stop_price: Price | None = None
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAccepted(Event):
+    EVENT_TYPE: ClassVar[str] = "order.accepted"
+
+    account_id: AccountId
+    order_id: OrderId
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderRejected(Event):
+    EVENT_TYPE: ClassVar[str] = "order.rejected"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderFilled(Event):
+    EVENT_TYPE: ClassVar[str] = "order.filled"
+
+    account_id: AccountId
+    order_id: OrderId
+    fill_id: FillId
+    instrument_id: InstrumentId
+    side: Side
+    price: Price
+    quantity: Quantity
+    fees: Money
+    leaves_quantity: Quantity
+    """Unfilled remainder after this fill. Zero means the order is now FILLED."""
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderCanceled(Event):
+    EVENT_TYPE: ClassVar[str] = "order.canceled"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+# --------------------------------------------------------------------------------------
+# Codec
+# --------------------------------------------------------------------------------------
+
+# A field's declared type comes back from ``get_type_hints`` as an arbitrary typing
+# object, so these helpers take ``object`` and narrow at runtime. That keeps the
+# module free of explicit ``Any``, which the strict mypy profile forbids in
+# ``tengine.core`` -- the codec is the one place tempted to reach for it.
+
+_HINT_CACHE: Final[dict[type[Event], dict[str, object]]] = {}
+
+
+def _hints_for(cls: type[Event]) -> dict[str, object]:
+    cached = _HINT_CACHE.get(cls)
+    if cached is None:
+        cached = dict(get_type_hints(cls))
+        _HINT_CACHE[cls] = cached
+    return cached
+
+
+def _unwrap_optional(hint: object) -> tuple[object, bool]:
+    """Reduce ``X | None`` to ``(X, True)``; anything else to ``(hint, False)``."""
+    origin = get_origin(hint)
+    if origin is Union or origin is UnionType:
+        args = [arg for arg in get_args(hint) if arg is not type(None)]
+        if len(args) == 1:
+            return args[0], True
+    return hint, False
+
+
+def _resolve(hint: object) -> object:
+    """Strip NewType wrappers down to their runtime supertype."""
+    while hasattr(hint, "__supertype__"):
+        hint = hint.__supertype__
+    return hint
+
+
+def _encode_value(value: object) -> JsonScalar:
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, Fixed):
+        # Canonical decimal text. Never a float -- JSON floats would reintroduce
+        # exactly the precision loss this system is built to avoid.
+        return str(value)
+    if isinstance(value, Enum):
+        encoded = value.value
+        if not isinstance(encoded, str | int):
+            raise TypeError(f"enum {value!r} has a non-serializable value")
+        return encoded
+    if isinstance(value, int | str):
+        return value
+    raise TypeError(f"no encoding defined for {type(value).__name__}")
+
+
+def _decode_value(hint: object, raw: JsonValue) -> object:
+    inner, optional = _unwrap_optional(hint)
+    if raw is None:
+        if not optional:
+            raise ValueError(f"got null for non-optional field of type {hint}")
+        return None
+
+    target = _resolve(inner)
+
+    if isinstance(target, type):
+        if issubclass(target, Fixed):
+            if not isinstance(raw, str):
+                raise TypeError(f"expected a decimal string for {target.__name__}, got {raw!r}")
+            return target.parse(raw)
+        if issubclass(target, Enum):
+            return target(raw)
+        if target is bool:
+            if not isinstance(raw, bool):
+                raise TypeError(f"expected bool, got {raw!r}")
+            return raw
+        if target is int:
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                raise TypeError(f"expected int, got {raw!r}")
+            return raw
+        if target is str:
+            if not isinstance(raw, str):
+                raise TypeError(f"expected str, got {raw!r}")
+            return raw
+
+    raise TypeError(f"no decoder defined for {hint}")
+
+
+def encode_event(event: Event) -> dict[str, JsonValue]:
+    """Encode to a JSON-safe dict. Money becomes a string; no floats are ever emitted."""
+    if not is_dataclass(event):
+        raise TypeError(f"{type(event).__name__} is not a dataclass event")
+    if not type(event).EVENT_TYPE:
+        raise TypeError(f"{type(event).__name__} does not declare an EVENT_TYPE")
+
+    payload: dict[str, JsonValue] = {
+        field.name: _encode_value(getattr(event, field.name)) for field in fields(event)
+    }
+
+    return {
+        "event_type": type(event).EVENT_TYPE,
+        "version": type(event).VERSION,
+        "payload": payload,
+    }
+
+
+def decode_event(record: Mapping[str, JsonValue]) -> Event:
+    """Rebuild an event from its encoded form, validating the version."""
+    try:
+        event_type = record["event_type"]
+        version = record["version"]
+        payload = record["payload"]
+    except KeyError as exc:
+        raise ValueError(f"malformed event record, missing {exc}") from None
+
+    if not isinstance(event_type, str):
+        raise ValueError(f"event_type must be a string, got {event_type!r}")
+    if not isinstance(payload, dict):
+        raise ValueError(f"payload must be an object, got {type(payload).__name__}")
+
+    cls = event_class_for(event_type)
+    if version != cls.VERSION:
+        raise ValueError(
+            f"{event_type} record is version {version} but this build reads version "
+            f"{cls.VERSION}; a migration is needed before this journal can be replayed"
+        )
+
+    hints = _hints_for(cls)
+    kwargs = {
+        field.name: _decode_value(hints[field.name], payload.get(field.name))
+        for field in fields(cls)
+    }
+    # Field names and types are validated above; mypy cannot follow the reflection.
+    return cls(**kwargs)  # type: ignore[arg-type]
+
+
+def dumps_canonical(obj: Mapping[str, JsonValue]) -> str:
+    """Deterministic JSON: sorted keys, fixed separators, no NaN, no stray whitespace."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)

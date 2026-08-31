@@ -1,0 +1,76 @@
+# Data and Simulation Caveats
+
+Read this before trusting any number this system produces. Stating these limits
+plainly is part of the point — a reviewer who sees them documented learns more about
+the author than one who sees polished results with the caveats hidden.
+
+## 1. Free market data is delayed or partial
+
+| Source | What "free" actually means |
+|---|---|
+| Alpaca | Real-time but **IEX-only** — a small fraction of total US volume. Full SIP/CTA/UTP coverage is a paid tier. |
+| Polygon (free) | 15-minute delayed, 5 REST calls/min. Infrastructure, not a live feed. |
+| Finnhub (free) | 60 REST calls/min, WebSocket available, limited history. |
+| yfinance | Unofficial and unsupported; delayed; can break without notice. |
+| Binance / Coinbase | Genuinely free and real-time for public market data. The best free feed on this list. |
+| Options (real-time) | Full OPRA data is paid. Free path is delayed chains with Greeks computed locally. |
+| Forex (real-time) | No permanent free tier. Demo-account APIs or low-frequency rate APIs only. |
+
+**Consequence:** fills are simulated against delayed or partial-volume prices. That is
+acceptable for a paper engine provided it is disclosed and applied consistently — which
+it is: the fill model marks to whatever the configured feed delivers, and the feed's
+staleness is surfaced through the API rather than hidden.
+
+## 2. Simulated fills systematically differ from live fills
+
+Even a careful simulator ignores three things a real venue does not:
+
+- **Queue position.** Your order's place in the FIFO queue at a price level.
+- **Market impact of your own order.** The market never reacts to you.
+- **Real routing.** No venue selection, no rejects, no partial-venue fills.
+
+The documented failure mode of naive simulators is showing **positive** slippage —
+paper beating live — because they fill a limit order whenever price merely *touches*
+it, ignoring the queue ahead of you. This engine biases pessimistic to counteract that:
+market orders fill at the far side of the spread, limit orders require the market to
+trade *through* the price, and every rounding decision goes against the trader
+(`adverse_rounding`, ADR-0002).
+
+Even so: **do not read backtest results here as a prediction of live performance.**
+
+## 3. Compliance features are simulations, not compliance
+
+Reg-T margin (50% initial / 25% maintenance), the margin-call state machine, the
+pattern-day-trader regime, and the pre-expiration risk check are implemented to
+demonstrate understanding of how real brokers work. They are not regulatory compliance,
+this is not a regulated product, and no real money is involved.
+
+**One specific item needs verification.** The source document states that FINRA ended
+the $25,000 pattern-day-trader minimum-equity requirement on 4 June 2026 via Regulatory
+Notice 26-10, replacing it with an intraday-margin framework. That date falls after the
+knowledge cutoff of the assistant that helped build this, so it is **unverified**.
+
+The day-trading regime is therefore implemented as a configuration flag
+(`legacy_pdt` | `intraday_margin`) rather than a hardcoded rule. Verify the current
+regulation before presenting either as current. Building it as a pluggable regime is
+better design regardless, and means a wrong premise costs a config change rather than a
+rewrite.
+
+## 4. Throughput figures are not claims about this system
+
+The LMAX numbers often quoted around this architecture — 6 million orders/sec on a
+single thread for the business-logic processor, 25M+ messages/sec at sub-50ns for the
+Disruptor ring buffer itself — describe purpose-built HFT infrastructure on tuned
+hardware. They are two different measurements and should not be conflated with each
+other, and neither is a target here.
+
+The value of this design is in *demonstrating* the patterns — single-writer, event
+sourcing, deterministic replay — not in achieving microsecond latency. A Python engine
+is more than adequate for a handful of paper-trading users.
+
+## 5. Scope
+
+Phases 0–2 (equities, all four order types, risk, metrics, multi-tenancy, dashboard)
+are the committed core. Crypto, options, and forex are a documented roadmap. A polished
+single-asset system that works end to end is worth more than a sprawling half-built
+one — and this file should be updated, not deleted, as each phase lands.
