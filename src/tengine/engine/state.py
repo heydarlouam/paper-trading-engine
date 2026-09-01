@@ -34,9 +34,9 @@ Deliberate simplifications, each pessimistic
 * **IOC and FOK get exactly one attempt** -- the next market event after submission --
   and are cancelled immediately after it. In a discrete-event simulator "immediately"
   can only mean "at the next observation of the market".
-* **Fees are zero here.** Fee schedules belong to the ledger (Phase 2); leaving the
-  field on ``OrderFilled`` and filling it with zero keeps the event shape stable when
-  they arrive.
+* **Fees default to zero**, via ``ZeroFees``. That is the realistic number for
+  commission-free US equities rather than a simplification; options and crypto pass a
+  different ``FeeModel``. See ``tengine.engine.fees``.
 """
 
 from __future__ import annotations
@@ -65,8 +65,9 @@ from tengine.core.events import (
     Side,
     TimeInForce,
 )
-from tengine.core.fixed import Money, Price, Quantity
+from tengine.core.fixed import Price, Quantity
 from tengine.engine.book import OrderBook
+from tengine.engine.fees import FeeModel, ZeroFees
 from tengine.engine.fills import FillModel, MatchResult, QuoteDrivenFillModel
 from tengine.marketdata.canonical import MarketEvent
 from tengine.oms.order import Order
@@ -79,12 +80,25 @@ _ONE_SHOT_TIF = frozenset({TimeInForce.IOC, TimeInForce.FOK})
 class EngineState:
     """All engine state for every instrument and account. Single-writer, no I/O."""
 
-    __slots__ = ("_arrival_seq", "_books", "_fill_seq", "_last_quote", "_seen", "fill_model")
+    __slots__ = (
+        "_arrival_seq",
+        "_books",
+        "_fill_seq",
+        "_last_quote",
+        "_seen",
+        "fee_model",
+        "fill_model",
+    )
 
-    def __init__(self, fill_model: FillModel | None = None) -> None:
+    def __init__(
+        self,
+        fill_model: FillModel | None = None,
+        fee_model: FeeModel | None = None,
+    ) -> None:
         self.fill_model: FillModel = (
             fill_model if fill_model is not None else QuoteDrivenFillModel()
         )
+        self.fee_model: FeeModel = fee_model if fee_model is not None else ZeroFees()
         self._books: dict[InstrumentId, OrderBook] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}
         self._seen: dict[OrderId, InstrumentId] = {}
@@ -286,7 +300,11 @@ class EngineState:
                     side=order.side,
                     price=fill.price,
                     quantity=fill.quantity,
-                    fees=Money.zero(),
+                    fees=self.fee_model.compute(
+                        side=order.side,
+                        price=fill.price,
+                        quantity=fill.quantity,
+                    ),
                     leaves_quantity=filled.leaves_quantity,
                 )
             )

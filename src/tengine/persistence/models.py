@@ -53,6 +53,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from tengine.core.events import OrderStatus, OrderType, Side, TimeInForce
 from tengine.core.fixed import Money, Price, Quantity
+from tengine.ledger.accounts import LedgerAccount
 from tengine.persistence.types import MoneyColumn, PriceColumn, QuantityColumn
 
 __all__ = [
@@ -61,7 +62,6 @@ __all__ = [
     "Base",
     "Fill",
     "Instrument",
-    "LedgerAccountType",
     "LedgerEntry",
     "Order",
     "Position",
@@ -221,24 +221,14 @@ class Fill(Base):
     )
 
 
-class LedgerAccountType:
-    """The chart of accounts. Plain constants -- these are data, not behaviour."""
+_LEDGER_ACCOUNTS: Final = tuple(account.value for account in LedgerAccount)
+"""The chart of accounts, taken from the domain enum rather than restated here.
 
-    CASH: Final = "CASH"
-    SECURITIES: Final = "SECURITIES"
-    SECURITIES_SOLD_SHORT: Final = "SECURITIES_SOLD_SHORT"
-    REALIZED_PNL: Final = "REALIZED_PNL"
-    FEES: Final = "FEES"
-    OPENING_BALANCE: Final = "OPENING_BALANCE"
-
-    ALL: Final = (
-        CASH,
-        SECURITIES,
-        SECURITIES_SOLD_SHORT,
-        REALIZED_PNL,
-        FEES,
-        OPENING_BALANCE,
-    )
+Phase 0 duplicated these as string constants in this file. Phase 2 introduced
+``tengine.ledger.accounts.LedgerAccount``, which carries the normal-balance rules as
+well as the names, so this is now derived from it -- a chart of accounts defined in two
+places is one that will eventually disagree with itself.
+"""
 
 
 class LedgerEntry(Base):
@@ -274,8 +264,7 @@ class LedgerEntry(Base):
             name="ck_ledger_single_sided",
         ),
         CheckConstraint(
-            "account_type IN ('CASH', 'SECURITIES', 'SECURITIES_SOLD_SHORT', "
-            "'REALIZED_PNL', 'FEES', 'OPENING_BALANCE')",
+            "account_type IN (" + ", ".join(f"'{name}'" for name in _LEDGER_ACCOUNTS) + ")",
             name="ck_ledger_account_type",
         ),
     )
@@ -290,7 +279,14 @@ class Position(Base):
     instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), primary_key=True)
 
     quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
-    average_cost: Mapped[Price] = mapped_column(PriceColumn(), nullable=False)
+    cost_basis: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    """Total cost of the units held, not an average price.
+
+    Phase 2 stores the total because an average price multiplied back out does not
+    reproduce the cash that moved -- see ``tengine.portfolio.positions``. The average is
+    derived for display.
+    """
+
     realized_pnl: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
     updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
 

@@ -41,6 +41,7 @@ __all__ = [
     "AccountId",
     "Event",
     "FillId",
+    "FundsDeposited",
     "InstrumentId",
     "JsonValue",
     "MarketQuote",
@@ -312,6 +313,29 @@ class OrderTriggered(Event):
     order_id: OrderId
     trigger_price: Price
     """The market price that crossed the stop, not the stop price itself."""
+
+
+# --------------------------------------------------------------------------------------
+# Funding
+# --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FundsDeposited(Event):
+    """Cash paid into an account.
+
+    Every account needs an opening balance before it can trade, and money must enter
+    the books through an event like every other value: a balance that appeared without
+    a posting behind it would break the audit trail on its very first row.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "funds.deposited"
+
+    account_id: AccountId
+    amount: Money
+    reference: str
+    """Why the money arrived -- an opening grant, a top-up. Carried into the posting memo."""
 
 
 # --------------------------------------------------------------------------------------

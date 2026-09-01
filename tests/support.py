@@ -12,10 +12,13 @@ from __future__ import annotations
 from tengine.core.events import (
     AccountId,
     Event,
+    FillId,
+    FundsDeposited,
     InstrumentId,
     MarketQuote,
     MarketTrade,
     OrderCancelRequested,
+    OrderFilled,
     OrderId,
     OrderStatus,
     OrderSubmitted,
@@ -25,7 +28,7 @@ from tengine.core.events import (
     encode_event,
 )
 from tengine.core.events import dumps_canonical as _dumps
-from tengine.core.fixed import Price, Quantity
+from tengine.core.fixed import Money, Price, Quantity
 from tengine.oms.order import Order
 
 AAPL = InstrumentId("AAPL")
@@ -141,3 +144,50 @@ def order(
 def canonical(events: list[Event]) -> list[str]:
     """Encode events to canonical JSON lines, for exact-match comparison."""
     return [_dumps(encode_event(event)) for event in events]
+
+
+def fill(
+    fill_id: str,
+    side: Side,
+    quantity: int,
+    price: str,
+    *,
+    fees: str = "0",
+    ts_ns: int = 1_000,
+    account: AccountId = ALICE,
+    instrument: InstrumentId = AAPL,
+    order_id: str | None = None,
+    leaves: int = 0,
+) -> OrderFilled:
+    """An execution, built directly rather than driven through the engine.
+
+    The ledger consumes fills, so its tests are clearer stating the execution outright
+    than arranging the quotes that would have produced it.
+    """
+    return OrderFilled(
+        ts_ns=ts_ns,
+        account_id=account,
+        order_id=OrderId(order_id or f"order-{fill_id}"),
+        fill_id=FillId(fill_id),
+        instrument_id=instrument,
+        side=side,
+        price=Price.parse(price),
+        quantity=Quantity.from_int(quantity),
+        fees=Money.parse(fees),
+        leaves_quantity=Quantity.from_int(leaves),
+    )
+
+
+def deposit(
+    amount: str,
+    *,
+    ts_ns: int = 1,
+    account: AccountId = ALICE,
+    reference: str = "opening",
+) -> FundsDeposited:
+    return FundsDeposited(
+        ts_ns=ts_ns,
+        account_id=account,
+        amount=Money.parse(amount),
+        reference=reference,
+    )

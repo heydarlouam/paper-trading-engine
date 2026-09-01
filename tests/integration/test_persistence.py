@@ -13,11 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tengine.core.events import OrderStatus, OrderType, Side, TimeInForce
 from tengine.core.fixed import Money, Price, Quantity
+from tengine.ledger.accounts import LedgerAccount
 from tengine.persistence.models import (
     Account,
     Fill,
     Instrument,
-    LedgerAccountType,
     LedgerEntry,
     Order,
     User,
@@ -252,7 +252,7 @@ class TestSchemaConstraints:
                     id="l1",
                     txn_id="t1",
                     account_id="a1",
-                    account_type=LedgerAccountType.CASH,
+                    account_type=LedgerAccount.CASH.value,
                     debit=Money.from_int(100),
                     credit=Money.zero(),
                     idempotency_key="fill:f1:cash",
@@ -267,7 +267,7 @@ class TestSchemaConstraints:
                         id="l2",
                         txn_id="t2",
                         account_id="a1",
-                        account_type=LedgerAccountType.CASH,
+                        account_type=LedgerAccount.CASH.value,
                         debit=Money.from_int(100),
                         credit=Money.zero(),
                         idempotency_key="fill:f1:cash",

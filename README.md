@@ -7,7 +7,7 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 
 ## Status
 
-**Phase 1 complete** — the deterministic fill engine. See
+**Phase 2 complete** — the deterministic fill engine and the books behind it. See
 [docs/architecture.md](docs/architecture.md) for the design and
 [docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
@@ -15,7 +15,7 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 |---|---|---|
 | 0 | Fixed-point money, clocks, events, bus, journal, SQLite + migrations, CI | ✅ Done |
 | 1 | Order book, fill models, OMS state machine, synthetic feed | ✅ Done |
-| 2 | Double-entry ledger, positions, PnL | |
+| 2 | Double-entry ledger, positions, PnL | ✅ Done |
 | 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | |
 | 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | |
 | 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | |
@@ -78,6 +78,21 @@ that review is the whole value of the suite:
 uv run python -m tests.golden.regenerate
 ```
 
+## The books balance, and that is tested rather than asserted
+
+Fills post to a real double-entry ledger. Every transaction balances *by construction* —
+an unbalanced one cannot be built — entries are append-only, balances are a cache that
+can be recomputed and compared, and each posting carries an idempotency key derived from
+its fill so a replay after a crash is a no-op rather than a doubling.
+
+The Hypothesis suite in `tests/property/` checks several figures by two independent
+routes: realised PnL from postings against realised PnL from cost basis, cash from the
+ledger against cash recomputed from the fills, and equity as `cash + market value`
+against `deposits + realised − fees + unrealised`. Those assert exact equality, not a
+tolerance — see [ADR-0008](docs/decisions/ADR-0008-double-entry-ledger.md) for why
+positions store total cost rather than an average price, which is what makes exactness
+possible.
+
 ## Design decisions
 
 | ADR | Decision |
@@ -89,6 +104,7 @@ uv run python -m tests.golden.regenerate
 | [0005](docs/decisions/ADR-0005-in-process-bus.md) | In-process bus; durability from the event journal |
 | [0006](docs/decisions/ADR-0006-replay-first-market-data.md) | Replay-first market data, live adapters behind one interface |
 | [0007](docs/decisions/ADR-0007-pessimistic-fill-semantics.md) | Fills biased against the trader wherever the honest answer is ambiguous |
+| [0008](docs/decisions/ADR-0008-double-entry-ledger.md) | Real double-entry bookkeeping; positions store total cost, not average price |
 
 ## Honest limitations
 

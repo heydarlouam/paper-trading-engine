@@ -27,8 +27,22 @@ import tengine
 
 SOURCE_ROOT = Path(tengine.__file__).parent
 
-MONEY_PATH = ("engine", "ledger", "risk")
-"""Packages where a float is never acceptable. Extended as later phases add them."""
+MONEY_PATH = ("engine", "ledger", "portfolio", "risk")
+"""Packages where a float is never acceptable. Extended as later phases add them.
+
+The spec named engine/ledger/risk. ``portfolio`` is added because it computes average
+cost and realised PnL, which is money arithmetic by any definition -- the original list
+was written before the package existed.
+"""
+
+PURE_CORE = ("engine", "ledger", "portfolio")
+"""Packages that must stay synchronous and free of I/O.
+
+The engine is the one the spec calls out, but the ledger and portfolio are projections
+with exactly the same property: pure functions of the event sequence, rebuilt by
+replay. Persistence happens in a layer above them, and letting I/O leak in here would
+cost the replayability that makes the books auditable.
+"""
 
 
 def python_files(*packages: str) -> list[Path]:
@@ -106,7 +120,7 @@ class TestTheEngineCoreIsSynchronous:
     interleaving, and the resulting bugs appear only under concurrent load.
     """
 
-    @pytest.mark.parametrize("path", python_files("engine"), ids=relative)
+    @pytest.mark.parametrize("path", python_files(*PURE_CORE), ids=relative)
     def test_no_async_definitions(self, path: Path) -> None:
         offenders = [
             f"{node.name} (line {node.lineno})"
@@ -118,7 +132,7 @@ class TestTheEngineCoreIsSynchronous:
             f"synchronous; async belongs in the shell around it."
         )
 
-    @pytest.mark.parametrize("path", python_files("engine"), ids=relative)
+    @pytest.mark.parametrize("path", python_files(*PURE_CORE), ids=relative)
     def test_no_awaits_or_async_control_flow(self, path: Path) -> None:
         offenders = [
             node.lineno
@@ -131,7 +145,7 @@ class TestTheEngineCoreIsSynchronous:
             f"gets in."
         )
 
-    @pytest.mark.parametrize("path", python_files("engine"), ids=relative)
+    @pytest.mark.parametrize("path", python_files(*PURE_CORE), ids=relative)
     def test_no_io_or_concurrency_imports(self, path: Path) -> None:
         """The core does no I/O, so importing the machinery for it is a warning sign."""
         forbidden = {"asyncio", "sqlite3", "socket", "threading", "requests", "httpx"}
@@ -162,7 +176,11 @@ class TestTheClockIsInjected:
 
     @pytest.mark.parametrize(
         "path",
-        [p for p in python_files("engine", "oms", "marketdata", "core") if p.name != "clock.py"],
+        [
+            p
+            for p in python_files("engine", "oms", "marketdata", "core", "ledger", "portfolio")
+            if p.name != "clock.py"
+        ],
         ids=relative,
     )
     def test_no_wall_clock_reads(self, path: Path) -> None:
