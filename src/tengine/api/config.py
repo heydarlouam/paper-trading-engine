@@ -1,0 +1,106 @@
+"""Runtime configuration, read from the environment.
+
+The secret key deserves a note. There is no hardcoded default, and the fallback is a
+**random key generated at startup** rather than a fixed development one. A fixed
+default is the more convenient choice and the reason so many deployments ship with a
+signing key that is public knowledge: it works, nothing warns you, and the failure is
+invisible until someone forges a token.
+
+Generating a random one instead makes forgetting loud in exactly the right way --
+tokens stop working across restarts, which is annoying in development and impossible to
+miss before deployment, while never being *insecure*.
+"""
+
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass, field
+from pathlib import Path
+
+__all__ = ["Settings"]
+
+_DEFAULT_DB = Path("data") / "tengine.db"
+_DEFAULT_JOURNAL = Path("data") / "journal" / "events.jsonl"
+_MIN_SECRET_BYTES = 32
+
+
+def _env(name: str, default: str) -> str:
+    return os.environ.get(f"TENGINE_{name}", default)
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(f"TENGINE_{name}")
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except ValueError as error:
+        raise ValueError(f"TENGINE_{name} must be an integer, got {raw!r}") from error
+
+
+def _secret() -> str:
+    configured = os.environ.get("TENGINE_SECRET_KEY")
+    if configured:
+        return configured
+    # Ephemeral: every restart invalidates existing tokens. Loud, but never insecure.
+    return secrets.token_urlsafe(48)
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Everything the app needs to start."""
+
+    secret_key: str = field(default_factory=_secret)
+    algorithm: str = "HS256"
+
+    access_token_minutes: int = field(default_factory=lambda: _env_int("ACCESS_TOKEN_MINUTES", 30))
+    refresh_token_days: int = field(default_factory=lambda: _env_int("REFRESH_TOKEN_DAYS", 14))
+
+    database_path: Path = field(default_factory=lambda: Path(_env("DATABASE", str(_DEFAULT_DB))))
+    journal_path: Path = field(default_factory=lambda: Path(_env("JOURNAL", str(_DEFAULT_JOURNAL))))
+
+    seed_deposit: str = field(default_factory=lambda: _env("SEED_DEPOSIT", "100000"))
+    """Opening balance granted to a newly registered account, in base currency units."""
+
+    symbols: tuple[str, ...] = ("AAPL", "MSFT", "NVDA", "SPY", "BTC-USD")
+    """The instrument universe. Phase 5 replaces this with a real provider listing."""
+
+    quotes_require_admin: bool = field(
+        default_factory=lambda: _env("QUOTES_REQUIRE_ADMIN", "0") == "1"
+    )
+    """Whether hand-injected quotes are admin-only.
+
+    Off by default so the local demo is usable by anyone who registers. On a shared
+    deployment it should be on: an injected quote moves the market for every account,
+    so it lets one user fill another user's resting orders."""
+
+    synthetic_feed: bool = field(default_factory=lambda: _env("SYNTHETIC_FEED", "0") == "1")
+    """Whether to run the background synthetic market. Off in tests, which need to
+    control every market event themselves for determinism."""
+
+    feed_interval_seconds: float = 1.0
+
+    def __post_init__(self) -> None:
+        # RFC 7518 §3.2 puts the floor for HS256 at the hash output size. PyJWT only
+        # warns below it; a warning about a weak signing key is the kind of thing that
+        # scrolls past in a startup log, so this refuses to start instead.
+        if len(self.secret_key.encode()) < _MIN_SECRET_BYTES:
+            raise ValueError(
+                f"TENGINE_SECRET_KEY must be at least {_MIN_SECRET_BYTES} bytes for "
+                f"{self.algorithm} (RFC 7518 §3.2); got {len(self.secret_key.encode())}. "
+                f'Generate one with: python -c "import secrets; '
+                f'print(secrets.token_urlsafe(48))"'
+            )
+        if self.access_token_minutes < 1 or self.refresh_token_days < 1:
+            raise ValueError("token lifetimes must be at least one unit")
+
+    @property
+    def secret_is_ephemeral(self) -> bool:
+        """Whether the deployment left the signing key unconfigured.
+
+        Reports on the *environment*, not on this object, so it is also true when a key
+        is passed explicitly in a test. That is the intended reading: the warning is
+        about deployment configuration, and a test process has no deployment.
+        """
+        return not os.environ.get("TENGINE_SECRET_KEY")

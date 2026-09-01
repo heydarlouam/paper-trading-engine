@@ -1,0 +1,47 @@
+# Multi-stage so the runtime image carries no build tooling.
+FROM python:3.12-slim AS build
+
+# uv installs from the lockfile, so an image build resolves to exactly the versions CI
+# tested. Copying it from the official image avoids a curl-into-shell step.
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+
+# Dependencies first, in their own layer: they change far less often than the source,
+# so editing a Python file does not reinstall the world.
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-install-project --no-dev
+
+COPY src/ ./src/
+COPY alembic.ini ./
+RUN uv sync --frozen --no-dev
+
+
+FROM python:3.12-slim AS runtime
+
+# Unprivileged: nothing here needs root, and the data volume is chowned to this user.
+RUN useradd --create-home --uid 10001 tengine
+WORKDIR /app
+
+COPY --from=build --chown=tengine:tengine /app /app
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    TENGINE_DATABASE=/data/tengine.db \
+    TENGINE_JOURNAL=/data/journal/events.jsonl
+
+# The journal and the database are the entire persistent state. Two files on a volume,
+# which is what makes the embedded-storage choice (ADR-0001) cheap to deploy.
+RUN mkdir -p /data/journal && chown -R tengine:tengine /data
+VOLUME ["/data"]
+
+USER tengine
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"
+
+# One worker, deliberately. The engine is a single in-process writer holding state in
+# memory; a second worker would be a second engine with its own journal and its own
+# idea of the book. Scaling out means extracting the engine, not adding workers.
+CMD ["uvicorn", "tengine.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

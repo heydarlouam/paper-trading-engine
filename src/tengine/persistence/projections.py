@@ -1,0 +1,234 @@
+"""Writing engine output to the query-side tables.
+
+The journal is the source of truth for engine state; these tables are a **read model**.
+Nothing here is authoritative, and that is what makes the whole design safe: if a
+projection is wrong, deleting the tables and replaying the journal rebuilds them. If the
+journal were wrong there would be nothing to fall back to, which is why it is written
+first and separately.
+
+This is the one component that legitimately writes across accounts, because it is
+applying the engine's own output rather than serving a user. Its session is explicitly
+marked unscoped, and it lives inside ``persistence`` so the tenancy guard can say that
+every cross-account write is in one place.
+
+Ordering
+--------
+Rows are written in dependency order -- orders before fills, ledger entries before the
+balance cache they summarise -- because foreign keys are enforced. The caches
+(``positions``, ``balances``) are written last and are copied wholesale from the
+``Bookkeeper``, which already holds the correct values; recomputing them here would
+mean two implementations of the same arithmetic, and eventually two answers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tengine.core.events import (
+    AccountId,
+    Event,
+    OrderAccepted,
+    OrderCanceled,
+    OrderFilled,
+    OrderRejected,
+    OrderStatus,
+    OrderSubmitted,
+)
+from tengine.core.fixed import Quantity
+from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.ledger.entries import Transaction
+from tengine.persistence import models
+from tengine.tenancy.scoping import mark_unscoped
+
+__all__ = ["ProjectionBatch", "ProjectionWriter"]
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionBatch:
+    """One engine step: the command that arrived and everything it caused.
+
+    The source event is carried alongside the output because the outputs are
+    deliberately thin -- ``OrderAccepted`` names an order but does not repeat its terms.
+    Writing the ``orders`` row needs both.
+    """
+
+    source: Event
+    produced: Sequence[Event] = ()
+    transactions: Sequence[Transaction] = field(default_factory=tuple)
+
+
+class ProjectionWriter:
+    """Applies engine output to the read-model tables. Internal; never serves a request."""
+
+    __slots__ = ("_session",)
+
+    def __init__(self, session: AsyncSession) -> None:
+        mark_unscoped(session)
+        self._session = session
+
+    async def write(self, batch: ProjectionBatch, books: Bookkeeper) -> None:
+        touched: set[AccountId] = set()
+
+        if isinstance(batch.source, OrderSubmitted):
+            rejected = any(
+                isinstance(event, OrderRejected) and event.order_id == batch.source.order_id
+                for event in batch.produced
+            )
+            # Rejected orders are deliberately not written to `orders`. They are
+            # malformed by definition -- a LIMIT order with no limit price is exactly
+            # what the CHECK constraints exist to keep out of the table -- and the
+            # audit trail does not depend on this table: the journal holds both the
+            # submission and the rejection with its reason, and the caller is told
+            # immediately in the 422. Recording invalid rows to a table whose
+            # constraints describe *valid* orders would mean weakening the constraints
+            # to accommodate data nobody queries.
+            if not rejected:
+                await self._insert_order(batch.source)
+                touched.add(batch.source.account_id)
+
+        for event in batch.produced:
+            account = getattr(event, "account_id", None)
+            if isinstance(account, str):
+                touched.add(AccountId(account))
+
+            if isinstance(event, OrderFilled):
+                await self._insert_fill(event)
+                await self._advance_order(event)
+            elif isinstance(event, OrderAccepted):
+                await self._set_status(event.order_id, OrderStatus.PENDING, event.ts_ns)
+            elif isinstance(event, OrderCanceled):
+                await self._set_status(event.order_id, OrderStatus.CANCELED, event.ts_ns)
+
+        for transaction in batch.transactions:
+            self._insert_entries(transaction)
+            touched.add(transaction.account_id)
+
+        for account_id in sorted(touched):
+            await self._sync_caches(account_id, books, batch.source.ts_ns)
+
+        await self._session.flush()
+
+    # ---- orders and fills ---------------------------------------------------
+
+    async def _insert_order(self, event: OrderSubmitted) -> None:
+        self._session.add(
+            models.Order(
+                id=str(event.order_id),
+                account_id=str(event.account_id),
+                instrument_id=str(event.instrument_id),
+                side=event.side,
+                order_type=event.order_type,
+                time_in_force=event.time_in_force,
+                status=OrderStatus.NEW,
+                quantity=event.quantity,
+                filled_quantity=Quantity.zero(),
+                limit_price=event.limit_price,
+                stop_price=event.stop_price,
+                created_at_ns=event.ts_ns,
+                updated_at_ns=event.ts_ns,
+            )
+        )
+        await self._session.flush()
+
+    async def _insert_fill(self, event: OrderFilled) -> None:
+        self._session.add(
+            models.Fill(
+                id=str(event.fill_id),
+                order_id=str(event.order_id),
+                account_id=str(event.account_id),
+                instrument_id=str(event.instrument_id),
+                side=event.side,
+                price=event.price,
+                quantity=event.quantity,
+                fees=event.fees,
+                executed_at_ns=event.ts_ns,
+            )
+        )
+
+    async def _advance_order(self, event: OrderFilled) -> None:
+        order = await self._session.get(models.Order, str(event.order_id))
+        if order is None:  # pragma: no cover - defensive
+            return
+        order.filled_quantity = order.filled_quantity + event.quantity
+        order.status = (
+            OrderStatus.FILLED if event.leaves_quantity.is_zero else OrderStatus.PARTIALLY_FILLED
+        )
+        order.updated_at_ns = event.ts_ns
+
+    async def _set_status(self, order_id: str, status: OrderStatus, ts_ns: int) -> None:
+        order = await self._session.get(models.Order, str(order_id))
+        if order is None:  # pragma: no cover - defensive
+            return
+        # A fill that arrived in the same batch already advanced this order; an
+        # acceptance must not drag it back to PENDING.
+        if order.status.is_terminal and status is OrderStatus.PENDING:
+            return
+        order.status = status
+        order.updated_at_ns = ts_ns
+
+    # ---- ledger -------------------------------------------------------------
+
+    def _insert_entries(self, transaction: Transaction) -> None:
+        for index, entry in enumerate(transaction.entries):
+            self._session.add(
+                models.LedgerEntry(
+                    # Derived from the transaction, never generated: a random id would
+                    # make replay produce different rows for the same journal.
+                    id=f"{transaction.txn_id}#{index}",
+                    txn_id=transaction.txn_id,
+                    account_id=str(transaction.account_id),
+                    account_type=entry.account.value,
+                    debit=entry.debit,
+                    credit=entry.credit,
+                    idempotency_key=f"{transaction.idempotency_key}#{index}",
+                    created_at_ns=transaction.ts_ns,
+                )
+            )
+
+    # ---- caches -------------------------------------------------------------
+
+    async def _sync_caches(self, account_id: AccountId, books: Bookkeeper, ts_ns: int) -> None:
+        """Copy positions and balances from the in-memory books.
+
+        Wholesale rather than incrementally, and copied rather than recomputed: the
+        ``Bookkeeper`` already holds the right numbers, and a second implementation of
+        the same arithmetic here would eventually disagree with the first.
+        """
+        for position in books.portfolio.positions(account_id, include_flat=True):
+            key = (str(account_id), str(position.instrument_id))
+            row = await self._session.get(models.Position, key)
+            if row is None:
+                self._session.add(
+                    models.Position(
+                        account_id=str(account_id),
+                        instrument_id=str(position.instrument_id),
+                        quantity=position.quantity,
+                        cost_basis=position.cost_basis,
+                        realized_pnl=position.realized_pnl,
+                        updated_at_ns=ts_ns,
+                    )
+                )
+            else:
+                row.quantity = position.quantity
+                row.cost_basis = position.cost_basis
+                row.realized_pnl = position.realized_pnl
+                row.updated_at_ns = ts_ns
+
+        cash = books.cash(account_id)
+        key = (str(account_id), "USD")
+        balance = await self._session.get(models.Balance, key)
+        if balance is None:
+            self._session.add(
+                models.Balance(
+                    account_id=str(account_id),
+                    currency="USD",
+                    amount=cash,
+                    updated_at_ns=ts_ns,
+                )
+            )
+        else:
+            balance.amount = cash
+            balance.updated_at_ns = ts_ns

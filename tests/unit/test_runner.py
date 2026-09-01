@@ -1,0 +1,239 @@
+"""The engine boundary task: ordering, isolation of failures, and shutdown."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from tengine.core.bus import InProcessBus
+from tengine.core.events import (
+    Event,
+    MarketQuote,
+    OrderAccepted,
+    OrderFilled,
+    OrderType,
+)
+from tengine.core.journal import EventJournal
+from tengine.engine.state import EngineState
+from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.runtime.recovery import recover
+from tengine.runtime.runner import EngineRunner, RunnerStopped
+from tests.support import ALICE, deposit, quote, submit
+
+
+@pytest_asyncio.fixture
+async def runner(tmp_path: Path):
+    journal = EventJournal(tmp_path / "journal.jsonl")
+    engine = EngineRunner(
+        engine=EngineState(),
+        books=Bookkeeper(),
+        journal=journal,
+        bus=InProcessBus(),
+        session_factory=None,  # no read model: this suite is about the boundary itself
+    )
+    await engine.start()
+    yield engine
+    await engine.stop()
+    journal.close()
+
+
+class TestProcessing:
+    async def test_a_submission_returns_what_it_caused(self, runner: EngineRunner) -> None:
+        produced = await runner.submit(submit(1, "o1", OrderType.MARKET))
+        assert [type(event).__name__ for event in produced] == ["OrderAccepted"]
+
+    async def test_the_input_and_output_are_both_journalled(self, runner: EngineRunner) -> None:
+        """Durability before anything else: the journal is the only durable record."""
+        await runner.submit(submit(1, "o1", OrderType.MARKET))
+        assert runner.journal.last_seq == 2, "the submission and its acceptance"
+
+    async def test_the_journal_is_written_before_the_result_is_returned(
+        self, runner: EngineRunner
+    ) -> None:
+        before = runner.journal.last_seq
+        await runner.submit(submit(1, "o1", OrderType.MARKET))
+        assert runner.journal.last_seq > before
+
+    async def test_the_books_are_updated(self, runner: EngineRunner) -> None:
+        await runner.submit(deposit("10000"))
+        assert str(runner.books.cash(ALICE)) == "10000"
+
+    async def test_events_are_published_to_the_bus(self, runner: EngineRunner) -> None:
+        seen: list[Event] = []
+
+        async def collect(event: Event) -> None:
+            seen.append(event)
+
+        runner.bus.subscribe(collect)
+        await runner.submit(submit(1, "o1", OrderType.MARKET))
+        assert [type(event).__name__ for event in seen] == ["OrderAccepted"]
+
+    async def test_market_data_is_republished(self, runner: EngineRunner) -> None:
+        """Inputs are not normally forwarded, but a quote is public and is the thing
+        subscribers most want: a stream of fills with no quotes shows effects with no
+        visible cause."""
+        seen: list[Event] = []
+
+        async def collect(event: Event) -> None:
+            seen.append(event)
+
+        runner.bus.subscribe(collect)
+        await runner.submit(quote(1, "99", "101"))
+        assert [type(event).__name__ for event in seen] == ["MarketQuote"]
+
+    async def test_a_submission_is_never_forwarded_to_subscribers(
+        self, runner: EngineRunner
+    ) -> None:
+        """Broadcasting one account's intent to every listener would leak it before the
+        socket's tenancy filter had an account id to check."""
+        seen: list[Event] = []
+
+        async def collect(event: Event) -> None:
+            seen.append(event)
+
+        runner.bus.subscribe(collect)
+        await runner.submit(submit(1, "o1", OrderType.MARKET))
+        assert not any(type(event).__name__ == "OrderSubmitted" for event in seen)
+
+    async def test_processed_counts_up(self, runner: EngineRunner) -> None:
+        await runner.submit(submit(1, "o1", OrderType.MARKET))
+        await runner.submit(quote(2, "99", "101"))
+        assert runner.processed == 2
+
+
+class TestOrdering:
+    async def test_concurrent_submissions_are_serialised(self, runner: EngineRunner) -> None:
+        """The property the whole design rests on: whatever the arrival order, exactly
+        one task applies them, so there is no interleaving to reason about."""
+        orders = [submit(index, f"o{index}", OrderType.MARKET) for index in range(20)]
+        results = await asyncio.gather(*(runner.submit(order) for order in orders))
+
+        accepted = [
+            event.order_id
+            for produced in results
+            for event in produced
+            if isinstance(event, OrderAccepted)
+        ]
+        assert len(accepted) == 20
+        assert len(set(accepted)) == 20, "no order was processed twice"
+
+    async def test_the_journal_sequence_has_no_gaps(self, runner: EngineRunner) -> None:
+        await asyncio.gather(
+            *(runner.submit(submit(i, f"o{i}", OrderType.MARKET)) for i in range(10))
+        )
+        sequences = [record.seq for record in runner.journal.replay()]
+        assert sequences == list(range(1, len(sequences) + 1))
+
+    async def test_a_fill_follows_the_order_that_caused_it(self, runner: EngineRunner) -> None:
+        await runner.submit(submit(1, "o1", OrderType.MARKET, quantity=10))
+        produced = await runner.submit(quote(2, "99", "101"))
+        assert any(isinstance(event, OrderFilled) for event in produced)
+
+
+class ExplodingEngine(EngineState):
+    """Fails on quotes, works on everything else.
+
+    A subclass rather than a monkeypatch because ``EngineState`` uses ``__slots__``, so
+    ``apply`` genuinely cannot be reassigned -- the engine's immutability holding up
+    even under a test trying to subvert it.
+    """
+
+    __slots__ = ()
+
+    def apply(self, event: Event) -> list[Event]:
+        if isinstance(event, MarketQuote):
+            raise RuntimeError("simulated engine failure")
+        return super().apply(event)
+
+
+class TestFailureIsolation:
+    async def test_one_bad_event_does_not_kill_the_writer(self, runner: EngineRunner) -> None:
+        """If the drain loop died, every later request would hang on a queue nobody is
+        draining -- a far worse failure than the one that caused it."""
+        runner.engine = ExplodingEngine()
+
+        with pytest.raises(RuntimeError, match="simulated engine failure"):
+            await runner.submit(quote(1, "99", "101"))
+
+        # The writer is still alive and still serving.
+        produced = await runner.submit(submit(2, "o1", OrderType.MARKET))
+        assert [type(event).__name__ for event in produced] == ["OrderAccepted"]
+
+    async def test_the_failing_caller_sees_the_error(self, runner: EngineRunner) -> None:
+        """The exception is delivered to whoever submitted it, not swallowed."""
+        runner.engine = ExplodingEngine()
+        with pytest.raises(RuntimeError, match="simulated engine failure"):
+            await runner.submit(quote(1, "99", "101"))
+
+    async def test_the_writer_keeps_counting_after_a_failure(self, runner: EngineRunner) -> None:
+        runner.engine = ExplodingEngine()
+        with pytest.raises(RuntimeError):
+            await runner.submit(quote(1, "99", "101"))
+        await runner.submit(submit(2, "o1", OrderType.MARKET))
+        assert runner.processed == 1, "the failed event was not counted as processed"
+
+
+class TestLifecycle:
+    async def test_submitting_before_start_is_refused(self, tmp_path: Path) -> None:
+        journal = EventJournal(tmp_path / "j.jsonl")
+        runner = EngineRunner(
+            engine=EngineState(),
+            books=Bookkeeper(),
+            journal=journal,
+            bus=InProcessBus(),
+        )
+        with pytest.raises(RunnerStopped):
+            await runner.submit(submit(1, "o1", OrderType.MARKET))
+        journal.close()
+
+    async def test_submitting_after_stop_is_refused(self, runner: EngineRunner) -> None:
+        await runner.stop()
+        with pytest.raises(RunnerStopped):
+            await runner.submit(submit(1, "o1", OrderType.MARKET))
+
+    async def test_it_works_as_a_context_manager(self, tmp_path: Path) -> None:
+        journal = EventJournal(tmp_path / "j.jsonl")
+        async with EngineRunner(
+            engine=EngineState(),
+            books=Bookkeeper(),
+            journal=journal,
+            bus=InProcessBus(),
+        ) as runner:
+            assert await runner.submit(submit(1, "o1", OrderType.MARKET))
+        journal.close()
+
+
+class TestRecovery:
+    async def test_a_restart_rebuilds_engine_and_books(self, tmp_path: Path) -> None:
+        """The event-sourcing claim, exercised through the runner rather than in the
+        abstract: run a session, throw the process away, replay, compare."""
+        path = tmp_path / "journal.jsonl"
+
+        journal = EventJournal(path)
+        live = EngineRunner(
+            engine=EngineState(),
+            books=Bookkeeper(),
+            journal=journal,
+            bus=InProcessBus(),
+        )
+        await live.start()
+        await live.submit(deposit("100000"))
+        await live.submit(submit(1, "o1", OrderType.MARKET, quantity=100))
+        await live.submit(quote(2, "149.98", "150.02", bid_size=500, ask_size=500))
+        await live.submit(submit(3, "o2", OrderType.LIMIT, limit="1.00", quantity=10))
+        await live.stop()
+        journal.close()
+
+        engine = EngineState()
+        books = Bookkeeper()
+        reopened = EventJournal(path)
+        report = recover(engine=engine, books=books, journal=reopened)
+        reopened.close()
+
+        assert report.events_replayed > 0
+        assert engine.to_snapshot() == live.engine.to_snapshot()
+        assert books.ledger.balances(ALICE) == live.books.ledger.balances(ALICE)
+        assert report.working_orders == 1, "the resting limit order survived the restart"

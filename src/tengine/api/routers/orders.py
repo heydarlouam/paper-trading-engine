@@ -1,0 +1,190 @@
+"""Placing, listing, and cancelling orders.
+
+``POST /orders`` awaits the engine's answer rather than returning 202. The queue exists
+so that there is exactly one writer, not so that callers have to model asynchrony: the
+client asked whether the order was accepted, and the engine knows within microseconds.
+
+A rejected order returns **422** rather than 400. The request was well-formed -- the
+engine looked at it and declined, which is a semantic failure, not a parsing one.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tengine.api.deps import get_runner, get_session, get_tenant
+from tengine.api.schemas import FillOut, OrderOut, PlaceOrder
+from tengine.core.clock import LiveClock
+from tengine.core.events import (
+    AccountId,
+    InstrumentId,
+    OrderCancelRejected,
+    OrderCancelRequested,
+    OrderId,
+    OrderRejected,
+    OrderSubmitted,
+)
+from tengine.persistence import models
+from tengine.persistence.repositories import InstrumentRepository, OrderRepository
+from tengine.runtime.runner import EngineRunner
+from tengine.tenancy.context import TenantContext
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+_UNPROCESSABLE = 422
+"""Well-formed request, semantically refused.
+
+Written as a literal rather than ``status.HTTP_422_*`` because starlette renamed
+that constant and deprecated the old spelling; the number is stable and the name
+is not.
+"""
+
+_clock = LiveClock()
+
+
+def _order_out(order: models.Order) -> OrderOut:
+    return OrderOut(
+        id=order.id,
+        account_id=order.account_id,
+        symbol=order.instrument_id,
+        side=order.side,
+        order_type=order.order_type,
+        time_in_force=order.time_in_force,
+        status=order.status.value,
+        quantity=str(order.quantity),
+        filled_quantity=str(order.filled_quantity),
+        limit_price=None if order.limit_price is None else str(order.limit_price),
+        stop_price=None if order.stop_price is None else str(order.stop_price),
+        created_at_ns=order.created_at_ns,
+        updated_at_ns=order.updated_at_ns,
+    )
+
+
+@router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
+async def place_order(
+    body: PlaceOrder,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> OrderOut:
+    account_id = AccountId(body.account_id)
+    if not tenant.owns(account_id):
+        # 404, not 403: confirming that an account exists but is not yours is an
+        # information leak, and there is nothing useful the caller can do with it.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+
+    instrument = await InstrumentRepository(session).by_symbol(body.symbol)
+    if instrument is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown symbol {body.symbol!r}"
+        )
+
+    order_id = OrderId(uuid.uuid4().hex)
+    produced = await runner.submit(
+        OrderSubmitted(
+            ts_ns=_clock.now_ns(),
+            account_id=account_id,
+            order_id=order_id,
+            instrument_id=InstrumentId(instrument.id),
+            side=body.side,
+            order_type=body.order_type,
+            quantity=body.parsed_quantity(),
+            time_in_force=body.time_in_force,
+            limit_price=body.parsed_limit(),
+            stop_price=body.parsed_stop(),
+        )
+    )
+
+    for event in produced:
+        if isinstance(event, OrderRejected):
+            raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
+
+    stored = await OrderRepository(session, tenant).by_id(str(order_id))
+    if stored is None:  # pragma: no cover - the projection is written before we return
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
+        )
+    return _order_out(stored)
+
+
+@router.get("", response_model=list[OrderOut])
+async def list_orders(
+    account_id: str | None = None,
+    open_only: bool = False,
+    limit: int = Query(default=100, ge=1, le=500),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> list[OrderOut]:
+    orders = await OrderRepository(session, tenant).list(
+        account_id=AccountId(account_id) if account_id else None,
+        open_only=open_only,
+        limit=limit,
+    )
+    return [_order_out(order) for order in orders]
+
+
+@router.get("/fills", response_model=list[FillOut])
+async def list_fills(
+    account_id: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> list[FillOut]:
+    fills = await OrderRepository(session, tenant).fills(
+        account_id=AccountId(account_id) if account_id else None, limit=limit
+    )
+    return [
+        FillOut(
+            id=fill.id,
+            order_id=fill.order_id,
+            symbol=fill.instrument_id,
+            side=fill.side,
+            price=str(fill.price),
+            quantity=str(fill.quantity),
+            fees=str(fill.fees),
+            executed_at_ns=fill.executed_at_ns,
+        )
+        for fill in fills
+    ]
+
+
+@router.get("/{order_id}", response_model=OrderOut)
+async def get_order(
+    order_id: str,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> OrderOut:
+    order = await OrderRepository(session, tenant).by_id(order_id)
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
+    return _order_out(order)
+
+
+@router.delete("/{order_id}", response_model=OrderOut)
+async def cancel_order(
+    order_id: str,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> OrderOut:
+    existing = await OrderRepository(session, tenant).by_id(order_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
+
+    produced = await runner.submit(
+        OrderCancelRequested(
+            ts_ns=_clock.now_ns(),
+            account_id=AccountId(existing.account_id),
+            order_id=OrderId(order_id),
+        )
+    )
+
+    for event in produced:
+        if isinstance(event, OrderCancelRejected):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=event.reason)
+
+    await session.refresh(existing)
+    return _order_out(existing)

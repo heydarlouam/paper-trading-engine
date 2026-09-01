@@ -44,6 +44,12 @@ from sqlalchemy.ext.asyncio import (
 
 from tengine.persistence.models import Base
 
+# Importing this registers the global tenant-scoping hook as a side effect. The import
+# lives here, next to the session factory, rather than being left to callers: a control
+# that only protects you when some other module happened to be imported first is not a
+# control at all. Anything holding a session has necessarily imported this module.
+from tengine.tenancy import scoping as _scoping  # noqa: F401  (imported for its side effect)
+
 __all__ = ["create_engine", "create_session_factory", "session_scope"]
 
 _PRAGMAS: tuple[tuple[str, str], ...] = (

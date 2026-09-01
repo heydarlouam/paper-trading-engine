@@ -7,7 +7,7 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 
 ## Status
 
-**Phase 2 complete** — the deterministic fill engine and the books behind it. See
+**Phase 3 complete** — the engine, the books, and a live API in front of them. See
 [docs/architecture.md](docs/architecture.md) for the design and
 [docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
@@ -16,7 +16,7 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 | 0 | Fixed-point money, clocks, events, bus, journal, SQLite + migrations, CI | ✅ Done |
 | 1 | Order book, fill models, OMS state machine, synthetic feed | ✅ Done |
 | 2 | Double-entry ledger, positions, PnL | ✅ Done |
-| 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | |
+| 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | ✅ Done |
 | 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | |
 | 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | |
 | 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, assignment | |
@@ -47,6 +47,27 @@ Lint and type-check exactly as CI does:
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
+
+## Run it
+
+```bash
+uv run uvicorn tengine.api.app:app --reload
+```
+
+Swagger UI at `http://localhost:8000/docs` is the demo surface until the React app
+exists. Register, place an order, push a quote, and watch the fill land:
+
+```bash
+curl -sX POST localhost:8000/auth/register -H 'content-type: application/json' -d '{"email":"you@example.com","password":"correct horse battery"}'
+```
+
+Set `TENGINE_SECRET_KEY` to a random 32+ byte string before deploying — without it the
+app generates one at startup, so every restart invalidates every token. That is
+deliberately annoying rather than insecure. `TENGINE_SYNTHETIC_FEED=1` runs a background
+market so a deployed demo is alive without anyone poking it.
+
+`docker compose up` builds and runs the whole thing; the `backup` profile adds
+Litestream, which streams the SQLite WAL to object storage.
 
 ## The one thing to know before reading the code
 
@@ -105,6 +126,26 @@ possible.
 | [0006](docs/decisions/ADR-0006-replay-first-market-data.md) | Replay-first market data, live adapters behind one interface |
 | [0007](docs/decisions/ADR-0007-pessimistic-fill-semantics.md) | Fills biased against the trader wherever the honest answer is ambiguous |
 | [0008](docs/decisions/ADR-0008-double-entry-ledger.md) | Real double-entry bookkeeping; positions store total cost, not average price |
+| [0009](docs/decisions/ADR-0009-api-and-the-single-writer.md) | An HTTP/WebSocket surface over a single-writer engine; tenant scoping that fails closed |
+
+## Tenant isolation without row-level security
+
+SQLite has no RLS, so the predicate moves up a layer — and the design problem is making
+it something that *cannot* be forgotten. Four controls, described in
+[ADR-0004](docs/decisions/ADR-0004-tenancy-without-rls.md) and
+[ADR-0009](docs/decisions/ADR-0009-api-and-the-single-writer.md):
+
+1. A global `do_orm_execute` hook appends `account_id IN (...)` to every ORM SELECT,
+   reaching relationship loads and aliased joins — the places a hand-written filter is
+   most often missed.
+2. A session that has declared **no** scope raises rather than running unfiltered.
+   Defaulting to "no filter when nobody said otherwise" would turn a one-line omission
+   into a silent cross-account leak.
+3. Repositories filter explicitly as well, so the predicate is also visible to a
+   reviewer. The two mechanisms fail independently.
+4. A test fails the build if raw session access appears outside `persistence/`, and a
+   Hypothesis property asserts over randomised data that no repository method ever
+   returns a row the caller does not own.
 
 ## Honest limitations
 

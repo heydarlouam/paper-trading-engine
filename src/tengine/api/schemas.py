@@ -1,0 +1,232 @@
+"""Request and response models.
+
+Money crosses this boundary as a **decimal string**, never a JSON number. A JSON number
+is a float in most parsers, including every browser, so ``187.55`` would arrive as
+187.55000000000001 and the fixed-point discipline maintained everywhere else in the
+system would be undone at the last step. Strings round-trip exactly and are what the
+event codec already writes into the journal.
+
+Requests therefore take strings and parse them with ``Price.parse``/``Quantity.parse``,
+which reject anything with more precision than scale 9 rather than truncating silently.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from tengine.core.events import OrderType, Side, TimeInForce
+from tengine.core.fixed import Money, Price, Quantity
+
+__all__ = [
+    "AccountOut",
+    "BalancesOut",
+    "Credentials",
+    "FillOut",
+    "InstrumentOut",
+    "LedgerEntryOut",
+    "OrderOut",
+    "PlaceOrder",
+    "PositionOut",
+    "QuoteIn",
+    "RefreshRequest",
+    "Registration",
+    "TokenOut",
+    "UserOut",
+]
+
+_DECIMAL = Field(pattern=r"^-?\d+(\.\d+)?$", description="Exact decimal string, never a float")
+
+
+class Base(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# ---- auth ------------------------------------------------------------------
+
+
+class Registration(Base):
+    email: EmailStr
+    password: Annotated[str, Field(min_length=8, max_length=128)]
+    account_name: Annotated[str, Field(min_length=1, max_length=64)] = "main"
+
+
+class Credentials(Base):
+    email: EmailStr
+    password: str
+
+
+class RefreshRequest(Base):
+    refresh_token: str
+
+
+class TokenOut(Base):
+    access_token: str
+    refresh_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+
+
+class UserOut(Base):
+    id: str
+    email: str
+    is_admin: bool
+
+
+# ---- accounts and instruments ----------------------------------------------
+
+
+class AccountOut(Base):
+    id: str
+    name: str
+    base_currency: str
+    mode: str
+
+
+class InstrumentOut(Base):
+    id: str
+    symbol: str
+    asset_class: str
+    multiplier: int
+
+
+class BalancesOut(Base):
+    account_id: str
+    cash: str
+    securities: str
+    securities_sold_short: str
+    realized_pnl: str
+    fees: str
+    opening_balance: str
+    equity: str
+    unrealized_pnl: str
+
+    @classmethod
+    def build(
+        cls,
+        account_id: str,
+        balances: dict[str, Money],
+        *,
+        equity: Money,
+        unrealized: Money,
+    ) -> BalancesOut:
+        return cls(
+            account_id=account_id,
+            cash=str(balances["CASH"]),
+            securities=str(balances["SECURITIES"]),
+            securities_sold_short=str(balances["SECURITIES_SOLD_SHORT"]),
+            realized_pnl=str(balances["REALIZED_PNL"]),
+            fees=str(balances["FEES"]),
+            opening_balance=str(balances["OPENING_BALANCE"]),
+            equity=str(equity),
+            unrealized_pnl=str(unrealized),
+        )
+
+
+# ---- orders ----------------------------------------------------------------
+
+
+class PlaceOrder(Base):
+    account_id: str
+    symbol: Annotated[str, Field(min_length=1, max_length=64)]
+    side: Side
+    order_type: OrderType
+    quantity: Annotated[str, _DECIMAL]
+    time_in_force: TimeInForce = TimeInForce.DAY
+    limit_price: Annotated[str, _DECIMAL] | None = None
+    stop_price: Annotated[str, _DECIMAL] | None = None
+
+    @field_validator("quantity")
+    @classmethod
+    def _positive_quantity(cls, value: str) -> str:
+        if not Quantity.parse(value).is_positive:
+            raise ValueError("quantity must be positive")
+        return value
+
+    @field_validator("limit_price", "stop_price")
+    @classmethod
+    def _positive_price(cls, value: str | None) -> str | None:
+        if value is not None and not Price.parse(value).is_positive:
+            raise ValueError("price must be positive")
+        return value
+
+    def parsed_quantity(self) -> Quantity:
+        return Quantity.parse(self.quantity)
+
+    def parsed_limit(self) -> Price | None:
+        return None if self.limit_price is None else Price.parse(self.limit_price)
+
+    def parsed_stop(self) -> Price | None:
+        return None if self.stop_price is None else Price.parse(self.stop_price)
+
+
+class OrderOut(Base):
+    id: str
+    account_id: str
+    symbol: str
+    side: Side
+    order_type: OrderType
+    time_in_force: TimeInForce
+    status: str
+    quantity: str
+    filled_quantity: str
+    limit_price: str | None
+    stop_price: str | None
+    created_at_ns: int
+    updated_at_ns: int
+
+
+class FillOut(Base):
+    id: str
+    order_id: str
+    symbol: str
+    side: Side
+    price: str
+    quantity: str
+    fees: str
+    executed_at_ns: int
+
+
+class PositionOut(Base):
+    account_id: str
+    symbol: str
+    quantity: str
+    cost_basis: str
+    average_cost: str
+    realized_pnl: str
+    unrealized_pnl: str | None = None
+    mark: str | None = None
+
+
+class LedgerEntryOut(Base):
+    id: str
+    txn_id: str
+    account_type: str
+    debit: str
+    credit: str
+    created_at_ns: int
+
+
+# ---- market data -----------------------------------------------------------
+
+
+class QuoteIn(Base):
+    """A quote injected by hand, for demos and tests.
+
+    Real feeds arrive through an adapter in Phase 5. This endpoint exists so the
+    end-to-end path can be driven deterministically without waiting on a market.
+    """
+
+    symbol: str
+    bid: Annotated[str, _DECIMAL]
+    ask: Annotated[str, _DECIMAL]
+    bid_size: Annotated[str, _DECIMAL] = "100"
+    ask_size: Annotated[str, _DECIMAL] = "100"
+
+    @field_validator("ask")
+    @classmethod
+    def _ordered(cls, value: str) -> str:
+        if not Price.parse(value).is_positive:
+            raise ValueError("ask must be positive")
+        return value

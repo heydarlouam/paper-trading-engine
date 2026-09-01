@@ -45,6 +45,10 @@ cost the replayability that makes the books auditable.
 """
 
 
+OUTSIDE_PERSISTENCE: list[Path]
+"""Every source file that is *not* allowed to run statements on a session."""
+
+
 def python_files(*packages: str) -> list[Path]:
     found: list[Path] = []
     for package in packages:
@@ -60,6 +64,11 @@ def parsed(path: Path) -> ast.Module:
 
 def relative(path: Path) -> str:
     return path.relative_to(SOURCE_ROOT.parent).as_posix()
+
+
+OUTSIDE_PERSISTENCE = python_files(
+    "api", "core", "engine", "ledger", "marketdata", "oms", "portfolio", "runtime", "tenancy"
+)
 
 
 class TestNoFloatsInTheMoneyPath:
@@ -196,4 +205,51 @@ class TestTheClockIsInjected:
         assert not offenders, (
             f"{relative(path)} reads the wall clock: {offenders}. Take a Clock instead, or "
             f"carry the timestamp from the event that caused this work."
+        )
+
+
+class TestRawSessionAccessIsConfined:
+    """ADR-0004's third compensating control, enforced.
+
+    Tenant isolation rests on the ORM: the ``do_orm_execute`` hook rewrites SELECTs, and
+    a statement that never goes through the ORM never gets the predicate. So the rule is
+    that only ``persistence`` may hold a session and run a statement on it. A router
+    that cannot reach a session cannot write the query that leaks.
+
+    This is the control that most clearly *is* weaker than Postgres row-level security,
+    where the database would enforce the policy no matter who wrote the SQL. Checking it
+    mechanically is the compensation.
+    """
+
+    def test_there_is_something_to_check(self) -> None:
+        assert OUTSIDE_PERSISTENCE, "no source found -- has the package list gone stale?"
+
+    @pytest.mark.parametrize("path", OUTSIDE_PERSISTENCE, ids=relative)
+    def test_no_raw_session_execution(self, path: Path) -> None:
+        banned = {"execute", "scalars", "scalar", "stream"}
+        offenders: list[str] = []
+
+        for node in ast.walk(parsed(path)):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr not in banned:
+                continue
+            target = node.func.value
+            # Matches `session.execute(...)` and `self._session.execute(...)`, which are
+            # the two spellings that actually occur.
+            name = (
+                target.id
+                if isinstance(target, ast.Name)
+                else target.attr
+                if isinstance(target, ast.Attribute)
+                else ""
+            )
+            if "session" in name.lower():
+                offenders.append(f"{name}.{node.func.attr} (line {node.lineno})")
+
+        assert not offenders, (
+            f"{relative(path)} runs statements on a session directly: {offenders}. "
+            f"Only tengine.persistence may do that -- the tenant predicate is applied by "
+            f"the ORM hook, so a query written outside the repositories is a query that "
+            f"can silently return another account's rows. Add a repository method."
         )

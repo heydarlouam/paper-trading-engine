@@ -1,0 +1,213 @@
+"""The engine boundary: one asyncio task, one writer.
+
+This is the seam the whole architecture is built around. Requests, market data, and
+timers all arrive concurrently; they are funnelled into a single queue, and exactly one
+task drains it and calls the synchronous engine. Nothing else may touch ``EngineState``.
+
+The payoff is that every concurrency question in the system has the same answer. Two
+orders racing? They are ordered by the queue. A fill and a cancel arriving together?
+Whichever the queue yields first. No locks, no interleaving, no partially-applied
+state -- because there is only one writer, which is the LMAX single-writer principle
+and the reason the core could be written without a single ``await`` in it.
+
+Why submissions return a result
+-------------------------------
+``submit`` awaits a future that the runner resolves once the event has been processed.
+The alternative -- accept the order, return 202, make the client poll -- pushes the
+queue's existence into the API contract for no benefit. The queue is an implementation
+detail of how ordering is achieved, not something a caller should have to model.
+
+Ordering of side effects
+------------------------
+Per event, strictly: journal the input, apply it, journal the output, update the books,
+write the read model, then publish. The journal is written **first and separately**
+because it is the only durable record. If the process dies after journalling and before
+the database write, replay reconstructs everything; if it died the other way round,
+there would be nothing to replay from.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from tengine.core.bus import Bus
+from tengine.core.events import Event, MarketQuote, MarketTrade
+from tengine.core.journal import EventJournal
+from tengine.engine.state import EngineState
+from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.ledger.entries import Transaction
+from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
+from tengine.persistence.session import session_scope
+
+__all__ = ["EngineRunner", "RunnerStopped"]
+
+
+class RunnerStopped(RuntimeError):
+    """Raised on a submission that the runner will never process."""
+
+
+@dataclass(slots=True)
+class _Submission:
+    event: Event
+    future: asyncio.Future[list[Event]]
+
+
+class EngineRunner:
+    """Owns ``EngineState`` and is the only thing permitted to call it."""
+
+    __slots__ = (
+        "_factory",
+        "_queue",
+        "_running",
+        "_task",
+        "books",
+        "bus",
+        "engine",
+        "journal",
+        "processed",
+    )
+
+    def __init__(
+        self,
+        *,
+        engine: EngineState,
+        books: Bookkeeper,
+        journal: EventJournal,
+        bus: Bus,
+        session_factory: async_sessionmaker[AsyncSession] | None = None,
+        maxsize: int = 1024,
+    ) -> None:
+        self.engine = engine
+        self.books = books
+        self.journal = journal
+        self.bus = bus
+        self._factory = session_factory
+        self._queue: asyncio.Queue[_Submission] = asyncio.Queue(maxsize=maxsize)
+        self._task: asyncio.Task[None] | None = None
+        self._running = False
+        self.processed = 0
+
+    # ---- lifecycle ----------------------------------------------------------
+
+    async def start(self) -> None:
+        if self._task is not None:  # pragma: no cover - defensive
+            raise RuntimeError("runner is already started")
+        self._running = True
+        self._task = asyncio.create_task(self._drain(), name="engine-boundary")
+
+    async def stop(self) -> None:
+        """Stop draining and fail anything still queued.
+
+        Silently dropping queued submissions would leave their callers awaiting a future
+        that can never resolve, which surfaces as a hung request rather than an error.
+        """
+        self._running = False
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+
+        while not self._queue.empty():
+            pending = self._queue.get_nowait()
+            if not pending.future.done():
+                pending.future.set_exception(RunnerStopped("engine stopped before processing"))
+            self._queue.task_done()
+
+    async def __aenter__(self) -> EngineRunner:
+        await self.start()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.stop()
+
+    # ---- submitting ---------------------------------------------------------
+
+    async def submit(self, event: Event) -> list[Event]:
+        """Queue an event and await everything it causes."""
+        if not self._running:
+            raise RunnerStopped("engine is not running")
+
+        future: asyncio.Future[list[Event]] = asyncio.get_running_loop().create_future()
+        await self._queue.put(_Submission(event=event, future=future))
+        return await future
+
+    async def drain(self) -> None:
+        """Wait until everything queued so far has been processed. For tests."""
+        await self._queue.join()
+
+    # ---- the single writer --------------------------------------------------
+
+    async def _drain(self) -> None:
+        while True:
+            submission = await self._queue.get()
+            try:
+                produced = await self._step(submission.event)
+            except asyncio.CancelledError:
+                if not submission.future.done():
+                    submission.future.set_exception(RunnerStopped("cancelled mid-step"))
+                self._queue.task_done()
+                raise
+            except Exception as error:
+                # One bad event must not kill the writer: the next request would hang
+                # forever on a queue nobody is draining. Fail this caller, keep going.
+                if not submission.future.done():
+                    submission.future.set_exception(error)
+            else:
+                if not submission.future.done():
+                    submission.future.set_result(produced)
+            finally:
+                self._queue.task_done()
+
+    async def _step(self, event: Event) -> list[Event]:
+        # 1. Durability first. Everything after this is reconstructible from the journal.
+        self.journal.append(event)
+
+        # 2. The synchronous core. No await, no I/O, no clock read.
+        produced = self.engine.apply(event)
+        if produced:
+            self.journal.append_all(produced)
+
+        # 3. The books, also synchronous. The source event is applied too, because
+        #    deposits are inputs rather than engine output.
+        transactions: list[Transaction] = self.books.apply(event)
+        transactions.extend(self.books.apply_all(produced))
+
+        # 4. The read model. A failure here is recoverable by replay; a failure before
+        #    step 1 would not be, which is why the order is what it is.
+        await self._project(event, produced, transactions)
+
+        # 5. Fan out to WebSocket subscribers.
+        #
+        # Market data is republished even though it is an *input* rather than something
+        # the engine produced: a quote is what subscribers most want, and it is public,
+        # so a stream carrying only fills would show effects with no visible cause.
+        # Other inputs are deliberately not forwarded -- broadcasting OrderSubmitted
+        # would publish one account's intent to every listener before the tenancy
+        # filter in the WebSocket handler had any account id to check it against.
+        if isinstance(event, MarketQuote | MarketTrade):
+            await self.bus.publish(event)
+        for outcome in produced:
+            await self.bus.publish(outcome)
+
+        self.processed += 1
+        return produced
+
+    async def _project(
+        self,
+        source: Event,
+        produced: Sequence[Event],
+        transactions: Sequence[Transaction],
+    ) -> None:
+        if self._factory is None:
+            return
+        batch = ProjectionBatch(
+            source=source, produced=tuple(produced), transactions=tuple(transactions)
+        )
+        async with session_scope(self._factory) as session:
+            await ProjectionWriter(session).write(batch, self.books)

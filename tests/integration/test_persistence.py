@@ -29,6 +29,7 @@ from tengine.persistence.session import (
     session_scope,
     verify_pragmas,
 )
+from tengine.tenancy.scoping import mark_unscoped
 
 
 @pytest_asyncio.fixture
@@ -92,6 +93,7 @@ class TestFixedPointRoundTrip:
             )
 
         async with factory() as session:
+            mark_unscoped(session)
             order = (await session.execute(select(Order))).scalar_one()
             assert order.limit_price == Price.parse("187.559999999")
             assert order.quantity == Quantity.parse("1.5")
@@ -303,4 +305,5 @@ class TestSessionScope:
                 raise RuntimeError("boom")
 
         async with factory() as session:
+            mark_unscoped(session)
             assert (await session.execute(select(User))).scalars().all() == []

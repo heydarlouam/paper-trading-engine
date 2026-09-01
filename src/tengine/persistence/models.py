@@ -35,7 +35,7 @@ appears/disappears" bug class starts.
 
 from __future__ import annotations
 
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import (
     CheckConstraint,
@@ -58,6 +58,7 @@ from tengine.persistence.types import MoneyColumn, PriceColumn, QuantityColumn
 
 __all__ = [
     "Account",
+    "AccountScoped",
     "Balance",
     "Base",
     "Fill",
@@ -88,6 +89,27 @@ def _enum(enum_type: type, name: str) -> SqlEnum:
 
 class Base(DeclarativeBase):
     pass
+
+
+class AccountScoped:
+    """Marker: rows of this model belong to exactly one account.
+
+    Every model carrying it is automatically filtered by the tenant predicate that
+    ``tengine.tenancy.scoping`` installs, including through relationship loads and
+    aliases. That is the closest structural analogue to Postgres row-level security
+    available on SQLite, and it works precisely because membership is declared on the
+    class rather than remembered at each call site.
+
+    The mixin declares no columns -- each model already defines ``account_id`` with the
+    foreign key and indexes it needs. It exists only so ``with_loader_criteria`` has one
+    superclass to target, and so that adding a tenant-scoped table is a matter of
+    inheriting from it rather than of remembering to filter.
+    """
+
+    if TYPE_CHECKING:
+        # Declared for the type checker only. A real annotation here would be picked up
+        # by declarative and turned into a duplicate column definition.
+        account_id: Mapped[str]
 
 
 class User(Base):
@@ -147,7 +169,7 @@ class Instrument(Base):
     )
 
 
-class Order(Base):
+class Order(AccountScoped, Base):
     __tablename__ = "orders"
 
     id: Mapped[str] = mapped_column(_ID, primary_key=True)
@@ -193,7 +215,7 @@ class Order(Base):
     )
 
 
-class Fill(Base):
+class Fill(AccountScoped, Base):
     """An execution. Append-only: the authoritative record from which positions derive."""
 
     __tablename__ = "fills"
@@ -231,7 +253,7 @@ places is one that will eventually disagree with itself.
 """
 
 
-class LedgerEntry(Base):
+class LedgerEntry(AccountScoped, Base):
     """Double-entry posting. Append-only -- never updated, never deleted.
 
     Every transaction writes at least two rows whose debits and credits sum equal.
@@ -270,7 +292,7 @@ class LedgerEntry(Base):
     )
 
 
-class Position(Base):
+class Position(AccountScoped, Base):
     """Cache derived from ``fills``. Rebuildable; never the source of truth."""
 
     __tablename__ = "positions"
@@ -294,7 +316,7 @@ class Position(Base):
     instrument: Mapped[Instrument] = relationship(lazy="raise")
 
 
-class Balance(Base):
+class Balance(AccountScoped, Base):
     """Cache derived from ``ledger_entries``. Rebuildable; never the source of truth."""
 
     __tablename__ = "balances"

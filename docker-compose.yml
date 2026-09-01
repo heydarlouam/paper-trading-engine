@@ -1,0 +1,40 @@
+# The whole deployment. There is no database service because there is no database
+# server: SQLite and the journal are two files on the `data` volume (ADR-0001).
+
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - data:/data
+    environment:
+      # Required. Without it the app generates a random key at startup, so every
+      # restart invalidates every token — deliberately annoying rather than insecure.
+      #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+      TENGINE_SECRET_KEY: ${TENGINE_SECRET_KEY:?set this to a random 32+ byte string}
+      TENGINE_ACCESS_TOKEN_MINUTES: "30"
+      TENGINE_REFRESH_TOKEN_DAYS: "14"
+      # A background market, so a deployed demo is alive without anyone poking it.
+      TENGINE_SYNTHETIC_FEED: "1"
+      # An injected quote moves the market for every account, so on a shared
+      # deployment it is restricted to admins.
+      TENGINE_QUOTES_REQUIRE_ADMIN: "1"
+    restart: unless-stopped
+
+  # Continuous backup of the SQLite WAL to object storage. Enable with:
+  #   docker compose --profile backup up
+  # Litestream replicates the write-ahead log, so recovery loses seconds rather than
+  # however long it has been since the last snapshot.
+  litestream:
+    image: litestream/litestream:latest
+    profiles: ["backup"]
+    depends_on: [api]
+    volumes:
+      - data:/data
+      - ./litestream.yml:/etc/litestream.yml:ro
+    command: replicate
+    restart: unless-stopped
+
+volumes:
+  data:
