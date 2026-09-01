@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import os
 from logging.config import fileConfig
+from pathlib import Path
 from typing import Any, Literal
 
 from alembic import context
@@ -47,6 +48,27 @@ if config.config_file_name is not None:
 _url = os.environ.get("TENGINE_DATABASE_URL")
 if _url:
     config.set_main_option("sqlalchemy.url", _url)
+
+_SQLITE_PREFIX = "sqlite+aiosqlite:///"
+
+
+def _ensure_database_directory() -> None:
+    """Create the database's parent directory if it does not exist.
+
+    SQLite will not create intermediate directories, so on a fresh clone -- where
+    ``data/`` is gitignored and therefore absent -- ``alembic upgrade head`` would
+    otherwise fail with a bare "unable to open database file". The README tells people
+    to run exactly that command as their first step, so it has to work.
+    """
+    url = config.get_main_option("sqlalchemy.url") or ""
+    if not url.startswith(_SQLITE_PREFIX):
+        return
+    location = url.removeprefix(_SQLITE_PREFIX)
+    if location and location != ":memory:":
+        Path(location).parent.mkdir(parents=True, exist_ok=True)
+
+
+_ensure_database_directory()
 
 target_metadata = Base.metadata
 
