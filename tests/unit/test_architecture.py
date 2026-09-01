@@ -1,0 +1,181 @@
+"""Architectural rules, enforced instead of merely documented.
+
+Two of this system's central claims are not expressible as ordinary unit tests, because
+they are properties of the *source*, not of any behaviour:
+
+* the money path contains no floating point;
+* the engine core is synchronous.
+
+Both are the kind of rule that holds perfectly until the afternoon someone adds one
+convenient line. Neither violation fails a normal test -- a stray ``float()`` produces
+answers that are right to fifteen digits, and an ``await`` in the engine works fine
+until two orders interleave. So they are checked here, by parsing the source, where a
+violation fails the build with a message saying which rule was broken and why it exists.
+
+These run as tests rather than as a shell step in CI so they also fire locally, before
+the commit rather than after the push.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+import tengine
+
+SOURCE_ROOT = Path(tengine.__file__).parent
+
+MONEY_PATH = ("engine", "ledger", "risk")
+"""Packages where a float is never acceptable. Extended as later phases add them."""
+
+
+def python_files(*packages: str) -> list[Path]:
+    found: list[Path] = []
+    for package in packages:
+        directory = SOURCE_ROOT / package
+        if directory.exists():
+            found.extend(sorted(directory.rglob("*.py")))
+    return found
+
+
+def parsed(path: Path) -> ast.Module:
+    return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def relative(path: Path) -> str:
+    return path.relative_to(SOURCE_ROOT.parent).as_posix()
+
+
+class TestNoFloatsInTheMoneyPath:
+    """Money is fixed-point integers everywhere. See ``tengine.core.fixed``."""
+
+    def test_the_money_path_exists(self) -> None:
+        """Guards the guard: a typo in a package name would silently check nothing."""
+        assert python_files(*MONEY_PATH), "no source found to check -- is MONEY_PATH stale?"
+
+    @pytest.mark.parametrize("path", python_files(*MONEY_PATH), ids=relative)
+    def test_no_float_conversions(self, path: Path) -> None:
+        offenders = [
+            node.lineno
+            for node in ast.walk(parsed(path))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "float"
+        ]
+        assert not offenders, (
+            f"{relative(path)} calls float() at line(s) {offenders}. Money is fixed-point "
+            f"integers; a float here reintroduces the rounding error the design exists "
+            f"to prevent."
+        )
+
+    @pytest.mark.parametrize("path", python_files(*MONEY_PATH), ids=relative)
+    def test_no_float_literals(self, path: Path) -> None:
+        offenders = [
+            node.lineno
+            for node in ast.walk(parsed(path))
+            if isinstance(node, ast.Constant) and isinstance(node.value, float)
+        ]
+        assert not offenders, (
+            f"{relative(path)} contains a float literal at line(s) {offenders}. "
+            f"Use an integer at scale 9, or Price.parse('...') for a decimal."
+        )
+
+    @pytest.mark.parametrize("path", python_files(*MONEY_PATH), ids=relative)
+    def test_no_true_division(self, path: Path) -> None:
+        """``/`` produces a float even from two ints. ``div_round`` is the way to divide."""
+        offenders = [
+            node.lineno
+            for node in ast.walk(parsed(path))
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)
+        ]
+        assert not offenders, (
+            f"{relative(path)} uses true division at line(s) {offenders}, which yields a "
+            f"float. Use tengine.core.fixed.div_round with an explicit rounding mode, or "
+            f"floor division where the remainder genuinely does not matter."
+        )
+
+
+class TestTheEngineCoreIsSynchronous:
+    """The single architectural rule everything else depends on.
+
+    The engine is a pure function of (state, event), driven by exactly one asyncio task
+    at its boundary. That is what makes it single-writer, deterministic, and testable by
+    feeding it a list. An ``async def`` or an ``await`` inside it silently reintroduces
+    interleaving, and the resulting bugs appear only under concurrent load.
+    """
+
+    @pytest.mark.parametrize("path", python_files("engine"), ids=relative)
+    def test_no_async_definitions(self, path: Path) -> None:
+        offenders = [
+            f"{node.name} (line {node.lineno})"
+            for node in ast.walk(parsed(path))
+            if isinstance(node, ast.AsyncFunctionDef)
+        ]
+        assert not offenders, (
+            f"{relative(path)} defines async function(s) {offenders}. The engine core is "
+            f"synchronous; async belongs in the shell around it."
+        )
+
+    @pytest.mark.parametrize("path", python_files("engine"), ids=relative)
+    def test_no_awaits_or_async_control_flow(self, path: Path) -> None:
+        offenders = [
+            node.lineno
+            for node in ast.walk(parsed(path))
+            if isinstance(node, ast.Await | ast.AsyncFor | ast.AsyncWith)
+        ]
+        assert not offenders, (
+            f"{relative(path)} awaits at line(s) {offenders}. The engine core must not "
+            f"suspend: it is the single writer, and suspension is where interleaving "
+            f"gets in."
+        )
+
+    @pytest.mark.parametrize("path", python_files("engine"), ids=relative)
+    def test_no_io_or_concurrency_imports(self, path: Path) -> None:
+        """The core does no I/O, so importing the machinery for it is a warning sign."""
+        forbidden = {"asyncio", "sqlite3", "socket", "threading", "requests", "httpx"}
+        imported: set[str] = set()
+        for node in ast.walk(parsed(path)):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                imported.add(node.module.split(".")[0])
+
+        offenders = sorted(imported & forbidden)
+        assert not offenders, (
+            f"{relative(path)} imports {offenders}. The engine core does no I/O and knows "
+            f"nothing about concurrency -- that lives in the shell around it."
+        )
+
+
+class TestTheClockIsInjected:
+    """No component may read wall-clock time; every one takes a ``Clock``.
+
+    Without this, replay is not reproducible: a single hidden ``time.time()`` makes a
+    golden fixture pass on the machine that recorded it and fail everywhere else, and it
+    fails *intermittently*, which is the worst way to lose determinism.
+
+    ``core/clock.py`` is excluded because ``LiveClock`` is the one place in the system
+    that is *supposed* to read the wall clock.
+    """
+
+    @pytest.mark.parametrize(
+        "path",
+        [p for p in python_files("engine", "oms", "marketdata", "core") if p.name != "clock.py"],
+        ids=relative,
+    )
+    def test_no_wall_clock_reads(self, path: Path) -> None:
+        banned = {("time", "time"), ("time", "time_ns"), ("datetime", "now"), ("datetime", "today")}
+        offenders: list[str] = []
+        for node in ast.walk(parsed(path)):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            value = node.func.value
+            if isinstance(value, ast.Name) and (value.id, node.func.attr) in banned:
+                offenders.append(f"{value.id}.{node.func.attr} (line {node.lineno})")
+
+        assert not offenders, (
+            f"{relative(path)} reads the wall clock: {offenders}. Take a Clock instead, or "
+            f"carry the timestamp from the event that caused this work."
+        )

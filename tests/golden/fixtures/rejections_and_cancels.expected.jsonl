@@ -1,0 +1,10 @@
+{"event_type":"order.rejected","payload":{"account_id":"acct-alice","order_id":"no-limit","reason":"LIMIT order requires a limit price","ts_ns":1000},"version":1}
+{"event_type":"order.rejected","payload":{"account_id":"acct-alice","order_id":"no-stop","reason":"STOP order requires a stop price","ts_ns":1100},"version":1}
+{"event_type":"order.rejected","payload":{"account_id":"acct-alice","order_id":"stray-limit","reason":"MARKET order must not carry a limit price","ts_ns":1200},"version":1}
+{"event_type":"order.rejected","payload":{"account_id":"acct-alice","order_id":"zero-qty","reason":"quantity must be positive, got 0","ts_ns":1300},"version":1}
+{"event_type":"order.accepted","payload":{"account_id":"acct-alice","order_id":"good","ts_ns":2000},"version":1}
+{"event_type":"order.rejected","payload":{"account_id":"acct-alice","order_id":"good","reason":"duplicate order id good","ts_ns":2100},"version":1}
+{"event_type":"order.cancel_rejected","payload":{"account_id":"acct-bob","order_id":"good","reason":"order good belongs to another account","ts_ns":3000},"version":1}
+{"event_type":"order.cancel_rejected","payload":{"account_id":"acct-alice","order_id":"ghost","reason":"unknown order id ghost","ts_ns":3100},"version":1}
+{"event_type":"order.canceled","payload":{"account_id":"acct-alice","order_id":"good","reason":"cancelled by request","ts_ns":4000},"version":1}
+{"event_type":"order.cancel_rejected","payload":{"account_id":"acct-alice","order_id":"good","reason":"order is not working (already filled, cancelled, or rejected)","ts_ns":5000},"version":1}

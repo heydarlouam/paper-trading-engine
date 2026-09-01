@@ -7,14 +7,14 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 
 ## Status
 
-**Phase 0 complete** — foundations. See [docs/architecture.md](docs/architecture.md)
-for the design and [docs/decisions/](docs/decisions/) for the reasoning behind each
-choice.
+**Phase 1 complete** — the deterministic fill engine. See
+[docs/architecture.md](docs/architecture.md) for the design and
+[docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Fixed-point money, clocks, events, bus, journal, SQLite + migrations, CI | ✅ Done |
-| 1 | Order book, fill models, OMS state machine, synthetic feed | Next |
+| 1 | Order book, fill models, OMS state machine, synthetic feed | ✅ Done |
 | 2 | Double-entry ledger, positions, PnL | |
 | 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | |
 | 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | |
@@ -59,6 +59,25 @@ single-writer without locks, and reconstructible by replaying the journal.
 
 Full rationale in [ADR-0003](docs/decisions/ADR-0003-synchronous-engine-core.md).
 
+## Fills are deliberately pessimistic
+
+Market orders fill at the far touch and never from a trade print. Limit orders fill
+only when the market trades *through* their price. Volume is finite and shared, so one
+100-share print cannot fill three 100-share orders. Slippage is always adverse.
+
+Every one of those rules is the *harder* answer, chosen because the easy answer
+flatters the trader — a simulator reporting positive slippage has told its user a
+strategy works when it does not. Reasoning in
+[ADR-0007](docs/decisions/ADR-0007-pessimistic-fill-semantics.md).
+
+`tests/golden/` pins the exact output of recorded event sequences for all four order
+types. After a deliberate behaviour change, regenerate them and **read the diff** —
+that review is the whole value of the suite:
+
+```bash
+uv run python -m tests.golden.regenerate
+```
+
 ## Design decisions
 
 | ADR | Decision |
@@ -69,6 +88,7 @@ Full rationale in [ADR-0003](docs/decisions/ADR-0003-synchronous-engine-core.md)
 | [0004](docs/decisions/ADR-0004-tenancy-without-rls.md) | Tenant isolation without Row-Level Security |
 | [0005](docs/decisions/ADR-0005-in-process-bus.md) | In-process bus; durability from the event journal |
 | [0006](docs/decisions/ADR-0006-replay-first-market-data.md) | Replay-first market data, live adapters behind one interface |
+| [0007](docs/decisions/ADR-0007-pessimistic-fill-semantics.md) | Fills biased against the trader wherever the honest answer is ambiguous |
 
 ## Honest limitations
 

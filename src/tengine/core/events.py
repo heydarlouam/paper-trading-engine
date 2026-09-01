@@ -46,12 +46,15 @@ __all__ = [
     "MarketQuote",
     "MarketTrade",
     "OrderAccepted",
+    "OrderCancelRejected",
+    "OrderCancelRequested",
     "OrderCanceled",
     "OrderFilled",
     "OrderId",
     "OrderRejected",
     "OrderStatus",
     "OrderSubmitted",
+    "OrderTriggered",
     "OrderType",
     "Side",
     "TimeInForce",
@@ -268,6 +271,47 @@ class OrderCanceled(Event):
     account_id: AccountId
     order_id: OrderId
     reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderCancelRequested(Event):
+    """A *command*: someone asked to cancel. The engine answers with ``OrderCanceled``
+    or ``OrderCancelRejected`` -- the request and its outcome are separate records so
+    the journal shows attempts that failed, not just the ones that worked."""
+
+    EVENT_TYPE: ClassVar[str] = "order.cancel_requested"
+
+    account_id: AccountId
+    order_id: OrderId
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderCancelRejected(Event):
+    EVENT_TYPE: ClassVar[str] = "order.cancel_rejected"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderTriggered(Event):
+    """A stop or stop-limit order's trigger price was touched.
+
+    Emitted separately from the fill it usually causes, because the trigger and the
+    execution are genuinely different moments: a stop-limit triggers into a resting
+    limit order that may not fill for a long time, or ever.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "order.triggered"
+
+    account_id: AccountId
+    order_id: OrderId
+    trigger_price: Price
+    """The market price that crossed the stop, not the stop price itself."""
 
 
 # --------------------------------------------------------------------------------------

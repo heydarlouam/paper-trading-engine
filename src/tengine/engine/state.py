@@ -1,0 +1,499 @@
+"""The engine core: a pure, synchronous state machine over events.
+
+The one architectural rule
+--------------------------
+``EngineState.apply(event) -> list[Event]`` is plain synchronous Python. No ``async``,
+no ``await``, no I/O, no database, and -- critically -- **no clock read**. Every
+timestamp on an emitted event is copied from the event that caused it, so causation is
+visible in the data and replay reproduces timestamps exactly.
+
+Everything around this class is asyncio: market-data adapters, the API, WebSocket
+fan-out, persistence. The boundary between the two worlds is exactly one asyncio task
+that drains a queue, calls ``apply`` synchronously, journals the results, and publishes
+them. That is "functional core, imperative shell", and it is the LMAX single-writer
+principle: one thread owns the state, so there are no locks and no interleaving to
+reason about.
+
+The payoff is that this file is testable by feeding it a list and comparing a list.
+
+Replay
+------
+``apply`` ignores events the engine itself emitted (``OrderAccepted``, ``OrderFilled``,
+and friends). Their effects were already folded in when the event that caused them was
+applied, so re-applying would double-count. This makes an entire journal safe to feed
+straight back in: only commands and market data do anything, and the outputs regenerate
+identically. That property *is* the event-sourcing claim, and ``tests/property``
+asserts it.
+
+Deliberate simplifications, each pessimistic
+--------------------------------------------
+* **Orders never fill at submission time**, only on the next market event. Filling
+  against a remembered quote would hand out liquidity that other orders already
+  consumed from that same quote, and would let an order fill at a price the market may
+  have left long ago.
+* **IOC and FOK get exactly one attempt** -- the next market event after submission --
+  and are cancelled immediately after it. In a discrete-event simulator "immediately"
+  can only mean "at the next observation of the market".
+* **Fees are zero here.** Fee schedules belong to the ledger (Phase 2); leaving the
+  field on ``OrderFilled`` and filling it with zero keeps the event shape stable when
+  they arrive.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from tengine.core.events import (
+    AccountId,
+    Event,
+    FillId,
+    InstrumentId,
+    JsonValue,
+    MarketQuote,
+    MarketTrade,
+    OrderAccepted,
+    OrderCanceled,
+    OrderCancelRejected,
+    OrderCancelRequested,
+    OrderFilled,
+    OrderId,
+    OrderRejected,
+    OrderStatus,
+    OrderSubmitted,
+    OrderTriggered,
+    OrderType,
+    Side,
+    TimeInForce,
+)
+from tengine.core.fixed import Money, Price, Quantity
+from tengine.engine.book import OrderBook
+from tengine.engine.fills import FillModel, MatchResult, QuoteDrivenFillModel
+from tengine.marketdata.canonical import MarketEvent
+from tengine.oms.order import Order
+
+__all__ = ["EngineState"]
+
+_ONE_SHOT_TIF = frozenset({TimeInForce.IOC, TimeInForce.FOK})
+
+
+class EngineState:
+    """All engine state for every instrument and account. Single-writer, no I/O."""
+
+    __slots__ = ("_arrival_seq", "_books", "_fill_seq", "_last_quote", "_seen", "fill_model")
+
+    def __init__(self, fill_model: FillModel | None = None) -> None:
+        self.fill_model: FillModel = (
+            fill_model if fill_model is not None else QuoteDrivenFillModel()
+        )
+        self._books: dict[InstrumentId, OrderBook] = {}
+        self._last_quote: dict[InstrumentId, MarketQuote] = {}
+        self._seen: dict[OrderId, InstrumentId] = {}
+        self._arrival_seq = 0
+        self._fill_seq = 0
+
+    # ---- entry point --------------------------------------------------------
+
+    def apply(self, event: Event) -> list[Event]:
+        """Fold one event in and return everything it causes.
+
+        Unrecognised events -- including this engine's own output -- are ignored, which
+        is what lets a whole journal be replayed through here safely.
+        """
+        if isinstance(event, OrderSubmitted):
+            return self._on_submit(event)
+        if isinstance(event, OrderCancelRequested):
+            return self._on_cancel_request(event)
+        if isinstance(event, MarketQuote | MarketTrade):
+            return self._on_market(event)
+        return []
+
+    def apply_all(self, events: Iterable[Event]) -> list[Event]:
+        """Fold a sequence in, returning the concatenated output. Convenience for tests."""
+        produced: list[Event] = []
+        for event in events:
+            produced.extend(self.apply(event))
+        return produced
+
+    # ---- submission ---------------------------------------------------------
+
+    def _on_submit(self, event: OrderSubmitted) -> list[Event]:
+        reason = self._rejection_reason(event)
+        if reason is not None:
+            return [
+                OrderRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason=reason,
+                )
+            ]
+
+        self._arrival_seq += 1
+        is_stop = event.order_type in (OrderType.STOP, OrderType.STOP_LIMIT)
+        order = Order(
+            account_id=event.account_id,
+            order_id=event.order_id,
+            instrument_id=event.instrument_id,
+            side=event.side,
+            order_type=event.order_type,
+            quantity=event.quantity,
+            time_in_force=event.time_in_force,
+            arrival=self._arrival_seq,
+            limit_price=event.limit_price,
+            stop_price=event.stop_price,
+            triggered=not is_stop,
+        ).with_status(OrderStatus.PENDING)
+
+        self._book(event.instrument_id).add(order)
+        self._seen[event.order_id] = event.instrument_id
+        return [
+            OrderAccepted(
+                ts_ns=event.ts_ns,
+                account_id=event.account_id,
+                order_id=event.order_id,
+            )
+        ]
+
+    def _rejection_reason(self, event: OrderSubmitted) -> str | None:
+        """Why this order cannot be accepted, or None if it can.
+
+        Order ids are never recycled, even after an order reaches a terminal state: a
+        resubmitted id is far more likely to be a client retry bug than a deliberate
+        reuse, and accepting it would silently attach fills to the wrong order.
+        """
+        if event.order_id in self._seen:
+            return f"duplicate order id {event.order_id}"
+        if not event.quantity.is_positive:
+            return f"quantity must be positive, got {event.quantity}"
+
+        needs_limit = event.order_type in (OrderType.LIMIT, OrderType.STOP_LIMIT)
+        needs_stop = event.order_type in (OrderType.STOP, OrderType.STOP_LIMIT)
+
+        if needs_limit and event.limit_price is None:
+            return f"{event.order_type.value} order requires a limit price"
+        if not needs_limit and event.limit_price is not None:
+            return f"{event.order_type.value} order must not carry a limit price"
+        if needs_stop and event.stop_price is None:
+            return f"{event.order_type.value} order requires a stop price"
+        if not needs_stop and event.stop_price is not None:
+            return f"{event.order_type.value} order must not carry a stop price"
+
+        if event.limit_price is not None and not event.limit_price.is_positive:
+            return f"limit price must be positive, got {event.limit_price}"
+        if event.stop_price is not None and not event.stop_price.is_positive:
+            return f"stop price must be positive, got {event.stop_price}"
+        return None
+
+    # ---- cancellation -------------------------------------------------------
+
+    def _on_cancel_request(self, event: OrderCancelRequested) -> list[Event]:
+        instrument_id = self._seen.get(event.order_id)
+        book = self._books.get(instrument_id) if instrument_id is not None else None
+        order = book.get(event.order_id) if book is not None else None
+
+        if order is None:
+            reason = (
+                "order is not working (already filled, cancelled, or rejected)"
+                if event.order_id in self._seen
+                else f"unknown order id {event.order_id}"
+            )
+            return [
+                OrderCancelRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason=reason,
+                )
+            ]
+
+        # Cross-account cancellation is refused here as well as at the API layer.
+        # Phase 3 adds tenancy scoping, but the engine should not depend on a caller
+        # above it having got the check right.
+        if order.account_id != event.account_id:
+            return [
+                OrderCancelRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason=f"order {event.order_id} belongs to another account",
+                )
+            ]
+
+        assert book is not None  # narrowed by `order is not None`
+        return self._cancel(book, order, event.ts_ns, "cancelled by request")
+
+    def _cancel(self, book: OrderBook, order: Order, ts_ns: int, reason: str) -> list[Event]:
+        book.update(order.with_status(OrderStatus.CANCELED))
+        return [
+            OrderCanceled(
+                ts_ns=ts_ns,
+                account_id=order.account_id,
+                order_id=order.order_id,
+                reason=reason,
+            )
+        ]
+
+    # ---- market data --------------------------------------------------------
+
+    def _on_market(self, event: MarketEvent) -> list[Event]:
+        if isinstance(event, MarketQuote):
+            self._last_quote[event.instrument_id] = event
+
+        book = self._books.get(event.instrument_id)
+        if book is None or len(book) == 0:
+            return []
+
+        produced = self._apply_match(
+            self.fill_model.on_market_event(event, book), book, event.ts_ns
+        )
+        produced.extend(self._retire_one_shot(book, event.ts_ns))
+        return produced
+
+    def _apply_match(self, result: MatchResult, book: OrderBook, ts_ns: int) -> list[Event]:
+        """Apply triggers, then fills. Order matters: a fill may belong to a stop that
+        this very event triggered, and the book must know it is live first."""
+        produced: list[Event] = []
+
+        for trigger in result.triggers:
+            order = book.get(trigger.order_id)
+            if order is None or not order.needs_trigger:  # pragma: no cover - defensive
+                continue
+            book.update(order.as_triggered())
+            produced.append(
+                OrderTriggered(
+                    ts_ns=ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    trigger_price=trigger.trigger_price,
+                )
+            )
+
+        for fill in result.fills:
+            order = book.get(fill.order_id)
+            if order is None:  # pragma: no cover - defensive
+                continue
+            filled = order.with_fill(fill.quantity)
+            book.update(filled)
+
+            self._fill_seq += 1
+            produced.append(
+                OrderFilled(
+                    ts_ns=ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    fill_id=FillId(f"fill-{self._fill_seq}"),
+                    instrument_id=order.instrument_id,
+                    side=order.side,
+                    price=fill.price,
+                    quantity=fill.quantity,
+                    fees=Money.zero(),
+                    leaves_quantity=filled.leaves_quantity,
+                )
+            )
+
+        return produced
+
+    def _retire_one_shot(self, book: OrderBook, ts_ns: int) -> list[Event]:
+        """Cancel IOC/FOK orders that have now had their single attempt.
+
+        Any such order still on the book was exposed to the market event just
+        processed, because submission never fills. So one pass with no bookkeeping is
+        enough: nothing survives to a second market event.
+        """
+        produced: list[Event] = []
+        for order in book.working():
+            if order.time_in_force not in _ONE_SHOT_TIF:
+                continue
+            reason = (
+                "FOK: could not be filled in full"
+                if order.time_in_force is TimeInForce.FOK
+                else "IOC: unfilled remainder cancelled"
+            )
+            produced.extend(self._cancel(book, order, ts_ns, reason))
+        return produced
+
+    # ---- queries ------------------------------------------------------------
+
+    def _book(self, instrument_id: InstrumentId) -> OrderBook:
+        book = self._books.get(instrument_id)
+        if book is None:
+            book = OrderBook(instrument_id)
+            self._books[instrument_id] = book
+        return book
+
+    def order(self, order_id: OrderId) -> Order | None:
+        """The working order with this id, or None if unknown or already terminal."""
+        instrument_id = self._seen.get(order_id)
+        if instrument_id is None:
+            return None
+        book = self._books.get(instrument_id)
+        return book.get(order_id) if book is not None else None
+
+    def working_orders(self) -> tuple[Order, ...]:
+        """Every live order across every instrument, in a deterministic order."""
+        return tuple(
+            order
+            for instrument_id in sorted(self._books)
+            for order in self._books[instrument_id].working()
+        )
+
+    def last_quote(self, instrument_id: InstrumentId) -> MarketQuote | None:
+        return self._last_quote.get(instrument_id)
+
+    # ---- snapshots ----------------------------------------------------------
+
+    def to_snapshot(self) -> dict[str, JsonValue]:
+        """Serialise the whole state.
+
+        Snapshots are a pure optimisation for recovery: deleting every snapshot must
+        still yield identical state from a full journal replay. Nothing may live here
+        that is not also derivable from the journal -- if anything were, the
+        event-sourcing claim would be false.
+        """
+        return {
+            "arrival_seq": self._arrival_seq,
+            "fill_seq": self._fill_seq,
+            "orders": [_encode_order(order) for order in self.working_orders()],
+            "quotes": [
+                _encode_quote(self._last_quote[instrument_id])
+                for instrument_id in sorted(self._last_quote)
+            ],
+            "seen": [[str(order_id), str(self._seen[order_id])] for order_id in sorted(self._seen)],
+        }
+
+    def restore(self, snapshot: Mapping[str, JsonValue]) -> None:
+        """Rebuild from a snapshot, discarding current state."""
+        self._books = {}
+        self._last_quote = {}
+        self._seen = {}
+        self._arrival_seq = _require_int(snapshot, "arrival_seq")
+        self._fill_seq = _require_int(snapshot, "fill_seq")
+
+        for raw in _require_list(snapshot, "orders"):
+            order = _decode_order(raw)
+            self._book(order.instrument_id).add(order)
+
+        for raw in _require_list(snapshot, "quotes"):
+            quote = _decode_quote(raw)
+            self._last_quote[quote.instrument_id] = quote
+
+        for raw in _require_list(snapshot, "seen"):
+            if not isinstance(raw, list) or len(raw) != 2:
+                raise ValueError(f"malformed 'seen' entry in snapshot: {raw!r}")
+            order_id, instrument_id = raw
+            if not isinstance(order_id, str) or not isinstance(instrument_id, str):
+                raise ValueError(f"malformed 'seen' entry in snapshot: {raw!r}")
+            self._seen[OrderId(order_id)] = InstrumentId(instrument_id)
+
+
+# --------------------------------------------------------------------------------------
+# Snapshot codec
+# --------------------------------------------------------------------------------------
+# Hand-written for the same reason the event codec is: money must be written as a
+# canonical decimal string and never as a float, and the output must be byte-stable so
+# two runs of the same inputs produce identical snapshot files.
+
+
+def _encode_order(order: Order) -> dict[str, JsonValue]:
+    return {
+        "account_id": str(order.account_id),
+        "order_id": str(order.order_id),
+        "instrument_id": str(order.instrument_id),
+        "side": order.side.value,
+        "order_type": order.order_type.value,
+        "quantity": str(order.quantity),
+        "time_in_force": order.time_in_force.value,
+        "arrival": order.arrival,
+        "limit_price": None if order.limit_price is None else str(order.limit_price),
+        "stop_price": None if order.stop_price is None else str(order.stop_price),
+        "status": order.status.value,
+        "filled_quantity": str(order.filled_quantity),
+        "triggered": order.triggered,
+    }
+
+
+def _decode_order(raw: JsonValue) -> Order:
+    fields = _as_mapping(raw, "order")
+    limit = _optional_text(fields, "limit_price")
+    stop = _optional_text(fields, "stop_price")
+    return Order(
+        account_id=AccountId(_text(fields, "account_id")),
+        order_id=OrderId(_text(fields, "order_id")),
+        instrument_id=InstrumentId(_text(fields, "instrument_id")),
+        side=Side(_text(fields, "side")),
+        order_type=OrderType(_text(fields, "order_type")),
+        quantity=Quantity.parse(_text(fields, "quantity")),
+        time_in_force=TimeInForce(_text(fields, "time_in_force")),
+        arrival=_require_int(fields, "arrival"),
+        limit_price=None if limit is None else Price.parse(limit),
+        stop_price=None if stop is None else Price.parse(stop),
+        status=OrderStatus(_text(fields, "status")),
+        filled_quantity=Quantity.parse(_text(fields, "filled_quantity")),
+        triggered=_flag(fields, "triggered"),
+    )
+
+
+def _encode_quote(quote: MarketQuote) -> dict[str, JsonValue]:
+    return {
+        "ts_ns": quote.ts_ns,
+        "instrument_id": str(quote.instrument_id),
+        "bid": str(quote.bid),
+        "ask": str(quote.ask),
+        "bid_size": str(quote.bid_size),
+        "ask_size": str(quote.ask_size),
+    }
+
+
+def _decode_quote(raw: JsonValue) -> MarketQuote:
+    fields = _as_mapping(raw, "quote")
+    return MarketQuote(
+        ts_ns=_require_int(fields, "ts_ns"),
+        instrument_id=InstrumentId(_text(fields, "instrument_id")),
+        bid=Price.parse(_text(fields, "bid")),
+        ask=Price.parse(_text(fields, "ask")),
+        bid_size=Quantity.parse(_text(fields, "bid_size")),
+        ask_size=Quantity.parse(_text(fields, "ask_size")),
+    )
+
+
+def _as_mapping(raw: JsonValue, label: str) -> Mapping[str, JsonValue]:
+    if not isinstance(raw, dict):
+        raise ValueError(f"expected a {label} object in the snapshot, got {type(raw).__name__}")
+    return raw
+
+
+def _require_int(source: Mapping[str, JsonValue], key: str) -> int:
+    value = source.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"snapshot field {key!r} must be an int, got {value!r}")
+    return value
+
+
+def _require_list(source: Mapping[str, JsonValue], key: str) -> list[JsonValue]:
+    value = source.get(key)
+    if not isinstance(value, list):
+        raise ValueError(f"snapshot field {key!r} must be a list, got {value!r}")
+    return value
+
+
+def _text(source: Mapping[str, JsonValue], key: str) -> str:
+    value = source.get(key)
+    if not isinstance(value, str):
+        raise ValueError(f"snapshot field {key!r} must be a string, got {value!r}")
+    return value
+
+
+def _optional_text(source: Mapping[str, JsonValue], key: str) -> str | None:
+    value = source.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"snapshot field {key!r} must be a string or null, got {value!r}")
+    return value
+
+
+def _flag(source: Mapping[str, JsonValue], key: str) -> bool:
+    value = source.get(key)
+    if not isinstance(value, bool):
+        raise ValueError(f"snapshot field {key!r} must be a bool, got {value!r}")
+    return value

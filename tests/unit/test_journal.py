@@ -27,6 +27,7 @@ from tengine.core.events import (
 from tengine.core.events import OrderType as OT
 from tengine.core.fixed import Money, Price, Quantity
 from tengine.core.journal import EventJournal, SnapshotStore
+from tengine.engine.state import EngineState
 
 
 def make_quote(ts_ns: int, bid: str, ask: str) -> MarketQuote:
@@ -252,65 +253,71 @@ class TestSnapshots:
 
 
 class TestReplayDeterminism:
-    """Phase 0 acceptance: state rebuilt from the journal equals state built live."""
+    """Phase 0 acceptance: state rebuilt from the journal equals state built live.
+
+    Phase 1 replaced the original stand-in reducer with the real ``EngineState``, so
+    this now asserts the property over the actual engine. That matters: a toy fold can
+    be trivially replayable while the real state machine is not.
+    """
 
     @staticmethod
-    def fold(events: list[Event]) -> dict[str, str]:
-        """A stand-in reducer. Phase 1 replaces it with the real EngineState.apply."""
-        state: dict[str, str] = {"filled_qty": "0", "last_price": "0"}
-        for event in events:
-            if isinstance(event, OrderFilled):
-                total = Quantity.parse(state["filled_qty"]) + event.quantity
-                state["filled_qty"] = str(total)
-                state["last_price"] = str(event.price)
-            elif isinstance(event, MarketQuote):
-                state["last_price"] = str(event.ask)
-        return state
+    def session() -> list[Event]:
+        """Input events only -- the engine regenerates its own output on replay."""
+        events: list[Event] = [make_submit(1, "o1")]
+        events.extend(make_quote(i * 1_000, f"{180 + i}.01", f"{180 + i}.02") for i in range(20))
+        return events
+
+    @staticmethod
+    def journalled(inputs: list[Event]) -> tuple[EngineState, list[Event]]:
+        """Run a session live, returning the engine and everything that hit the journal."""
+        live = EngineState()
+        written: list[Event] = []
+        for event in inputs:
+            written.append(event)
+            written.extend(live.apply(event))
+        return live, written
 
     def test_replayed_state_matches_live_state(self, tmp_path: Path) -> None:
         path = tmp_path / "j.jsonl"
-        events: list[Event] = []
-        for i in range(1, 21):
-            events.append(make_quote(i, f"{i}.01", f"{i}.02"))
-            if i % 3 == 0:
-                events.append(make_fill(i, f"o{i}"))
-
-        live_state = self.fold(events)
-        with EventJournal(path) as journal:
-            journal.append_all(events)
+        live, written = self.journalled(self.session())
+        assert any(isinstance(e, OrderFilled) for e in written), "session must exercise fills"
 
         with EventJournal(path) as journal:
-            replayed_state = self.fold([r.event for r in journal.replay()])
+            journal.append_all(written)
 
-        assert replayed_state == live_state
+        replayed = EngineState()
+        with EventJournal(path) as journal:
+            replayed.apply_all([record.event for record in journal.replay()])
+
+        assert replayed.to_snapshot() == live.to_snapshot()
 
     def test_snapshot_plus_tail_equals_full_replay(self, tmp_path: Path) -> None:
         """Snapshots must be a pure optimisation: deleting them changes nothing."""
         path = tmp_path / "j.jsonl"
         store = SnapshotStore(tmp_path / "snapshots")
+        inputs = self.session()
+        midpoint = len(inputs) // 2
 
-        events: list[Event] = [make_fill(i, f"o{i}") for i in range(1, 11)]
+        live = EngineState()
         with EventJournal(path) as journal:
-            journal.append_all(events)
+            for index, event in enumerate(inputs):
+                records = journal.append_all([event, *live.apply(event)])
+                if index == midpoint:
+                    # Snapshot on an input boundary, so the seq is a consistent cut.
+                    store.save(records[-1].seq, live.to_snapshot())
 
-            # Snapshot as of seq 6, then recover from snapshot + tail.
-            snapshot_state = self.fold(events[:6])
-            store.save(6, snapshot_state)
-
+        full = EngineState()
         with EventJournal(path) as journal:
-            full = self.fold([r.event for r in journal.replay()])
+            full.apply_all([record.event for record in journal.replay()])
 
-            loaded = store.load_latest()
-            assert loaded is not None
-            seq, state = loaded
-            tail = [r.event for r in journal.replay(from_seq=seq + 1)]
+        loaded = store.load_latest()
+        assert loaded is not None
+        seq, state = loaded
 
-            recovered = dict(state)
-            for event in tail:
-                assert isinstance(event, OrderFilled)
-                recovered["filled_qty"] = str(
-                    Quantity.parse(recovered["filled_qty"]) + event.quantity
-                )
-                recovered["last_price"] = str(event.price)
+        recovered = EngineState()
+        recovered.restore(state)
+        with EventJournal(path) as journal:
+            recovered.apply_all([record.event for record in journal.replay(from_seq=seq + 1)])
 
-        assert recovered == full
+        assert recovered.to_snapshot() == full.to_snapshot()
+        assert full.to_snapshot() == live.to_snapshot()
