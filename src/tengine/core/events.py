@@ -44,6 +44,7 @@ __all__ = [
     "FundsDeposited",
     "InstrumentId",
     "JsonValue",
+    "MarginStatusChanged",
     "MarketQuote",
     "MarketTrade",
     "OrderAccepted",
@@ -53,6 +54,7 @@ __all__ = [
     "OrderFilled",
     "OrderId",
     "OrderRejected",
+    "OrderRiskRejected",
     "OrderStatus",
     "OrderSubmitted",
     "OrderTriggered",
@@ -313,6 +315,59 @@ class OrderTriggered(Event):
     order_id: OrderId
     trigger_price: Price
     """The market price that crossed the stop, not the stop price itself."""
+
+
+# --------------------------------------------------------------------------------------
+# Risk
+# --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderRiskRejected(Event):
+    """An order refused by pre-trade risk, before the engine ever saw it.
+
+    Deliberately self-contained: it carries the order's terms rather than referring to
+    an ``OrderSubmitted`` that was never journalled. That is what keeps replay honest --
+    the engine cannot accept an order it was never given, so a replayed journal
+    reproduces the refusal by simply not containing the submission, with no risk state
+    to reconstruct and no chance of the two diverging.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "order.risk_rejected"
+
+    account_id: AccountId
+    order_id: OrderId
+    instrument_id: InstrumentId
+    side: Side
+    order_type: OrderType
+    quantity: Quantity
+    reason: str
+    required: Money
+    """What the order would have cost. Zero when the refusal was not about affordability."""
+
+    available: Money
+    """Buying power at the moment of refusal."""
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MarginStatusChanged(Event):
+    """An account moved between margin states.
+
+    Emitted only on a *transition*, not on every heartbeat: a status that has not
+    changed is not news, and publishing it twice a second would drown the event stream
+    it shares with fills.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "margin.status_changed"
+
+    account_id: AccountId
+    previous: str
+    current: str
+    equity: Money
+    requirement: Money
+    ratio_bps: int
 
 
 # --------------------------------------------------------------------------------------

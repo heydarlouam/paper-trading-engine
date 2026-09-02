@@ -25,6 +25,7 @@ from tengine.core.events import (
     OrderCancelRequested,
     OrderId,
     OrderRejected,
+    OrderRiskRejected,
     OrderSubmitted,
 )
 from tengine.persistence import models
@@ -99,7 +100,11 @@ async def place_order(
     )
 
     for event in produced:
-        if isinstance(event, OrderRejected):
+        # Two refusals, both 422 and both carrying the reason. The engine rejects an
+        # order whose *shape* is wrong; the risk gate rejects one the account cannot
+        # afford. They arrive as different events because only one of them ever reaches
+        # the engine -- see runtime.risk_gate -- but the caller does not care which.
+        if isinstance(event, OrderRejected | OrderRiskRejected):
             raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
 
     stored = await OrderRepository(session, tenant).by_id(str(order_id))

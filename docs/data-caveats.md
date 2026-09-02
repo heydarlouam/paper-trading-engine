@@ -51,10 +51,22 @@ Notice 26-10, replacing it with an intraday-margin framework. That date falls af
 knowledge cutoff of the assistant that helped build this, so it is **unverified**.
 
 The day-trading regime is therefore implemented as a configuration flag
-(`legacy_pdt` | `intraday_margin`) rather than a hardcoded rule. Verify the current
-regulation before presenting either as current. Building it as a pluggable regime is
-better design regardless, and means a wrong premise costs a config change rather than a
-rewrite.
+(`legacy_pdt` | `intraday_margin` | `unrestricted`) rather than a hardcoded rule, and the
+**default is `legacy_pdt`** — the long-standing FINRA 4210 rule, which is the one that
+can actually be confirmed. Verify the current regulation before presenting either as
+current. Building it as a pluggable regime is better design regardless, and means a wrong
+premise costs a config change rather than a rewrite.
+
+Three further approximations in the Phase 4 risk work, stated rather than hidden:
+
+- **Day trades are counted in UTC days, not exchange sessions.** A real session runs
+  09:30–16:00 New York, so a trade at 21:00 UTC Monday and one at 02:00 UTC Tuesday are
+  the same session but different days here. The five-day window is calendar rather than
+  business days. Session calendars arrive with Phase 5.
+- **A margin call is not sticky.** An account whose equity recovers is no longer called;
+  real brokers often hold the call open until it is met in cash.
+- **Settlement (T+1) is not modelled**, so cash from a sale is spendable immediately. For
+  a paper account that is a timing difference, not a different answer.
 
 ## 4. Throughput figures are not claims about this system
 

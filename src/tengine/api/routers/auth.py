@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.config import Settings
-from tengine.api.deps import get_current_user, get_runner, get_session, get_settings
+from tengine.api.deps import get_current_user, get_gate, get_runner, get_session, get_settings
 from tengine.api.schemas import Credentials, RefreshRequest, Registration, TokenOut, UserOut
 from tengine.api.security import (
     REFRESH,
@@ -31,9 +31,12 @@ from tengine.core.events import AccountId, FundsDeposited
 from tengine.core.fixed import Money
 from tengine.persistence.models import Account, User
 from tengine.persistence.repositories import AuthRepository
+from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_UNPROCESSABLE = 422
 
 _clock = LiveClock()
 
@@ -49,12 +52,19 @@ async def register(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
     runner: EngineRunner = Depends(get_runner),
+    gate: RiskGate = Depends(get_gate),
 ) -> TokenOut:
     users = AuthRepository(session)
 
     if await users.email_taken(body.email):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="that email is already registered"
+        )
+
+    mode = (body.mode or settings.default_account_mode).upper()
+    if mode not in ("CASH", "MARGIN"):
+        raise HTTPException(
+            status_code=_UNPROCESSABLE, detail=f"account mode must be CASH or MARGIN, got {mode!r}"
         )
 
     now = _clock.now_ns()
@@ -70,9 +80,14 @@ async def register(
         user_id=user.id,
         name=body.account_name,
         base_currency="USD",
-        mode="CASH",
+        mode=mode,
         created_at_ns=now,
     )
+    # The gate screens orders from an in-memory set rather than a per-order query, so a
+    # new account has to be announced to it or its first margin order would be judged as
+    # a cash account's.
+    gate.register_account(AccountId(account.id), is_margin=mode == "MARGIN")
+
     session.add_all([user, account])
     # Flushed before the deposit so the ledger's foreign key to accounts is satisfied
     # when the runner writes the posting.

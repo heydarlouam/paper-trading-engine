@@ -81,6 +81,21 @@ class Settings:
 
     feed_interval_seconds: float = 1.0
 
+    margin_watch: bool = field(default_factory=lambda: _env("MARGIN_WATCH", "1") == "1")
+    """Whether the margin heartbeat runs.
+
+    On by default -- an account can be liquidated by a price it never traded at, so
+    without the sweep a margin call would never fire. Tests turn it off and drive
+    ``MarginWatch.sweep()`` by hand, because a background task deciding to liquidate
+    mid-assertion is exactly the nondeterminism the engine design exists to avoid."""
+
+    margin_interval_seconds: float = 0.5
+    """The heartbeat, per the architecture spec."""
+
+    default_account_mode: str = field(default_factory=lambda: _env("ACCOUNT_MODE", "CASH"))
+    """CASH or MARGIN for newly registered accounts. Cash is the safe default: it cannot
+    borrow, so it cannot be called."""
+
     def __post_init__(self) -> None:
         # RFC 7518 §3.2 puts the floor for HS256 at the hash output size. PyJWT only
         # warns below it; a warning about a weak signing key is the kind of thing that

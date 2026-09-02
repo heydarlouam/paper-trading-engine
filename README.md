@@ -7,7 +7,8 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 
 ## Status
 
-**Phase 3 complete** — the engine, the books, and a live API in front of them. See
+**Phase 4 complete** — the engine, the books, a live API, and the risk that governs
+them. See
 [docs/architecture.md](docs/architecture.md) for the design and
 [docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
@@ -17,7 +18,7 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 | 1 | Order book, fill models, OMS state machine, synthetic feed | ✅ Done |
 | 2 | Double-entry ledger, positions, PnL | ✅ Done |
 | 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | ✅ Done |
-| 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | |
+| 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | ✅ Done |
 | 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | |
 | 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, assignment | |
 | 7 | True price-time-priority matching engine, React dashboard, deploy | |
@@ -127,6 +128,31 @@ possible.
 | [0007](docs/decisions/ADR-0007-pessimistic-fill-semantics.md) | Fills biased against the trader wherever the honest answer is ambiguous |
 | [0008](docs/decisions/ADR-0008-double-entry-ledger.md) | Real double-entry bookkeeping; positions store total cost, not average price |
 | [0009](docs/decisions/ADR-0009-api-and-the-single-writer.md) | An HTTP/WebSocket surface over a single-writer engine; tenant scoping that fails closed |
+| [0010](docs/decisions/ADR-0010-risk-and-margin.md) | Risk as pure functions of a snapshot; the margin machine; the one float exemption |
+
+## Risk is a pure function of a snapshot
+
+Every calculation in `risk/` takes an `AccountSnapshot` and returns a number — no
+database, no clock, no books. A margin-call scenario is four constructed snapshots
+rather than forty events through an engine, which is why the boundary cases that matter
+(a flipped position, a hedged book, an account with no marks) are three lines each.
+
+Reg-T is implemented as it actually works: 50% initial, 25% maintenance on longs and
+**30% on shorts**, because a long can only fall to zero while a short's loss is
+unbounded. Long and short exposure are never netted — a book long \$50k and short \$50k
+has zero net exposure and a very real margin requirement.
+
+The margin machine runs `HEALTHY → AT_RISK → MARGIN_CALL → LIQUIDATING` on a 500 ms
+heartbeat rather than on fills, because an account can be liquidated by a price it never
+traded at. Liquidating orders go through the runner like any other order: journalled,
+screened, and filled by the same machinery. See
+[ADR-0010](docs/decisions/ADR-0010-risk-and-margin.md).
+
+**The pattern-day-trader rule is a config flag, not a hardcoded rule.** The source
+material claims FINRA ended the \$25,000 minimum on 4 June 2026; that is after the
+assistant's knowledge cutoff and is unverified. Both regimes are implemented and the
+default is the one that can be confirmed — verify the current regulation before
+presenting either as current.
 
 ## Tenant isolation without row-level security
 

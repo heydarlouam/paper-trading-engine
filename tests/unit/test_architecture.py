@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -35,7 +36,7 @@ cost and realised PnL, which is money arithmetic by any definition -- the origin
 was written before the package existed.
 """
 
-PURE_CORE = ("engine", "ledger", "portfolio")
+PURE_CORE = ("engine", "ledger", "portfolio", "risk")
 """Packages that must stay synchronous and free of I/O.
 
 The engine is the one the spec calls out, but the ledger and portfolio are projections
@@ -44,6 +45,19 @@ replay. Persistence happens in a layer above them, and letting I/O leak in here 
 cost the replayability that makes the books auditable.
 """
 
+
+STATISTICS_ONLY: set[str] = {"tengine/portfolio/metrics.py"}
+"""The one documented exemption from the float ban.
+
+Performance ratios are dimensionless statistics over inputs that are already estimates,
+and a standard deviation needs a square root -- which in fixed point would be both harder
+and *less* accurate than the float it replaced. Money must be exact because it counts
+indivisible units; a Sharpe ratio need not be.
+
+The exemption is one file, named here, with the reason written down. What it does **not**
+license is floats flowing back into money, which ``TestFloatsNeverBecomeMoney`` checks
+separately -- that is the part that would actually corrupt a balance.
+"""
 
 OUTSIDE_PERSISTENCE: list[Path]
 """Every source file that is *not* allowed to run statements on a session."""
@@ -67,8 +81,21 @@ def relative(path: Path) -> str:
 
 
 OUTSIDE_PERSISTENCE = python_files(
-    "api", "core", "engine", "ledger", "marketdata", "oms", "portfolio", "runtime", "tenancy"
+    "api",
+    "core",
+    "engine",
+    "ledger",
+    "marketdata",
+    "oms",
+    "portfolio",
+    "risk",
+    "runtime",
+    "tenancy",
 )
+
+MONEY_PATH_FILES = [
+    path for path in python_files(*MONEY_PATH) if relative(path) not in STATISTICS_ONLY
+]
 
 
 class TestNoFloatsInTheMoneyPath:
@@ -78,7 +105,7 @@ class TestNoFloatsInTheMoneyPath:
         """Guards the guard: a typo in a package name would silently check nothing."""
         assert python_files(*MONEY_PATH), "no source found to check -- is MONEY_PATH stale?"
 
-    @pytest.mark.parametrize("path", python_files(*MONEY_PATH), ids=relative)
+    @pytest.mark.parametrize("path", MONEY_PATH_FILES, ids=relative)
     def test_no_float_conversions(self, path: Path) -> None:
         offenders = [
             node.lineno
@@ -93,7 +120,7 @@ class TestNoFloatsInTheMoneyPath:
             f"to prevent."
         )
 
-    @pytest.mark.parametrize("path", python_files(*MONEY_PATH), ids=relative)
+    @pytest.mark.parametrize("path", MONEY_PATH_FILES, ids=relative)
     def test_no_float_literals(self, path: Path) -> None:
         offenders = [
             node.lineno
@@ -105,7 +132,7 @@ class TestNoFloatsInTheMoneyPath:
             f"Use an integer at scale 9, or Price.parse('...') for a decimal."
         )
 
-    @pytest.mark.parametrize("path", python_files(*MONEY_PATH), ids=relative)
+    @pytest.mark.parametrize("path", MONEY_PATH_FILES, ids=relative)
     def test_no_true_division(self, path: Path) -> None:
         """``/`` produces a float even from two ints. ``div_round`` is the way to divide."""
         offenders = [
@@ -252,4 +279,47 @@ class TestRawSessionAccessIsConfined:
             f"Only tengine.persistence may do that -- the tenant predicate is applied by "
             f"the ORM hook, so a query written outside the repositories is a query that "
             f"can silently return another account's rows. Add a repository method."
+        )
+
+
+class TestFloatsNeverBecomeMoney:
+    """The boundary that the statistics exemption does *not* license crossing.
+
+    ``portfolio/metrics.py`` may compute in floating point. What it may never do is turn
+    a float back into a monetary value -- ``Money(0.1 * balance)`` would reintroduce
+    exactly the imprecision the whole fixed-point design exists to prevent, and it would
+    do it inside a module nobody thinks of as touching money.
+
+    So the exemption is paired with this: floats in, ratios out, and no path back.
+    """
+
+    MONEY_TYPES: ClassVar[set[str]] = {"Money", "Price", "Quantity", "Fixed"}
+
+    @pytest.mark.parametrize(
+        "path",
+        [SOURCE_ROOT / name.split("/", 1)[1] for name in sorted(STATISTICS_ONLY)],
+        ids=sorted(STATISTICS_ONLY),
+    )
+    def test_no_money_is_constructed_from_arithmetic(self, path: Path) -> None:
+        """A money constructor here may only take an exact value, never an expression.
+
+        ``Money.zero()`` and ``Money(other.raw)`` are fine. ``Money(fraction * total)``
+        is not, and neither is anything else computed -- because at this point in the
+        module the computed thing is a float.
+        """
+        offenders: list[str] = []
+        for node in ast.walk(parsed(path)):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                continue
+            if node.func.id not in self.MONEY_TYPES:
+                continue
+            for argument in node.args:
+                if isinstance(argument, ast.BinOp | ast.Call):
+                    offenders.append(f"{node.func.id}(...) at line {node.lineno}")
+
+        assert not offenders, (
+            f"{relative(path)} builds a monetary value from a computed expression: "
+            f"{offenders}. This module is exempt from the float ban so it can compute "
+            f"statistics -- that exemption does not extend to turning a float back into "
+            f"money. Derive currency figures by subtracting exact values instead."
         )

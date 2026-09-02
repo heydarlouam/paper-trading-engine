@@ -27,7 +27,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from tengine.api.config import Settings
-from tengine.api.routers import auth, market, orders, portfolio
+from tengine.api.routers import auth, market, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
 from tengine.core.events import InstrumentId
@@ -35,15 +35,19 @@ from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.adapters.synthetic import SyntheticFeed
-from tengine.persistence.bootstrap import seed_instruments
+from tengine.persistence.bootstrap import load_margin_accounts, seed_instruments
 from tengine.persistence.session import (
     create_all,
     create_engine,
     create_session_factory,
     session_scope,
 )
+from tengine.risk.policy import RiskPolicy
+from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.feed import MarketDataPump
+from tengine.runtime.margin_watch import MarginWatch
 from tengine.runtime.recovery import recover
+from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
 from tengine.tenancy.scoping import TenantScopeMissing
 
@@ -82,6 +86,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "token is invalidated by a restart. Set it before deploying."
             )
 
+        # The gate needs to know which accounts trade on margin before it screens
+        # anything, so the set is loaded once here rather than queried per order.
+        gate = RiskGate(engine=engine, books=books, policy=RiskPolicy())
+        async with session_scope(factory) as session:
+            for account_id in await load_margin_accounts(session):
+                gate.register_account(account_id, is_margin=True)
+
         bus = InProcessBus()
         runner = EngineRunner(
             engine=engine,
@@ -89,8 +100,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             journal=journal,
             bus=bus,
             session_factory=factory,
+            risk=gate,
         )
         await runner.start()
+
+        equity = EquityRecorder()
+        watch = MarginWatch(
+            runner,
+            gate,
+            interval_seconds=config.margin_interval_seconds,
+            equity=equity,
+        )
+        if config.margin_watch:
+            await watch.start()
 
         pump: MarketDataPump | None = None
         if config.synthetic_feed:
@@ -110,6 +132,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.bus = bus
         app.state.runner = runner
         app.state.pump = pump
+        app.state.gate = gate
+        app.state.watch = watch
+        app.state.equity = equity
 
         try:
             yield
@@ -118,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # were writing to. Closing the journal first would strand in-flight events.
             if pump is not None:
                 await pump.stop()
+            await watch.stop()
             await runner.stop()
             journal.close()
             await engine_db.dispose()
@@ -154,6 +180,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(orders.router)
     app.include_router(portfolio.router)
     app.include_router(market.router)
+    app.include_router(risk.router)
     app.include_router(ws_router)
     return app
 

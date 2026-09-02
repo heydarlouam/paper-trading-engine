@@ -21,11 +21,14 @@ from tengine.core.fixed import Money, Price, Quantity
 
 __all__ = [
     "AccountOut",
+    "AccountRiskOut",
     "BalancesOut",
     "Credentials",
     "FillOut",
     "InstrumentOut",
+    "LeaderboardEntryOut",
     "LedgerEntryOut",
+    "MetricsOut",
     "OrderOut",
     "PlaceOrder",
     "PositionOut",
@@ -50,6 +53,8 @@ class Registration(Base):
     email: EmailStr
     password: Annotated[str, Field(min_length=8, max_length=128)]
     account_name: Annotated[str, Field(min_length=1, max_length=64)] = "main"
+    mode: Literal["CASH", "MARGIN"] | None = None
+    """Cash cannot borrow, so it cannot be margin-called. None takes the deployment default."""
 
 
 class Credentials(Base):
@@ -230,3 +235,70 @@ class QuoteIn(Base):
         if not Price.parse(value).is_positive:
             raise ValueError("ask must be positive")
         return value
+
+
+# ---- risk and performance --------------------------------------------------
+
+
+class AccountRiskOut(Base):
+    """Margin health and the three flavours of buying power."""
+
+    account_id: str
+    mode: str
+    state: str
+    equity: str
+    maintenance_requirement: str
+    excess: str
+    deficiency: str
+    margin_ratio_bps: int
+    cash_buying_power: str
+    overnight_buying_power: str
+    day_trade_buying_power: str
+    day_trades_used: int
+    regime: str
+    stale_marks: bool
+    """True when a position was valued at cost because no quote was available."""
+
+
+class MetricsOut(Base):
+    """Performance statistics. Ratios are numbers; money stays a string.
+
+    ``periods`` and ``is_significant`` are returned so a caller can refuse to display a
+    Sharpe computed from five observations, which would look authoritative and mean
+    nothing.
+    """
+
+    account_id: str
+    periods: int
+    is_significant: bool
+    total_return: float
+    annualized_return: float
+    volatility: float
+    sharpe: float
+    sortino: float
+    calmar: float
+    max_drawdown: float
+    max_drawdown_amount: str
+    win_rate: float
+    best_period: float
+    worst_period: float
+    starting_equity: str
+    ending_equity: str
+
+
+class LeaderboardEntryOut(Base):
+    """One row of the ranking.
+
+    Other accounts appear under a stable pseudonym rather than an id. A leaderboard is
+    inherently cross-tenant -- that is what it is for -- but there is no reason it should
+    also be an account enumerator.
+    """
+
+    rank: int
+    display_name: str
+    is_you: bool
+    equity: str
+    total_return: float
+    sharpe: float
+    max_drawdown: float
+    periods: int

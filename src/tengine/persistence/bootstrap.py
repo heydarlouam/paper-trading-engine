@@ -18,10 +18,11 @@ from collections.abc import Iterable, Sequence
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tengine.core.events import AccountId
 from tengine.persistence import models
 from tengine.tenancy.scoping import mark_unscoped
 
-__all__ = ["clear_read_model", "seed_instruments"]
+__all__ = ["clear_read_model", "load_margin_accounts", "seed_instruments"]
 
 _READ_MODEL: Sequence[type[models.Base]] = (
     # Ordered so that children go before the rows they reference.
@@ -71,3 +72,15 @@ async def clear_read_model(session: AsyncSession) -> None:
     mark_unscoped(session)
     for table in _READ_MODEL:
         await session.execute(delete(table))
+
+
+async def load_margin_accounts(session: AsyncSession) -> list[AccountId]:
+    """Every account trading on margin.
+
+    Read once at startup into the risk gate rather than queried per order: an account's
+    mode changes about never, and a database round trip on the path of every order would
+    put I/O inside the one place the design works hard to keep synchronous.
+    """
+    mark_unscoped(session)
+    rows = await session.execute(select(models.Account.id).where(models.Account.mode == "MARGIN"))
+    return [AccountId(row) for row in rows.scalars()]

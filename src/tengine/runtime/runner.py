@@ -36,13 +36,14 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tengine.core.bus import Bus
-from tengine.core.events import Event, MarketQuote, MarketTrade
+from tengine.core.events import Event, MarketQuote, MarketTrade, OrderFilled, OrderSubmitted
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.ledger.entries import Transaction
 from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
 from tengine.persistence.session import session_scope
+from tengine.runtime.risk_gate import RiskGate
 
 __all__ = ["EngineRunner", "RunnerStopped"]
 
@@ -70,6 +71,7 @@ class EngineRunner:
         "engine",
         "journal",
         "processed",
+        "risk",
     )
 
     def __init__(
@@ -80,8 +82,10 @@ class EngineRunner:
         journal: EventJournal,
         bus: Bus,
         session_factory: async_sessionmaker[AsyncSession] | None = None,
+        risk: RiskGate | None = None,
         maxsize: int = 1024,
     ) -> None:
+        self.risk = risk
         self.engine = engine
         self.books = books
         self.journal = journal
@@ -165,6 +169,18 @@ class EngineRunner:
                 self._queue.task_done()
 
     async def _step(self, event: Event) -> list[Event]:
+        # 0. Pre-trade risk, *before* anything is journalled. A refused order is
+        #    recorded as a single self-contained OrderRiskRejected and the submission is
+        #    never written, so a replayed journal cannot hand the engine an order that
+        #    was refused in the live run. See runtime.risk_gate for why that matters.
+        if isinstance(event, OrderSubmitted) and self.risk is not None:
+            refusal = self.risk.screen(event)
+            if refusal is not None:
+                self.journal.append(refusal)
+                await self.bus.publish(refusal)
+                self.processed += 1
+                return [refusal]
+
         # 1. Durability first. Everything after this is reconstructible from the journal.
         self.journal.append(event)
 
@@ -194,6 +210,12 @@ class EngineRunner:
             await self.bus.publish(event)
         for outcome in produced:
             await self.bus.publish(outcome)
+
+        # 6. Day-trade accounting, which needs the fills the step produced.
+        if self.risk is not None:
+            for outcome in produced:
+                if isinstance(outcome, OrderFilled):
+                    self.risk.observe(outcome)
 
         self.processed += 1
         return produced

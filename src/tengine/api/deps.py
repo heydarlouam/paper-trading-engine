@@ -31,6 +31,8 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence.models import User
 from tengine.persistence.repositories import AuthRepository
+from tengine.runtime.equity import EquityRecorder
+from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import bind_tenant
@@ -40,6 +42,8 @@ __all__ = [
     "Tenant",
     "get_books",
     "get_engine",
+    "get_equity",
+    "get_gate",
     "get_runner",
     "get_session",
     "get_settings",
@@ -140,3 +144,17 @@ def get_engine(request: Request) -> EngineState:
     """
     runner = get_runner(request)
     return runner.engine
+
+
+def get_gate(request: Request) -> RiskGate:
+    """The pre-trade gate, which also holds each account's margin state."""
+    gate = request.app.state.gate
+    assert isinstance(gate, RiskGate)
+    return gate
+
+
+def get_equity(request: Request) -> EquityRecorder:
+    """The sampled equity curve that performance metrics are computed from."""
+    recorder = request.app.state.equity
+    assert isinstance(recorder, EquityRecorder)
+    return recorder

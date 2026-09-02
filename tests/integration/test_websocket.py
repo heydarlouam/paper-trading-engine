@@ -29,6 +29,7 @@ def client(tmp_path: Path) -> TestClient:
         seed_deposit="100000",
         synthetic_feed=False,
         quotes_require_admin=False,
+        margin_watch=False,
     )
     return TestClient(create_app(settings))
 
