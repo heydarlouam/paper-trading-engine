@@ -87,6 +87,38 @@ Two venue quirks worth knowing, both disclosed rather than smoothed over:
   exchange timestamp and use it, so the two are inconsistent by the venue's design.
 - **Alpaca quote sizes are round lots** (hundreds), which the decoder multiplies out.
 
+## 3b. Every option value here is theoretical
+
+There is no options feed on any free tier, so nothing in this system has ever seen a
+traded option price. Every number the options endpoints return is a **model output**
+computed from a volatility the caller supplied and the last equity quote the engine saw.
+The chain response repeats this in-band, in a `caveat` field, so a value cannot be lifted
+out of the API without it.
+
+What follows from that, stated rather than glossed:
+
+- **There is no volatility surface.** A chain is priced from one flat volatility, so it
+  has no skew and no term structure. Real chains have both, and the difference is largest
+  exactly where it matters most — far out-of-the-money puts, which trade at materially
+  higher implied volatility than an at-the-money option on the same name. A tail-risk
+  position priced here is priced too cheaply.
+- **The implied-volatility endpoint inverts our own model.** Feed it a price from the
+  chain and it returns the volatility that chain was priced with. That is a round trip,
+  not a measurement of what the market thinks.
+- **Dividends are a continuous yield, not a schedule.** Early exercise of an American
+  call is driven by discrete ex-dividend dates, so the timing of that decision is
+  approximated even though its existence is modelled.
+- **Assignment is simulated, and deliberately fair.** Real assignment arrives from the
+  OCC through a clearing member with its own allocation policy. Here it is a seeded draw
+  over contracts. It is reproducible, which real assignment is not.
+- **Auto-exercise uses a $0.01 threshold**, matching the OCC's exercise-by-exception, but
+  no exchange calendar is modelled: the contract's expiry is whatever instant the caller
+  supplied, and there are no half-days, no holidays, and no 0DTE settlement mechanics.
+
+`assess_expiration_risk` projects what an account will owe when a contract settles, which
+is the check a broker runs on expiration afternoon. It is a projection over a *supplied*
+spot, not a market-driven alert.
+
 ## 4. Throughput figures are not claims about this system
 
 The LMAX numbers often quoted around this architecture — 6 million orders/sec on a
@@ -101,7 +133,8 @@ is more than adequate for a handful of paper-trading users.
 
 ## 5. Scope
 
-Phases 0–2 (equities, all four order types, risk, metrics, multi-tenancy, dashboard)
-are the committed core. Crypto, options, and forex are a documented roadmap. A polished
-single-asset system that works end to end is worth more than a sprawling half-built
-one — and this file should be updated, not deleted, as each phase lands.
+Equities, all four order types, risk, metrics, multi-tenancy, live crypto and equity
+feeds, and options through settlement are built. A true price-time-priority matching
+engine and the web dashboard are the documented remainder. A polished system that works
+end to end is worth more than a sprawling half-built one — and this file should be
+updated, not deleted, as each phase lands.

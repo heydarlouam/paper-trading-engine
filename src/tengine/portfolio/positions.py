@@ -177,8 +177,17 @@ def apply_fill(
     """Apply a fill, returning the new position and the decomposition the ledger needs."""
     if not quantity.is_positive:
         raise ValueError(f"fill quantity must be positive, got {quantity}")
-    if not price.is_positive:
-        raise ValueError(f"fill price must be positive, got {price}")
+    if price.is_negative:
+        # Zero is permitted, and only one thing produces it: an option expiring
+        # worthless. That is a real settlement at a real price of exactly $0.00, and the
+        # arithmetic below is already right for it -- a long releases its whole basis
+        # against no proceeds and realises the full premium as a loss, a short releases
+        # its liability and realises the full premium as a gain.
+        #
+        # Nothing on the trading path can reach here with a zero: fills are struck
+        # against quotes, and a quote of zero is rejected upstream. So allowing it costs
+        # no safety and saves duplicating this function for settlement.
+        raise ValueError(f"fill price cannot be negative, got {price}")
     if multiplier < 1:
         raise ValueError(f"multiplier must be at least 1, got {multiplier}")
 

@@ -47,6 +47,7 @@ __all__ = [
     "MarginStatusChanged",
     "MarketQuote",
     "MarketTrade",
+    "OptionSettled",
     "OrderAccepted",
     "OrderCancelRejected",
     "OrderCancelRequested",
@@ -59,6 +60,7 @@ __all__ = [
     "OrderSubmitted",
     "OrderTriggered",
     "OrderType",
+    "SettlementAction",
     "Side",
     "TimeInForce",
     "decode_event",
@@ -391,6 +393,71 @@ class FundsDeposited(Event):
     amount: Money
     reference: str
     """Why the money arrived -- an opening grant, a top-up. Carried into the posting memo."""
+
+
+# --------------------------------------------------------------------------------------
+# Option settlement
+# --------------------------------------------------------------------------------------
+
+
+class SettlementAction(Enum):
+    """What became of an option at expiry, or on early exercise."""
+
+    EXPIRED_WORTHLESS = "EXPIRED_WORTHLESS"
+    """Out of the money, or too little in the money to be worth the exercise cost."""
+
+    EXERCISED = "EXERCISED"
+    """The holder exercised. Our position was long."""
+
+    ASSIGNED = "ASSIGNED"
+    """A holder somewhere exercised and we were selected. Our position was short.
+
+    Distinct from ``EXERCISED`` because it is not our decision -- which is the whole
+    character of being short an option.
+    """
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OptionSettled(Event):
+    """An option position was settled.
+
+    This is the *narrative* record: what happened, to which contract, and why. The
+    money moves through the ``OrderFilled`` events emitted alongside it, whose ids are
+    carried here so the two are linked in the journal.
+
+    Keeping the two separate mirrors a real broker statement, which shows an assignment
+    line *and* the resulting stock trade. It also keeps the accounting honest: an
+    exercise genuinely moves stock and cash exactly as a trade does, so it is posted by
+    the same code that posts trades rather than by a parallel path that could drift
+    from it.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "option.settled"
+
+    account_id: AccountId
+    instrument_id: InstrumentId
+    """The option's OCC symbol."""
+
+    underlying_id: InstrumentId
+    action: SettlementAction
+    contracts: Quantity
+    """How many contracts settled. Unsigned; ``was_short`` carries the direction."""
+
+    was_short: bool
+    strike: Price
+    spot: Price
+    """The reference price the decision was made against."""
+
+    intrinsic: Money
+    """Total intrinsic value settled, including the multiplier."""
+
+    option_fill_id: FillId
+    """The fill that removed the option position."""
+
+    underlying_fill_id: FillId | None = None
+    """The fill that delivered or received stock. ``None`` for cash settlement and for
+    an option that expired worthless -- in both cases nothing changes hands but cash."""
 
 
 # --------------------------------------------------------------------------------------

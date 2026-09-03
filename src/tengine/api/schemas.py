@@ -25,10 +25,14 @@ __all__ = [
     "BalancesOut",
     "Credentials",
     "FillOut",
+    "ImpliedVolatilityIn",
+    "ImpliedVolatilityOut",
     "InstrumentOut",
     "LeaderboardEntryOut",
     "LedgerEntryOut",
     "MetricsOut",
+    "OptionChainOut",
+    "OptionQuoteOut",
     "OrderOut",
     "PlaceOrder",
     "PositionOut",
@@ -235,6 +239,83 @@ class QuoteIn(Base):
         if not Price.parse(value).is_positive:
             raise ValueError("ask must be positive")
         return value
+
+
+# ---- options ---------------------------------------------------------------
+
+
+class OptionQuoteOut(Base):
+    """One contract, priced.
+
+    Note which fields are strings and which are numbers, because the split is not
+    cosmetic. ``theoretical_price``, ``strike`` and ``intrinsic`` are **money** and cross
+    as exact decimal strings like every other cash figure in this API. The Greeks are
+    **not** money -- they are dimensionless sensitivities derived from a volatility that
+    is itself an estimate -- so sending them as JSON numbers loses nothing and pretending
+    they were exact decimals would be a lie about their precision.
+    """
+
+    symbol: str
+    underlying: str
+    expiry: str
+    strike: Annotated[str, _DECIMAL]
+    right: Literal["CALL", "PUT"]
+    style: Literal["AMERICAN", "EUROPEAN"]
+    multiplier: int
+
+    theoretical_price: Annotated[str, _DECIMAL]
+    intrinsic: Annotated[str, _DECIMAL]
+
+    delta: float
+    gamma: float
+    vega: float
+    """Per one percentage point of volatility, as quoted."""
+
+    theta: float
+    """Per calendar day, as quoted."""
+
+    rho: float
+    early_exercise_premium: float
+    """How much the American right is worth. Zero under Black-Scholes, and zero for a
+    call on non-dividend-paying stock even on the lattice."""
+
+    days_to_expiry: int
+
+
+class OptionChainOut(Base):
+    underlying: str
+    spot: Annotated[str, _DECIMAL]
+    volatility: float
+    rate: float
+    model: Literal["black-scholes", "binomial"]
+    caveat: str
+    """Carried in-band so a value cannot be lifted out of this API without it."""
+
+    contracts: list[OptionQuoteOut]
+
+
+class ImpliedVolatilityIn(Base):
+    symbol: str
+    """OCC option symbol, e.g. ``AAPL231215C00150000``."""
+
+    market_price: Annotated[str, _DECIMAL]
+    spot: Annotated[str, _DECIMAL] | None = None
+    """Defaults to the last quote the engine saw."""
+
+    rate: float = 0.0
+
+
+class ImpliedVolatilityOut(Base):
+    symbol: str
+    spot: Annotated[str, _DECIMAL]
+    market_price: Annotated[str, _DECIMAL]
+    implied_volatility: float
+    iterations: int
+    used_bisection: bool
+    """True when Newton was abandoned mid-solve. Not an error -- a diagnostic that the
+    answer came from a region where vega is too small for Newton to be trusted."""
+
+    converged: bool
 
 
 # ---- risk and performance --------------------------------------------------

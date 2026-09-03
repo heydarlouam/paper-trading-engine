@@ -86,6 +86,22 @@ def post_fill(fill: OrderFilled, change: PositionChange) -> Transaction:
     )
 
 
+def _debit(account: LedgerAccount, amount: Money) -> list[Entry]:
+    """One debit, or none at all when the amount is zero.
+
+    An ``Entry`` must have exactly one non-zero side, so an amount of zero has no valid
+    entry to write -- and it needs none, because it moves no value and the transaction
+    balances without it. This is not hypothetical: an option expiring worthless closes
+    at a price of exactly zero, so its proceeds are zero while its basis and realised
+    PnL are not.
+    """
+    return [Entry.debit_of(account, amount)] if amount.is_positive else []
+
+
+def _credit(account: LedgerAccount, amount: Money) -> list[Entry]:
+    return [Entry.credit_of(account, amount)] if amount.is_positive else []
+
+
 def _closing_entries(change: PositionChange) -> list[Entry]:
     """Release basis, take or pay cash, and book the difference to realised PnL."""
     was_long = change.before.is_long
@@ -94,18 +110,18 @@ def _closing_entries(change: PositionChange) -> list[Entry]:
 
     if was_long:
         # Sold what we held: cash in, basis out of SECURITIES.
-        entries.append(Entry.debit_of(LedgerAccount.CASH, change.closed_proceeds))
-        entries.append(Entry.credit_of(exposure, change.closed_cost))
+        entries += _debit(LedgerAccount.CASH, change.closed_proceeds)
+        entries += _credit(exposure, change.closed_cost)
     else:
         # Bought back what we owed: liability out, cash paid.
-        entries.append(Entry.debit_of(exposure, change.closed_cost))
-        entries.append(Entry.credit_of(LedgerAccount.CASH, change.closed_proceeds))
+        entries += _debit(exposure, change.closed_cost)
+        entries += _credit(LedgerAccount.CASH, change.closed_proceeds)
 
     realized = change.realized_pnl
     if realized.is_positive:
-        entries.append(Entry.credit_of(LedgerAccount.REALIZED_PNL, realized))
+        entries += _credit(LedgerAccount.REALIZED_PNL, realized)
     elif realized.is_negative:
-        entries.append(Entry.debit_of(LedgerAccount.REALIZED_PNL, -realized))
+        entries += _debit(LedgerAccount.REALIZED_PNL, -realized)
 
     return entries
 
@@ -116,14 +132,10 @@ def _opening_entries(change: PositionChange) -> list[Entry]:
     exposure = _exposure_account(long=buying)
 
     if buying:
-        return [
-            Entry.debit_of(exposure, change.opened_cost),
-            Entry.credit_of(LedgerAccount.CASH, change.opened_cost),
-        ]
-    return [
-        Entry.debit_of(LedgerAccount.CASH, change.opened_cost),
-        Entry.credit_of(exposure, change.opened_cost),
-    ]
+        return _debit(exposure, change.opened_cost) + _credit(
+            LedgerAccount.CASH, change.opened_cost
+        )
+    return _debit(LedgerAccount.CASH, change.opened_cost) + _credit(exposure, change.opened_cost)
 
 
 def post_deposit(event: FundsDeposited) -> Transaction:

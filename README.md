@@ -7,8 +7,8 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 
 ## Status
 
-**Phase 5 complete** — the engine, the books, a live API, the risk that governs them,
-and real market data feeding all of it. See
+**Phase 6 complete** — the engine, the books, a live API, the risk that governs them,
+real market data feeding all of it, and options priced, margined and settled. See
 [docs/architecture.md](docs/architecture.md) for the design and
 [docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
@@ -20,7 +20,7 @@ and real market data feeding all of it. See
 | 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | ✅ Done |
 | 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | ✅ Done |
 | 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | ✅ Done |
-| 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, assignment | |
+| 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, margin, assignment | ✅ Done |
 | 7 | True price-time-priority matching engine, React dashboard, deploy | |
 
 ## Quick start

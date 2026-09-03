@@ -219,7 +219,7 @@ class TestGuards:
         [
             (0, "50", 1, "quantity must be positive"),
             (-5, "50", 1, "quantity must be positive"),
-            (10, "0", 1, "price must be positive"),
+            (10, "-1", 1, "price cannot be negative"),
             (10, "50", 0, "multiplier must be at least 1"),
         ],
     )
@@ -234,6 +234,18 @@ class TestGuards:
                 price=Price.parse(price),
                 multiplier=multiplier,
             )
+
+    def test_a_zero_price_is_allowed_because_worthless_expiry_is_real(self) -> None:
+        """The one legitimate zero: an option expiring with no value.
+
+        A long releases its whole basis against no proceeds, which realises the full
+        premium as a loss. Refusing this would force settlement to duplicate
+        ``apply_fill`` rather than reuse it.
+        """
+        change = sell(held(1, "3.50", multiplier=100), 1, "0", multiplier=100)
+        assert change.after.is_flat
+        assert change.closed_proceeds == Money.zero()
+        assert change.realized_pnl == Money.parse("-350"), "the whole premium is lost"
 
     def test_positions_are_immutable(self) -> None:
         position = held(100, "50")

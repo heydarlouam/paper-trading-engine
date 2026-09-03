@@ -31,6 +31,7 @@ favourably show fake positive slippage. Accounting averages (average cost) use
 
 from __future__ import annotations
 
+import math
 from decimal import Decimal
 from enum import Enum
 from typing import Final, Self
@@ -182,7 +183,56 @@ class Fixed:
             )
         return cls(int(rounded))
 
+    @classmethod
+    def from_float(cls, value: float, rounding: Rounding = Rounding.HALF_EVEN) -> Self:
+        """The single sanctioned crossing from floating point into money.
+
+        ``parse`` refuses floats, and that refusal is right for every value that has an
+        exact decimal form: a price on the wire, a quantity a user typed, a figure read
+        from a database. Converting those through a float can only lose something.
+
+        Some quantities, though, are **born approximate**. A Black-Scholes price is the
+        output of ``exp``, ``log`` and ``sqrt`` over an implied volatility that is itself
+        an estimate; there is no exact decimal being discarded, because there was never
+        an exact value to begin with. Refusing the conversion would not preserve
+        precision that exists -- it would only push the rounding somewhere less visible,
+        typically an ad-hoc ``Price(int(x * 10**9))`` at a call site with no stated policy.
+
+        So this exists, it is named, it takes an explicit rounding mode, and it is the
+        only way in. ``tests/unit/test_architecture.py`` bans bare constructors over
+        computed values precisely so that a float which becomes money has to come
+        through here, where the decision is visible in a stack trace.
+
+        The conversion goes via ``Decimal(repr(value))`` rather than
+        ``int(value * SCALE_FACTOR)``. ``repr`` gives the shortest decimal that
+        round-trips to the same float, which is the number the value is *meant* to be;
+        multiplying first would compound the float's error by a billion before rounding.
+        """
+        if isinstance(value, bool):
+            raise TypeError("refusing to build a fixed-point value from a bool")
+        if isinstance(value, int):
+            return cls.from_int(value)
+        if not isinstance(value, float):
+            raise TypeError(f"expected float, got {type(value).__name__}")
+        if not math.isfinite(value):
+            raise ValueError(
+                f"cannot represent {value!r} as money; a non-finite price is a bug in "
+                "whatever produced it, not a value to round"
+            )
+
+        numerator, denominator = (Decimal(repr(value)) * SCALE_FACTOR).as_integer_ratio()
+        return cls(div_round(numerator, denominator, rounding))
+
     # ---- conversion ---------------------------------------------------------
+
+    def to_float(self) -> float:
+        """Approximate float, for feeding a pricing model.
+
+        The counterpart to ``from_float`` and equally deliberate: pricing maths needs a
+        float, and doing the conversion through a named method keeps the crossing
+        greppable in both directions.
+        """
+        return self.raw / SCALE_FACTOR
 
     def to_decimal(self) -> Decimal:
         """Exact Decimal, for JSON/report boundaries only."""

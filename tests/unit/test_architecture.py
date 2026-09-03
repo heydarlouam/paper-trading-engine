@@ -42,13 +42,21 @@ and is checked precisely by ``MONEY_BOUNDARY`` below: a float may exist there, b
 may never become a price.
 """
 
-MONEY_BOUNDARY = ("marketdata",)
+MONEY_BOUNDARY = ("marketdata", "options")
 """Packages where floats are legitimate but must never become money.
 
-This is where vendor payloads are decoded, and a venue that sends prices as JSON numbers
--- Alpaca does -- hands you a float unless the decoder is careful. A blanket float ban
-would be the wrong rule (see above); the right one is that nothing computed may be
-passed to a money constructor.
+``marketdata`` is where vendor payloads are decoded, and a venue that sends prices as
+JSON numbers -- Alpaca does -- hands you a float unless the decoder is careful. A
+blanket float ban would be the wrong rule (see above); the right one is that nothing
+computed may be passed to a money constructor.
+
+``options`` is here for the opposite reason: floats are not a hazard to be tolerated
+there, they are *correct*. A Black-Scholes price is the output of ``exp``/``log``/
+``sqrt`` over an implied volatility that is itself an estimate, so there is no exact
+decimal being discarded and fixed-point would be both slower and less accurate. What
+must not happen is a model output silently becoming a ledger figure. The single
+sanctioned crossing is ``Fixed.from_float``, which is explicit at the call site and
+names its rounding; this rule is what keeps it the only one.
 """
 
 PURE_CORE = ("engine", "ledger", "portfolio", "risk")
