@@ -63,6 +63,8 @@ __all__ = [
     "SettlementAction",
     "Side",
     "TimeInForce",
+    "TradeExecuted",
+    "TradeId",
     "decode_event",
     "encode_event",
     "event_class_for",
@@ -79,6 +81,7 @@ type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 AccountId = NewType("AccountId", str)
 OrderId = NewType("OrderId", str)
 FillId = NewType("FillId", str)
+TradeId = NewType("TradeId", str)
 InstrumentId = NewType("InstrumentId", str)
 
 
@@ -317,6 +320,40 @@ class OrderTriggered(Event):
     order_id: OrderId
     trigger_price: Price
     """The market price that crossed the stop, not the stop price itself."""
+
+
+# --------------------------------------------------------------------------------------
+# The tape
+# --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TradeExecuted(Event):
+    """Two users' orders crossed inside the book. This is the public print.
+
+    It carries no ``account_id`` and no order ids, because a tape does not have them:
+    at a real venue the print is public and says what traded, while who traded is
+    private to the two parties. That split is load-bearing here rather than cosmetic --
+    ``api/ws.py`` decides what to broadcast by exactly this rule, so a trade record
+    holding either party's identity would leak one account's activity to every
+    listening socket the moment it was published.
+
+    The money moves through the two ``OrderFilled`` events emitted immediately after
+    this one, one per side, which is what the books consume. Nothing accounting-related
+    reads this event; it exists for the chart, the tape, and the audit trail.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "market.trade_executed"
+
+    trade_id: TradeId
+    instrument_id: InstrumentId
+    price: Price
+    """The resting order's price. The maker sets the price, as at any real venue."""
+
+    quantity: Quantity
+    aggressor: Side
+    """Which side took liquidity. The direction a tape reader infers pressure from."""
 
 
 # --------------------------------------------------------------------------------------

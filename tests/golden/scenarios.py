@@ -121,6 +121,48 @@ def time_in_force() -> list[Event]:
     ]
 
 
+def crossing_book() -> list[Event]:
+    """Two users' orders meeting each other, which is what Phase 7 added.
+
+    Every rule the matcher enforces appears here once, in the order a reader can follow:
+    a cross at the maker's price, price priority beating time, a walk that stops at the
+    taker's limit, a self-match skipped, and a market order swept through the book under
+    its collar. The expected file is where those rules are actually pinned -- a change to
+    any of them shows up as a diff in the prices below, which is the point.
+    """
+    return [
+        # Alice rests two offers at different prices; Bob rests one in between.
+        submit(1_000, "a-ask-101", OrderType.LIMIT, side=Side.SELL, limit="101.00", quantity=40),
+        submit(1_100, "a-ask-100", OrderType.LIMIT, side=Side.SELL, limit="100.00", quantity=40),
+        submit(
+            1_200,
+            "b-ask-100",
+            OrderType.LIMIT,
+            side=Side.SELL,
+            limit="100.00",
+            quantity=40,
+            account=BOB,
+        ),
+        # Alice buying takes Bob's 100 first (price, then her own is skipped as a
+        # self-match), then walks up to her own 101 -- which is skipped too.
+        submit(2_000, "a-buy-102", OrderType.LIMIT, side=Side.BUY, limit="102.00", quantity=100),
+        # Bob buying takes Alice's 100 before her 101: better price wins over arrival.
+        submit(
+            3_000,
+            "b-buy-101",
+            OrderType.LIMIT,
+            side=Side.BUY,
+            limit="101.00",
+            quantity=60,
+            account=BOB,
+        ),
+        # A quote gives the engine a reference price, so uncapped orders may now cross.
+        quote(4_000, "100.50", "101.50", bid_size=10, ask_size=10),
+        # Bob's market buy sweeps what is left of Alice's 101 offer at her price.
+        submit(5_000, "b-mkt", OrderType.MARKET, side=Side.BUY, quantity=30, account=BOB),
+    ]
+
+
 def rejections_and_cancels() -> list[Event]:
     """Every way an order can be refused, and the tenancy check in the core."""
     return [
@@ -180,6 +222,7 @@ SCENARIOS = {
     "stop_orders": stop_orders,
     "stop_limit_orders": stop_limit_orders,
     "time_in_force": time_in_force,
+    "crossing_book": crossing_book,
     "rejections_and_cancels": rejections_and_cancels,
     "synthetic_session": synthetic_session,
 }

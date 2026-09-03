@@ -25,12 +25,28 @@ straight back in: only commands and market data do anything, and the outputs reg
 identically. That property *is* the event-sourcing claim, and ``tests/property``
 asserts it.
 
+Two liquidity sources
+---------------------
+An order can be filled two ways, and they are deliberately separate objects:
+
+* the **matcher** (``engine.matching``) crosses it against *other users' resting
+  orders*, immediately, at the resting order's price;
+* the **fill model** (``engine.fills``) fills whatever is left from the *outside
+  market*, at the next quote or print, with slippage.
+
+The matcher runs first because a real counterparty is real liquidity, and a venue
+matches internally before routing out. Everything the matcher cannot fill is left
+working and reaches the fill model unchanged, so the pessimistic external semantics
+below are untouched by its presence.
+
 Deliberate simplifications, each pessimistic
 --------------------------------------------
-* **Orders never fill at submission time**, only on the next market event. Filling
-  against a remembered quote would hand out liquidity that other orders already
-  consumed from that same quote, and would let an order fill at a price the market may
-  have left long ago.
+* **Orders never fill from the *outside* market at submission time**, only on the next
+  market event. Filling against a remembered quote would hand out liquidity that other
+  orders already consumed from that same quote, and would let an order fill at a price
+  the market may have left long ago. Crossing against the internal book at submission
+  is not the same thing and is not restricted: those orders are still there, and their
+  size has not been handed to anyone else.
 * **IOC and FOK get exactly one attempt** -- the next market event after submission --
   and are cancelled immediately after it. In a discrete-event simulator "immediately"
   can only mean "at the next observation of the market".
@@ -42,6 +58,7 @@ Deliberate simplifications, each pessimistic
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from tengine.core.events import (
     AccountId,
@@ -64,17 +81,46 @@ from tengine.core.events import (
     OrderType,
     Side,
     TimeInForce,
+    TradeExecuted,
+    TradeId,
 )
-from tengine.core.fixed import Price, Quantity
+from tengine.core.fixed import Price, Quantity, Rounding, div_round
 from tengine.engine.book import OrderBook
 from tengine.engine.fees import FeeModel, ZeroFees
 from tengine.engine.fills import FillModel, MatchResult, QuoteDrivenFillModel
+from tengine.engine.matching import Matcher, PriceTimeMatcher, Trade
 from tengine.marketdata.canonical import MarketEvent
 from tengine.oms.order import Order
 
-__all__ = ["EngineState"]
+__all__ = ["BookDepth", "DepthLevel", "EngineState"]
 
 _ONE_SHOT_TIF = frozenset({TimeInForce.IOC, TimeInForce.FOK})
+
+
+@dataclass(frozen=True, slots=True)
+class DepthLevel:
+    """One price level of the internal book, aggregated across the orders resting there.
+
+    ``orders`` is the count, not the identities: depth is public information at every
+    venue, but *whose* order is at a price is not, and this structure is handed
+    straight to an endpoint anyone may call.
+    """
+
+    price: Price
+    quantity: Quantity
+    orders: int
+
+
+@dataclass(frozen=True, slots=True)
+class BookDepth:
+    """Both sides of the internal book, each best-first."""
+
+    bids: tuple[DepthLevel, ...] = ()
+    asks: tuple[DepthLevel, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.bids and not self.asks
 
 
 class EngineState:
@@ -85,25 +131,32 @@ class EngineState:
         "_books",
         "_fill_seq",
         "_last_quote",
+        "_last_trade",
         "_seen",
+        "_trade_seq",
         "fee_model",
         "fill_model",
+        "matcher",
     )
 
     def __init__(
         self,
         fill_model: FillModel | None = None,
         fee_model: FeeModel | None = None,
+        matcher: Matcher | None = None,
     ) -> None:
         self.fill_model: FillModel = (
             fill_model if fill_model is not None else QuoteDrivenFillModel()
         )
         self.fee_model: FeeModel = fee_model if fee_model is not None else ZeroFees()
+        self.matcher: Matcher = matcher if matcher is not None else PriceTimeMatcher()
         self._books: dict[InstrumentId, OrderBook] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}
+        self._last_trade: dict[InstrumentId, Price] = {}
         self._seen: dict[OrderId, InstrumentId] = {}
         self._arrival_seq = 0
         self._fill_seq = 0
+        self._trade_seq = 0
 
     # ---- entry point --------------------------------------------------------
 
@@ -158,15 +211,21 @@ class EngineState:
             triggered=not is_stop,
         ).with_status(OrderStatus.PENDING)
 
-        self._book(event.instrument_id).add(order)
+        book = self._book(event.instrument_id)
+        book.add(order)
         self._seen[event.order_id] = event.instrument_id
-        return [
+
+        produced: list[Event] = [
             OrderAccepted(
                 ts_ns=event.ts_ns,
                 account_id=event.account_id,
                 order_id=event.order_id,
             )
         ]
+        # Acceptance is emitted before any fill it causes, because that is the order the
+        # two things happened in: the order was on the book, and then it traded.
+        produced.extend(self._cross(order, book, event.ts_ns))
+        return produced
 
     def _rejection_reason(self, event: OrderSubmitted) -> str | None:
         """Why this order cannot be accepted, or None if it can.
@@ -252,6 +311,8 @@ class EngineState:
     def _on_market(self, event: MarketEvent) -> list[Event]:
         if isinstance(event, MarketQuote):
             self._last_quote[event.instrument_id] = event
+        else:
+            self._last_trade[event.instrument_id] = event.price
 
         book = self._books.get(event.instrument_id)
         if book is None or len(book) == 0:
@@ -267,12 +328,14 @@ class EngineState:
         """Apply triggers, then fills. Order matters: a fill may belong to a stop that
         this very event triggered, and the book must know it is live first."""
         produced: list[Event] = []
+        triggered: list[OrderId] = []
 
         for trigger in result.triggers:
             order = book.get(trigger.order_id)
             if order is None or not order.needs_trigger:  # pragma: no cover - defensive
                 continue
             book.update(order.as_triggered())
+            triggered.append(order.order_id)
             produced.append(
                 OrderTriggered(
                     ts_ns=ts_ns,
@@ -309,7 +372,77 @@ class EngineState:
                 )
             )
 
+        # A trigger is the only way this event can leave the internal book crossed: the
+        # external fills above only *remove* liquidity, and an arriving order was
+        # already crossed when it arrived. So a newly live stop is exactly the set of
+        # orders worth re-matching, and it is checked last, against the book as it
+        # actually now stands rather than against a pre-computed picture of it.
+        for order_id in triggered:
+            order = book.get(order_id)
+            if order is not None:
+                produced.extend(self._cross(order, book, ts_ns))
+
         return produced
+
+    # ---- internal crossing --------------------------------------------------
+
+    def _cross(self, taker: Order, book: OrderBook, ts_ns: int) -> list[Event]:
+        """Match ``taker`` against resting liquidity and apply whatever it trades.
+
+        Each cross produces three events, in this order: the public print, the maker's
+        fill, then the taker's fill. Maker before taker because the resting order was
+        there first, and a fixed order is what makes the journal byte-comparable across
+        runs.
+        """
+        trades = self.matcher.on_arrival(
+            taker, book, reference=self.reference_price(taker.instrument_id)
+        )
+        produced: list[Event] = []
+
+        for trade in trades:
+            maker = book.get(trade.maker_order_id)
+            current = book.get(trade.taker_order_id)
+            if maker is None or current is None:  # pragma: no cover - defensive
+                continue
+
+            self._trade_seq += 1
+            produced.append(
+                TradeExecuted(
+                    ts_ns=ts_ns,
+                    trade_id=TradeId(f"trade-{self._trade_seq}"),
+                    instrument_id=book.instrument_id,
+                    price=trade.price,
+                    quantity=trade.quantity,
+                    aggressor=trade.aggressor,
+                )
+            )
+            produced.append(self._book_fill(maker, trade, book, ts_ns))
+            produced.append(self._book_fill(current, trade, book, ts_ns))
+
+        return produced
+
+    def _book_fill(self, order: Order, trade: Trade, book: OrderBook, ts_ns: int) -> OrderFilled:
+        """Apply one side of a cross to the book and describe it as a fill."""
+        filled = order.with_fill(trade.quantity)
+        book.update(filled)
+
+        self._fill_seq += 1
+        return OrderFilled(
+            ts_ns=ts_ns,
+            account_id=order.account_id,
+            order_id=order.order_id,
+            fill_id=FillId(f"fill-{self._fill_seq}"),
+            instrument_id=order.instrument_id,
+            side=order.side,
+            price=trade.price,
+            quantity=trade.quantity,
+            fees=self.fee_model.compute(
+                side=order.side,
+                price=trade.price,
+                quantity=trade.quantity,
+            ),
+            leaves_quantity=filled.leaves_quantity,
+        )
 
     def _retire_one_shot(self, book: OrderBook, ts_ns: int) -> list[Event]:
         """Cancel IOC/FOK orders that have now had their single attempt.
@@ -358,6 +491,56 @@ class EngineState:
     def last_quote(self, instrument_id: InstrumentId) -> MarketQuote | None:
         return self._last_quote.get(instrument_id)
 
+    def last_trade(self, instrument_id: InstrumentId) -> Price | None:
+        """The most recent print. Includes crosses between this system's own users."""
+        return self._last_trade.get(instrument_id)
+
+    def reference_price(self, instrument_id: InstrumentId) -> Price | None:
+        """What this engine believes the instrument is worth, or None if it has no idea.
+
+        The quote mid comes first because it is what the market is offering *now*; a
+        print is what someone paid at some past moment, which is a weaker claim but a
+        real one. With neither, the honest answer is None -- and the matcher treats it
+        as such, refusing to cross orders that carry no price of their own rather than
+        guessing.
+        """
+        quote = self._last_quote.get(instrument_id)
+        if quote is not None:
+            return Price(div_round(quote.bid.raw + quote.ask.raw, 2, Rounding.HALF_EVEN))
+        return self._last_trade.get(instrument_id)
+
+    def depth(self, instrument_id: InstrumentId, *, levels: int = 10) -> BookDepth:
+        """Aggregated price levels of the internal book, best first.
+
+        This is the resting liquidity another user could actually trade against, which
+        is why one-shot orders are excluded: an IOC sitting in the book between market
+        events is a queueing artifact of a discrete-event simulator, not an offer, and
+        the matcher will not let anyone hit it. Showing it would advertise depth that is
+        not there.
+        """
+        book = self._books.get(instrument_id)
+        if book is None:
+            return BookDepth()
+        return BookDepth(
+            bids=self._levels(book, Side.BUY, levels),
+            asks=self._levels(book, Side.SELL, levels),
+        )
+
+    @staticmethod
+    def _levels(book: OrderBook, side: Side, count: int) -> tuple[DepthLevel, ...]:
+        collected: list[DepthLevel] = []
+        for price, orders in book.price_levels(side):
+            if len(collected) >= count:
+                break
+            resting = [order for order in orders if order.time_in_force not in _ONE_SHOT_TIF]
+            if not resting:
+                continue
+            total = Quantity.zero()
+            for order in resting:
+                total = total + order.leaves_quantity
+            collected.append(DepthLevel(price=price, quantity=total, orders=len(resting)))
+        return tuple(collected)
+
     # ---- snapshots ----------------------------------------------------------
 
     def to_snapshot(self) -> dict[str, JsonValue]:
@@ -371,10 +554,15 @@ class EngineState:
         return {
             "arrival_seq": self._arrival_seq,
             "fill_seq": self._fill_seq,
+            "trade_seq": self._trade_seq,
             "orders": [_encode_order(order) for order in self.working_orders()],
             "quotes": [
                 _encode_quote(self._last_quote[instrument_id])
                 for instrument_id in sorted(self._last_quote)
+            ],
+            "prints": [
+                [str(instrument_id), str(self._last_trade[instrument_id])]
+                for instrument_id in sorted(self._last_trade)
             ],
             "seen": [[str(order_id), str(self._seen[order_id])] for order_id in sorted(self._seen)],
         }
@@ -383,9 +571,11 @@ class EngineState:
         """Rebuild from a snapshot, discarding current state."""
         self._books = {}
         self._last_quote = {}
+        self._last_trade = {}
         self._seen = {}
         self._arrival_seq = _require_int(snapshot, "arrival_seq")
         self._fill_seq = _require_int(snapshot, "fill_seq")
+        self._trade_seq = _require_int(snapshot, "trade_seq")
 
         for raw in _require_list(snapshot, "orders"):
             order = _decode_order(raw)
@@ -395,12 +585,10 @@ class EngineState:
             quote = _decode_quote(raw)
             self._last_quote[quote.instrument_id] = quote
 
-        for raw in _require_list(snapshot, "seen"):
-            if not isinstance(raw, list) or len(raw) != 2:
-                raise ValueError(f"malformed 'seen' entry in snapshot: {raw!r}")
-            order_id, instrument_id = raw
-            if not isinstance(order_id, str) or not isinstance(instrument_id, str):
-                raise ValueError(f"malformed 'seen' entry in snapshot: {raw!r}")
+        for instrument, price in _require_pairs(snapshot, "prints"):
+            self._last_trade[InstrumentId(instrument)] = Price.parse(price)
+
+        for order_id, instrument_id in _require_pairs(snapshot, "seen"):
             self._seen[OrderId(order_id)] = InstrumentId(instrument_id)
 
 
@@ -492,6 +680,19 @@ def _require_list(source: Mapping[str, JsonValue], key: str) -> list[JsonValue]:
     if not isinstance(value, list):
         raise ValueError(f"snapshot field {key!r} must be a list, got {value!r}")
     return value
+
+
+def _require_pairs(source: Mapping[str, JsonValue], key: str) -> list[tuple[str, str]]:
+    """A list of two-string entries, which is how the snapshot writes its small maps."""
+    pairs: list[tuple[str, str]] = []
+    for raw in _require_list(source, key):
+        if not isinstance(raw, list) or len(raw) != 2:
+            raise ValueError(f"malformed {key!r} entry in snapshot: {raw!r}")
+        first, second = raw
+        if not isinstance(first, str) or not isinstance(second, str):
+            raise ValueError(f"malformed {key!r} entry in snapshot: {raw!r}")
+        pairs.append((first, second))
+    return pairs
 
 
 def _text(source: Mapping[str, JsonValue], key: str) -> str:

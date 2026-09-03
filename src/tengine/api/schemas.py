@@ -23,7 +23,9 @@ __all__ = [
     "AccountOut",
     "AccountRiskOut",
     "BalancesOut",
+    "BookOut",
     "Credentials",
+    "DepthLevelOut",
     "FillOut",
     "ImpliedVolatilityIn",
     "ImpliedVolatilityOut",
@@ -239,6 +241,46 @@ class QuoteIn(Base):
         if not Price.parse(value).is_positive:
             raise ValueError("ask must be positive")
         return value
+
+
+class DepthLevelOut(Base):
+    """One aggregated price level of the internal book."""
+
+    price: Annotated[str, _DECIMAL]
+    quantity: Annotated[str, _DECIMAL]
+    orders: int
+    """How many orders rest here. A count, never the identities -- depth is public at
+    every venue, but whose order is at a price is not."""
+
+
+class BookOut(Base):
+    """What the market for one instrument looks like from inside the engine.
+
+    Both liquidity sources in one response, deliberately kept apart rather than merged
+    into one ladder. ``bids``/``asks`` are *other users' resting orders*, which can be
+    traded with immediately and at their price. ``quote`` is the outside market, which
+    fills working orders on its own schedule and charges slippage. Merging them would
+    hide which of the two a fill came from, and that is the distinction the whole of
+    Phase 7 is about.
+    """
+
+    symbol: str
+    bids: list[DepthLevelOut]
+    asks: list[DepthLevelOut]
+
+    quote_bid: Annotated[str, _DECIMAL] | None = None
+    quote_ask: Annotated[str, _DECIMAL] | None = None
+    quote_bid_size: Annotated[str, _DECIMAL] | None = None
+    quote_ask_size: Annotated[str, _DECIMAL] | None = None
+    quote_ts_ns: int | None = None
+
+    last_trade: Annotated[str, _DECIMAL] | None = None
+    """The most recent print, including crosses between this system's own users."""
+
+    reference: Annotated[str, _DECIMAL] | None = None
+    """What the engine believes the instrument is worth: the quote mid, else the last
+    print, else nothing. Market orders are collared against this, so it is worth being
+    able to see it."""
 
 
 # ---- options ---------------------------------------------------------------

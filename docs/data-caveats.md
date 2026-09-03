@@ -25,7 +25,10 @@ staleness is surfaced through the API rather than hidden.
 
 Even a careful simulator ignores three things a real venue does not:
 
-- **Queue position.** Your order's place in the FIFO queue at a price level.
+- **Queue position.** Against the *outside* market. Orders resting in this system's own
+  book do hold a real FIFO position and are filled in strict price-time order (Phase 7,
+  ADR-0013) — but liquidity arriving from a quote is still allocated without any model of
+  where you would have stood in the venue's queue.
 - **Market impact of your own order.** The market never reacts to you.
 - **Real routing.** No venue selection, no rejects, no partial-venue fills.
 
@@ -37,6 +40,30 @@ trade *through* the price, and every rounding decision goes against the trader
 (`adverse_rounding`, ADR-0002).
 
 Even so: **do not read backtest results here as a prediction of live performance.**
+
+### 2a. The internal book is only as deep as its users
+
+Phase 7 lets two accounts trade with each other, at the resting order's price and with no
+slippage — because when the counterparty is a specific order for a specific size, there is
+nothing left to estimate. That path is *less* pessimistic than the quote-driven one, and
+deliberately so, but it applies only when a genuine counterparty existed.
+
+Nothing seeds the book with synthetic liquidity. On a quiet deployment it is empty and
+every fill comes from the outside quote stream under the pessimistic rules above. A demo
+that shows crossing needs two accounts placing orders at each other, which is the honest
+picture of a venue with two participants rather than a bug.
+
+Two further gaps worth naming:
+
+- **Buying power is not reserved against working orders.** An account can rest several buy
+  orders that together exceed its cash; the pre-trade gate screens each in isolation
+  against the books, which do not yet know about orders that have not filled. If they all
+  fill, cash goes negative. This predates the matching engine — one quote could already
+  fill them all from a single displayed pool — but a counterparty can now do it in one
+  action. Fixing it means putting the engine's working orders into the risk snapshot.
+- **Fees do not distinguish maker from taker.** Real venues pay for the liquidity a
+  resting order provides. Here the only reward for resting is the price improvement the
+  taker gives up, which understates how attractive making is.
 
 ## 3. Compliance features are simulations, not compliance
 
@@ -134,7 +161,7 @@ is more than adequate for a handful of paper-trading users.
 ## 5. Scope
 
 Equities, all four order types, risk, metrics, multi-tenancy, live crypto and equity
-feeds, and options through settlement are built. A true price-time-priority matching
-engine and the web dashboard are the documented remainder. A polished system that works
-end to end is worth more than a sprawling half-built one — and this file should be
-updated, not deleted, as each phase lands.
+feeds, options through settlement, a true price-time-priority matching engine, and the web
+dashboard are built. A polished system that works end to end is worth more than a
+sprawling half-built one — and this file should be updated, not deleted, as each phase
+lands.

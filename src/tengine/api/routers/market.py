@@ -18,11 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.config import Settings
 from tengine.api.deps import get_current_user, get_engine, get_runner, get_session, get_settings
-from tengine.api.schemas import QuoteIn
+from tengine.api.schemas import BookOut, DepthLevelOut, QuoteIn
 from tengine.core.clock import LiveClock
 from tengine.core.events import InstrumentId, MarketQuote
 from tengine.core.fixed import Price, Quantity
-from tengine.engine.state import EngineState
+from tengine.engine.state import DepthLevel, EngineState
 from tengine.persistence.models import User
 from tengine.persistence.repositories import InstrumentRepository
 from tengine.runtime.runner import EngineRunner
@@ -106,3 +106,49 @@ async def last_quote(
         "ask_size": str(quote.ask_size),
         "ts_ns": str(quote.ts_ns),
     }
+
+
+@router.get("/book/{symbol}", response_model=BookOut)
+async def order_book(
+    symbol: str,
+    levels: int = 10,
+    session: AsyncSession = Depends(get_session),
+    engine: EngineState = Depends(get_engine),
+) -> BookOut:
+    """The internal book and the outside quote, side by side.
+
+    Public, like every other market-data endpoint here, and for the same reason: depth
+    is public information at every venue. What is *not* public is who is at a price, so
+    the levels carry an order count and nothing else -- see ``DepthLevelOut``.
+
+    This is the endpoint that makes the matching engine visible. Without it the only
+    evidence that users cross each other is a fill appearing in a blotter, which looks
+    exactly like a fill from the outside market.
+    """
+    mark_unscoped(session)
+    instrument = await InstrumentRepository(session).by_symbol(symbol)
+    if instrument is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown symbol")
+
+    instrument_id = InstrumentId(instrument.id)
+    depth = engine.depth(instrument_id, levels=max(1, min(levels, 50)))
+    quote = engine.last_quote(instrument_id)
+    last = engine.last_trade(instrument_id)
+    reference = engine.reference_price(instrument_id)
+
+    return BookOut(
+        symbol=instrument.symbol,
+        bids=[_level(entry) for entry in depth.bids],
+        asks=[_level(entry) for entry in depth.asks],
+        quote_bid=None if quote is None else str(quote.bid),
+        quote_ask=None if quote is None else str(quote.ask),
+        quote_bid_size=None if quote is None else str(quote.bid_size),
+        quote_ask_size=None if quote is None else str(quote.ask_size),
+        quote_ts_ns=None if quote is None else quote.ts_ns,
+        last_trade=None if last is None else str(last),
+        reference=None if reference is None else str(reference),
+    )
+
+
+def _level(entry: DepthLevel) -> DepthLevelOut:
+    return DepthLevelOut(price=str(entry.price), quantity=str(entry.quantity), orders=entry.orders)

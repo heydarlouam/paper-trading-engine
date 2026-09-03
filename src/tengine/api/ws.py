@@ -43,6 +43,7 @@ from tengine.core.events import (
     Event,
     MarketQuote,
     MarketTrade,
+    TradeExecuted,
     dumps_canonical,
     encode_event,
 )
@@ -57,8 +58,15 @@ _QUEUE_SIZE: Final = 256
 
 
 def _is_public(event: Event) -> bool:
-    """Market data belongs to everyone; order events belong to one account."""
-    return isinstance(event, MarketQuote | MarketTrade)
+    """Market data belongs to everyone; order events belong to one account.
+
+    ``TradeExecuted`` is here because it is a *tape*: a print between two users of this
+    system is public in exactly the way a print from the outside market is. It carries
+    no account id and no order ids by construction (see ``core.events``), which is what
+    makes broadcasting it safe -- the two ``OrderFilled`` events that accompany it stay
+    private to their owners and are filtered by the branch below.
+    """
+    return isinstance(event, MarketQuote | MarketTrade | TradeExecuted)
 
 
 def _visible_to(event: Event, tenant: TenantContext) -> bool:

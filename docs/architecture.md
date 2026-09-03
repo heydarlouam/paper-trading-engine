@@ -84,7 +84,7 @@ the sum over `ledger_entries` is. Treating the cache as truth is how the
 | `core/bus` | Ordered in-process pub/sub behind a swappable protocol. |
 | `core/journal` | Append-only JSONL journal + snapshots. Audit trail and recovery. |
 | `marketdata/` | Provider adapters normalising into one canonical schema. |
-| `engine/` | Order book, matching, fill models, slippage. The signature artifact. |
+| `engine/` | Order book, price-time matching, fill models, slippage. The signature artifact. |
 | `oms/` | Order lifecycle state machine. |
 | `ledger/` | Double-entry posting and its invariants. |
 | `portfolio/` | Positions, average cost, PnL, performance metrics. |
@@ -93,6 +93,39 @@ the sum over `ledger_entries` is. Treating the cache as truth is how the
 | `tenancy/` | Tenant context and scoped repositories — the RLS stand-in. |
 | `persistence/` | SQLAlchemy models, session, migrations. |
 | `api/` | FastAPI: REST, WebSocket, auth. |
+
+## Two liquidity sources
+
+An order can be filled two ways, and they are separate objects on purpose:
+
+```
+                    an order arrives
+                           │
+                           ▼
+              ┌────────────────────────┐
+              │  engine/matching.py    │   other users' resting orders
+              │  price-time priority   │   · maker sets the price
+              │  crosses immediately   │   · no slippage
+              └───────────┬────────────┘   · self-match prevention
+                          │                · uncapped orders are collared
+                 whatever is left
+                          │
+                          ▼
+              ┌────────────────────────┐
+              │  engine/fills.py       │   the outside market
+              │  quote-driven          │   · fills at the next quote or print
+              │  fills at the touch    │   · far touch only, never last price
+              └────────────────────────┘   · slippage is always adverse
+```
+
+The matcher runs first because a real counterparty is real liquidity, and a venue matches
+internally before routing out. Everything it cannot fill reaches the fill model unchanged,
+which is why adding it left every Phase 1 golden fixture byte-identical.
+
+A cross emits three events in a fixed order: a public `TradeExecuted` print carrying no
+account, then the **maker's** `OrderFilled`, then the taker's. The tape is broadcast to
+every socket; the fills go only to their owners. Reasoning in
+[ADR-0013](decisions/ADR-0013-matching-engine.md).
 
 ## Recovery
 
@@ -114,7 +147,8 @@ make startup succeed.
 
 See `docs/decisions/`. In short: SQLite + DuckDB (all embedded), fixed-point integer
 money, in-process bus, repository-enforced tenancy, replay-first data, synchronous
-engine core.
+engine core, and a matching engine that composes with the quote-driven model rather than
+replacing it.
 
 ## Honest limitations
 

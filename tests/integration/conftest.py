@@ -65,10 +65,11 @@ class Trader:
         self.refresh = ""
         self.account_id = ""
 
-    async def register(self) -> Trader:
-        response = await self._client.post(
-            "/auth/register", json={"email": self.email, "password": PASSWORD}
-        )
+    async def register(self, mode: str | None = None) -> Trader:
+        payload: dict[str, object] = {"email": self.email, "password": PASSWORD}
+        if mode is not None:
+            payload["mode"] = mode
+        response = await self._client.post("/auth/register", json=payload)
         response.raise_for_status()
         body = response.json()
         self.access = body["access_token"]
@@ -106,3 +107,19 @@ async def alice(client: httpx.AsyncClient) -> Trader:
 @pytest_asyncio.fixture
 async def bob(client: httpx.AsyncClient) -> Trader:
     return await Trader(client, "bob@example.com").register()
+
+
+@pytest_asyncio.fixture
+async def maker(client: httpx.AsyncClient) -> Trader:
+    """A trader on margin, so they can rest an offer without owning the stock first.
+
+    The matching tests need somebody offering liquidity, and a cash account cannot sell
+    what it does not have -- the risk gate refuses it, correctly. Rather than working
+    around that, these fixtures use the account type a real short seller would need.
+    """
+    return await Trader(client, "maker@example.com").register(mode="MARGIN")
+
+
+@pytest_asyncio.fixture
+async def taker(client: httpx.AsyncClient) -> Trader:
+    return await Trader(client, "taker@example.com").register(mode="MARGIN")
