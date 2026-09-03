@@ -16,7 +16,9 @@ services:
       TENGINE_ACCESS_TOKEN_MINUTES: "30"
       TENGINE_REFRESH_TOKEN_DAYS: "14"
       # A background market, so a deployed demo is alive without anyone poking it.
-      TENGINE_SYNTHETIC_FEED: "1"
+      # "binance" needs no credentials and runs 24/7; "synthetic" needs no network at all.
+      TENGINE_FEED: "${TENGINE_FEED:-synthetic}"
+      TENGINE_RECORD_MARKET_DATA: "1"
       # An injected quote moves the market for every account, so on a shared
       # deployment it is restricted to admins.
       TENGINE_QUOTES_REQUIRE_ADMIN: "1"

@@ -30,11 +30,12 @@ from tengine.api.config import Settings
 from tengine.api.routers import auth, market, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
-from tengine.core.events import InstrumentId
+from tengine.core.clock import LiveClock
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
-from tengine.marketdata.adapters.synthetic import SyntheticFeed
+from tengine.marketdata.staleness import StalenessTracker
+from tengine.marketdata.store import MarketDataStore
 from tengine.persistence.bootstrap import load_margin_accounts, seed_instruments
 from tengine.persistence.session import (
     create_all,
@@ -45,6 +46,7 @@ from tengine.persistence.session import (
 from tengine.risk.policy import RiskPolicy
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.feed import MarketDataPump
+from tengine.runtime.feeds import build_feed
 from tengine.runtime.margin_watch import MarginWatch
 from tengine.runtime.recovery import recover
 from tengine.runtime.risk_gate import RiskGate
@@ -114,14 +116,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if config.margin_watch:
             await watch.start()
 
+        # One store and one staleness tracker regardless of which feed is running, so
+        # the health endpoint answers the same way whatever is configured.
+        market_store = MarketDataStore(config.market_store_path)
+        staleness = StalenessTracker(
+            threshold_ns=config.staleness_threshold_seconds * 1_000_000_000
+        )
+
+        selection = build_feed(
+            config.feed,
+            config.symbols,
+            interval_seconds=config.feed_interval_seconds,
+            alpaca_key=config.alpaca_key,
+            alpaca_secret=config.alpaca_secret,
+        )
+
         pump: MarketDataPump | None = None
-        if config.synthetic_feed:
+        if selection is not None:
             pump = MarketDataPump(
                 runner,
-                SyntheticFeed(instrument_id=InstrumentId(config.symbols[0]), steps=10_000),
-                interval_seconds=config.feed_interval_seconds,
+                selection.events,
+                staleness=staleness,
+                store=market_store if config.record_market_data else None,
             )
             await pump.start()
+            logger.info("market data: %s feed for %s", selection.name, ", ".join(selection.symbols))
 
         app.state.settings = config
         app.state.db_engine = engine_db
@@ -135,6 +154,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.gate = gate
         app.state.watch = watch
         app.state.equity = equity
+        app.state.staleness = staleness
+        app.state.market_store = market_store
+        app.state.feed = selection
 
         try:
             yield
@@ -146,6 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await watch.stop()
             await runner.stop()
             journal.close()
+            market_store.close()
             await engine_db.dispose()
 
     app = FastAPI(
@@ -169,11 +192,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health", tags=["ops"])
     async def health() -> dict[str, object]:
+        """Liveness, plus enough to tell a healthy system from a quietly broken one.
+
+        The market-data block is the part worth reading: a feed that has silently
+        stopped looks identical to a quiet market from every other angle, and every
+        valuation downstream keeps using the last price it saw.
+        """
+        selection = app.state.feed
+        now = LiveClock().now_ns()
         return {
             "status": "ok",
             "events_processed": app.state.runner.processed,
             "journal_seq": app.state.journal.last_seq,
             "working_orders": len(app.state.engine.working_orders()),
+            "market_data": {
+                "feed": selection.name if selection is not None else "none",
+                "connected": selection.stats.connected if selection is not None else False,
+                "frames": selection.stats.frames if selection is not None else 0,
+                "reconnects": selection.stats.disconnects if selection is not None else 0,
+                "decode_errors": selection.stats.decode_errors if selection is not None else 0,
+                "tracked_symbols": app.state.staleness.tracked,
+                "stale_symbols": [str(s) for s in app.state.staleness.stale(now)],
+            },
         }
 
     app.include_router(auth.router)

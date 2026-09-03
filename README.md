@@ -7,8 +7,8 @@ Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure
 
 ## Status
 
-**Phase 4 complete** — the engine, the books, a live API, and the risk that governs
-them. See
+**Phase 5 complete** — the engine, the books, a live API, the risk that governs them,
+and real market data feeding all of it. See
 [docs/architecture.md](docs/architecture.md) for the design and
 [docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
@@ -19,7 +19,7 @@ them. See
 | 2 | Double-entry ledger, positions, PnL | ✅ Done |
 | 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | ✅ Done |
 | 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | ✅ Done |
-| 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | |
+| 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | ✅ Done |
 | 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, assignment | |
 | 7 | True price-time-priority matching engine, React dashboard, deploy | |
 
@@ -64,8 +64,9 @@ curl -sX POST localhost:8000/auth/register -H 'content-type: application/json' -
 
 Set `TENGINE_SECRET_KEY` to a random 32+ byte string before deploying — without it the
 app generates one at startup, so every restart invalidates every token. That is
-deliberately annoying rather than insecure. `TENGINE_SYNTHETIC_FEED=1` runs a background
-market so a deployed demo is alive without anyone poking it.
+deliberately annoying rather than insecure. `TENGINE_FEED=synthetic` runs a background
+market so a deployed demo is alive without anyone poking it; `TENGINE_FEED=binance`
+connects to a real one, needs no credentials, and works at any hour.
 
 `docker compose up` builds and runs the whole thing; the `backup` profile adds
 Litestream, which streams the SQLite WAL to object storage.
@@ -129,6 +130,29 @@ possible.
 | [0008](docs/decisions/ADR-0008-double-entry-ledger.md) | Real double-entry bookkeeping; positions store total cost, not average price |
 | [0009](docs/decisions/ADR-0009-api-and-the-single-writer.md) | An HTTP/WebSocket surface over a single-writer engine; tenant scoping that fails closed |
 | [0010](docs/decisions/ADR-0010-risk-and-margin.md) | Risk as pure functions of a snapshot; the margin machine; the one float exemption |
+| [0011](docs/decisions/ADR-0011-live-market-data.md) | One pump for live and replay; exact decoding at the wire; DuckDB for history |
+
+## The same code path runs live and replay
+
+There is no `if live:` anywhere in the pump, and no second driver for the live case. A
+synthetic generator, a recorded journal, and a Binance socket all become the same
+`AsyncIterator[MarketEvent]` before anything downstream sees them. A test drives a
+scripted Binance session into a real engine, journals it, replays that journal into a
+fresh engine, and asserts the two states are identical.
+
+**No test in the suite opens a socket.** Vendor payloads are decoded by pure functions
+over recorded frames; reconnection is tested against a fake transport. A suite that fails
+when Binance has an outage is a suite everyone learns to ignore.
+
+One detail worth knowing before reading `marketdata/wire.py`: Alpaca sends prices as JSON
+*numbers*, so a bare `json.loads` would hand you a float — and 87.66 is stored as
+87.65999999999999658939. `loads_exact` passes `parse_float=str`, which gives the raw text
+straight to `Price.parse`, and an architecture test fails the build if anything in
+`marketdata` calls `json.loads` without it. Reasoning in
+[ADR-0011](docs/decisions/ADR-0011-live-market-data.md).
+
+Set `TENGINE_FEED` to `none`, `synthetic`, `binance`, or `alpaca`. Binance needs no
+credentials and runs 24/7, which makes it the one to develop against from any timezone.
 
 ## Risk is a pure function of a snapshot
 

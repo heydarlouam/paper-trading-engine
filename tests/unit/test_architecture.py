@@ -32,8 +32,23 @@ MONEY_PATH = ("engine", "ledger", "portfolio", "risk")
 """Packages where a float is never acceptable. Extended as later phases add them.
 
 The spec named engine/ledger/risk. ``portfolio`` is added because it computes average
-cost and realised PnL, which is money arithmetic by any definition -- the original list
-was written before the package existed.
+cost and realised PnL, which is money arithmetic by any definition.
+
+``marketdata`` is deliberately **not** here, and the reason is worth stating: a blanket
+ban would be the wrong rule for it. Backoff delays are floats because they are *time*,
+and banning them would force either an exemption list or arithmetic in integer
+nanoseconds for a retry timer. What actually matters at the wire boundary is narrower
+and is checked precisely by ``MONEY_BOUNDARY`` below: a float may exist there, but it
+may never become a price.
+"""
+
+MONEY_BOUNDARY = ("marketdata",)
+"""Packages where floats are legitimate but must never become money.
+
+This is where vendor payloads are decoded, and a venue that sends prices as JSON numbers
+-- Alpaca does -- hands you a float unless the decoder is careful. A blanket float ban
+would be the wrong rule (see above); the right one is that nothing computed may be
+passed to a money constructor.
 """
 
 PURE_CORE = ("engine", "ledger", "portfolio", "risk")
@@ -322,4 +337,43 @@ class TestFloatsNeverBecomeMoney:
             f"{offenders}. This module is exempt from the float ban so it can compute "
             f"statistics -- that exemption does not extend to turning a float back into "
             f"money. Derive currency figures by subtracting exact values instead."
+        )
+
+
+class TestTheWireBoundaryNeverParsesFloats:
+    """The Phase 5 rule, checked where it actually matters.
+
+    Alpaca puts prices on the wire as JSON *numbers*. A bare ``json.loads`` turns those
+    into Python floats before any of this system's types get a look at them, so the ban
+    on floats in the money path would be defeated at the one point it cannot see.
+
+    ``wire.loads_exact`` passes ``parse_float=str, parse_int=str``, which hands the raw
+    text of each number straight to ``Price.parse``. This asserts nothing in the market
+    data layer reaches for the unguarded version.
+    """
+
+    @pytest.mark.parametrize("path", python_files("marketdata"), ids=relative)
+    def test_json_loads_is_never_called_directly(self, path: Path) -> None:
+        offenders: list[int] = []
+        for node in ast.walk(parsed(path)):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            # json.loads(...)
+            if (
+                isinstance(func, ast.Attribute)
+                and func.attr == "loads"
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "json"
+            ):
+                # Allowed only when both parse hooks are supplied.
+                hooks = {keyword.arg for keyword in node.keywords}
+                if not {"parse_float", "parse_int"} <= hooks:
+                    offenders.append(node.lineno)
+
+        assert not offenders, (
+            f"{relative(path)} calls json.loads without parse_float/parse_int at line(s) "
+            f"{offenders}. A venue that sends prices as JSON numbers would become floats "
+            f"there, defeating the fixed-point guarantee before any typed value exists. "
+            f"Use tengine.marketdata.wire.loads_exact."
         )

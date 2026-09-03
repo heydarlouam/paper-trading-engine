@@ -1,51 +1,111 @@
-"""Pumping a market-data source into the engine.
+"""Pumping market data into the engine.
 
-A background task that walks a ``MarketDataSource`` and submits each event to the
-runner, pacing itself with ``asyncio.sleep``. It exists so a deployed demo has a live
-market without anyone having to poke it, and so the Phase 5 live adapters have a shape
-to slot into: they will replace the *source*, not this loop.
+The Phase 5 acceptance criterion is that the same engine code path runs live and replay,
+unmodified. This module is where that is made literal: **one** pump, consuming an
+``AsyncIterator[MarketEvent]``, with no knowledge of where the events came from.
 
-Two things it deliberately does not do. It does not read the clock to timestamp events
--- the source supplies timestamps, so replaying recorded data reproduces the original
-timing rather than the wall time of the replay. And it does not stop on an error from a
-single event, because one malformed tick should not take the market offline.
+A synthetic generator, a recorded journal, and a Binance socket all become the same
+iterator before this sees them. There is no ``if live:`` anywhere below, and there is no
+second pump for the live case -- which is the point. If backtest and live shared only an
+*interface* but had separate drivers, the two would drift, and the drift would show up as
+a strategy that behaves differently in production for reasons nobody can reproduce.
+
+``paced`` is the one adapter needed to make that true: it turns a finite synchronous
+source into an async one, spacing events out so a replay does not finish in a
+millisecond. A live feed needs no such thing -- the network paces it.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Iterator
+import logging
+from collections.abc import AsyncIterator
 
 from tengine.marketdata.adapters.base import MarketDataSource
 from tengine.marketdata.canonical import MarketEvent
+from tengine.marketdata.staleness import StalenessTracker
+from tengine.marketdata.store import MarketDataStore
 from tengine.runtime.runner import EngineRunner, RunnerStopped
 
-__all__ = ["MarketDataPump"]
+__all__ = ["MarketDataPump", "paced", "repeating"]
+
+logger = logging.getLogger("tengine.marketdata")
+
+
+async def paced(
+    source: MarketDataSource, *, interval_seconds: float = 1.0
+) -> AsyncIterator[MarketEvent]:
+    """Turn a finite synchronous source into an async stream at a fixed rate.
+
+    The adapter that lets replay and synthetic data reach the same pump a live socket
+    does. Set ``interval_seconds`` to zero to run a replay as fast as the engine can
+    take it, which is what a backtest wants.
+    """
+    for event in source.stream():
+        if interval_seconds > 0:
+            await asyncio.sleep(interval_seconds)
+        yield event
+
+
+async def repeating(
+    source: MarketDataSource, *, interval_seconds: float = 1.0
+) -> AsyncIterator[MarketEvent]:
+    """``paced``, looping forever. A demo deployment should not fall silent overnight."""
+    while True:
+        async for event in paced(source, interval_seconds=interval_seconds):
+            yield event
 
 
 class MarketDataPump:
-    """Streams a deterministic source into the runner at a fixed rate."""
+    """Feeds an async stream of market events into the runner.
 
-    __slots__ = ("_interval", "_loop_forever", "_source", "_task", "published", "runner")
+    Also the natural place to observe the stream, since everything passes through here
+    exactly once: staleness is tracked and, optionally, every event is written to the
+    columnar store on its way past.
+    """
+
+    __slots__ = (
+        "_events",
+        "_task",
+        "published",
+        "runner",
+        "staleness",
+        "store",
+    )
 
     def __init__(
         self,
         runner: EngineRunner,
-        source: MarketDataSource,
+        events: AsyncIterator[MarketEvent],
         *,
-        interval_seconds: float = 1.0,
-        loop_forever: bool = True,
+        staleness: StalenessTracker | None = None,
+        store: MarketDataStore | None = None,
     ) -> None:
         self.runner = runner
-        self._source = source
-        self._interval = interval_seconds
-        self._loop_forever = loop_forever
+        self._events = events
+        self.staleness = staleness if staleness is not None else StalenessTracker()
+        self.store = store
         self._task: asyncio.Task[None] | None = None
         self.published = 0
 
     async def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name="market-data-pump")
+
+    async def join(self) -> None:
+        """Wait until the stream is exhausted.
+
+        Only meaningful for a finite source -- a recording, or a scripted transport in a
+        test. A live feed never ends, which is why this is not part of the normal
+        lifecycle: the counterpart for that case is ``stop``.
+
+        It exists because ``EngineRunner.drain`` is not enough on its own: draining an
+        *empty* queue returns without yielding to the event loop, so a test that drains
+        before the pump has published anything sees nothing and concludes, wrongly, that
+        nothing happened.
+        """
+        if self._task is not None:
+            await self._task
 
     async def stop(self) -> None:
         if self._task is None:
@@ -56,22 +116,31 @@ class MarketDataPump:
         self._task = None
 
     async def _run(self) -> None:
-        while True:
-            for event in self._events():
-                await asyncio.sleep(self._interval)
-                try:
-                    await self.runner.submit(event)
-                except RunnerStopped:
-                    return
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    # One bad tick must not take the market down. The engine journals
-                    # what it accepted, so the gap is visible after the fact.
-                    continue
-                self.published += 1
-            if not self._loop_forever:
-                return
+        try:
+            async for event in self._events:
+                await self._publish(event)
+        except asyncio.CancelledError:
+            raise
+        except RunnerStopped:
+            return
+        except Exception:
+            # The stream itself failed in a way the adapter's own reconnection did not
+            # handle. Log it rather than dying silently: the feed being down is the sort
+            # of thing that otherwise shows up as "why has nothing filled since 3am".
+            logger.exception("market data pump stopped unexpectedly")
 
-    def _events(self) -> Iterator[MarketEvent]:
-        return self._source.stream()
+    async def _publish(self, event: MarketEvent) -> None:
+        self.staleness.observe(event)
+        if self.store is not None:
+            self.store.record([event])
+
+        try:
+            await self.runner.submit(event)
+        except RunnerStopped:
+            raise
+        except Exception:
+            # One bad tick must not take the market offline. The engine journals what it
+            # accepted, so the gap is visible after the fact.
+            logger.exception("engine rejected a market event; continuing")
+            return
+        self.published += 1

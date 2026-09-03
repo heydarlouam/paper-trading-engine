@@ -22,6 +22,7 @@ __all__ = ["Settings"]
 
 _DEFAULT_DB = Path("data") / "tengine.db"
 _DEFAULT_JOURNAL = Path("data") / "journal" / "events.jsonl"
+_DEFAULT_MARKET_STORE = Path("data") / "market.duckdb"
 _MIN_SECRET_BYTES = 32
 
 
@@ -75,11 +76,31 @@ class Settings:
     deployment it should be on: an injected quote moves the market for every account,
     so it lets one user fill another user's resting orders."""
 
-    synthetic_feed: bool = field(default_factory=lambda: _env("SYNTHETIC_FEED", "0") == "1")
-    """Whether to run the background synthetic market. Off in tests, which need to
-    control every market event themselves for determinism."""
+    feed: str = field(default_factory=lambda: _env("FEED", "none").lower())
+    """Which market data source to run: ``none``, ``synthetic``, ``binance``, ``alpaca``.
+
+    ``none`` in tests, which drive every market event by hand -- a background feed
+    filling orders mid-assertion is the nondeterminism the engine design exists to
+    avoid. ``synthetic`` keeps a deployed demo alive without an external dependency.
+    """
 
     feed_interval_seconds: float = 1.0
+
+    market_store_path: Path = field(
+        default_factory=lambda: Path(_env("MARKET_STORE", str(_DEFAULT_MARKET_STORE)))
+    )
+    """DuckDB file for market history. Separate from the SQLite transactional store --
+    scanning months of bars is a columnar workload (ADR-0001)."""
+
+    record_market_data: bool = field(default_factory=lambda: _env("RECORD_MARKET_DATA", "0") == "1")
+    """Whether the pump writes every event to the columnar store as it passes."""
+
+    staleness_threshold_seconds: int = field(
+        default_factory=lambda: _env_int("STALENESS_SECONDS", 30)
+    )
+
+    alpaca_key: str = field(default_factory=lambda: _env("ALPACA_KEY", ""))
+    alpaca_secret: str = field(default_factory=lambda: _env("ALPACA_SECRET", ""))
 
     margin_watch: bool = field(default_factory=lambda: _env("MARGIN_WATCH", "1") == "1")
     """Whether the margin heartbeat runs.
@@ -109,6 +130,12 @@ class Settings:
             )
         if self.access_token_minutes < 1 or self.refresh_token_days < 1:
             raise ValueError("token lifetimes must be at least one unit")
+        if self.feed not in ("none", "synthetic", "binance", "alpaca"):
+            raise ValueError(
+                f"TENGINE_FEED must be none, synthetic, binance or alpaca; got {self.feed!r}"
+            )
+        if self.feed == "alpaca" and not (self.alpaca_key and self.alpaca_secret):
+            raise ValueError("the alpaca feed needs TENGINE_ALPACA_KEY and TENGINE_ALPACA_SECRET")
 
     @property
     def secret_is_ephemeral(self) -> bool:

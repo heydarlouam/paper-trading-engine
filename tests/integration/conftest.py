@@ -33,7 +33,7 @@ def settings(tmp_path: Path) -> Settings:
         database_path=tmp_path / "test.db",
         journal_path=tmp_path / "journal.jsonl",
         seed_deposit="100000",
-        synthetic_feed=False,
+        feed="none",
         quotes_require_admin=False,
         # The heartbeat is driven by hand in the tests that need it: a background task
         # deciding to liquidate mid-assertion is the nondeterminism the design avoids.

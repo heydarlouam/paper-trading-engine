@@ -45,5 +45,13 @@ class MarketDataSource(Protocol):
 class LiveMarketDataSource(Protocol):
     """An unbounded source backed by a real venue. Implemented in Phase 5."""
 
-    async def stream(self) -> AsyncIterator[MarketEvent]:  # pragma: no cover - Phase 5
+    def stream(self) -> AsyncIterator[MarketEvent]:
+        """Yield events until cancelled, reconnecting internally through failures.
+
+        Declared ``def`` returning an ``AsyncIterator`` rather than ``async def``: an
+        async generator function returns its iterator without being awaited, so the
+        latter would describe a coroutine resolving to an iterator. (Phase 1 declared it
+        the wrong way round; nothing implemented it until Phase 5, which is when the
+        type checker got to see the mistake.)
+        """
         ...

@@ -68,6 +68,25 @@ Three further approximations in the Phase 4 risk work, stated rather than hidden
 - **Settlement (T+1) is not modelled**, so cash from a sale is spendable immediately. For
   a paper account that is a timing difference, not a different answer.
 
+## 3a. The adapter payload formats are documented, not captured
+
+Phase 5's Binance and Alpaca decoders were written against each venue's published
+documentation, and the formats were checked against those docs while building. **No frame
+was ever captured from a live session in this environment**, and a venue can change a
+field without announcing it.
+
+Before relying on either adapter: capture a handful of real frames, paste them into
+`tests/unit/test_wire.py`, and run it. The decoders are deliberately pure functions over
+recorded payloads rather than logic inside a socket loop, precisely so that this check is
+cheap and the failure is obvious.
+
+Two venue quirks worth knowing, both disclosed rather than smoothed over:
+
+- **A Binance quote's timestamp is arrival time at this process**, not exchange time. The
+  spot `bookTicker` stream carries only an order-book update id. Trades do carry an
+  exchange timestamp and use it, so the two are inconsistent by the venue's design.
+- **Alpaca quote sizes are round lots** (hundreds), which the decoder multiplies out.
+
 ## 4. Throughput figures are not claims about this system
 
 The LMAX numbers often quoted around this architecture — 6 million orders/sec on a

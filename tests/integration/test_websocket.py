@@ -27,7 +27,7 @@ def client(tmp_path: Path) -> TestClient:
         database_path=tmp_path / "ws.db",
         journal_path=tmp_path / "ws.jsonl",
         seed_deposit="100000",
-        synthetic_feed=False,
+        feed="none",
         quotes_require_admin=False,
         margin_watch=False,
     )

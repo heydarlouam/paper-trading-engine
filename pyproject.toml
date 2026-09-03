@@ -14,6 +14,8 @@ dependencies = [
     "pyjwt>=2.10.0",
     "argon2-cffi>=23.1.0",
     "pydantic[email]>=2.10.0",
+    "duckdb>=1.1.0",
+    "websockets>=14.0",
 ]
 
 [project.optional-dependencies]
