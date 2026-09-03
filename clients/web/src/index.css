@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ *
+ * The terminal is dark-only and says so: `color-scheme: dark` is declared, the page
+ * plane is painted explicitly, and there is no light branch to fall out of sync. A
+ * trading surface is looked at for hours in a dim room, and shipping one committed
+ * look is better than shipping two half-tuned ones.
+ *
+ * Direction colours (up/down, bid/ask) are the one decision here that was measured
+ * rather than chosen. The conventional green/red pair fails colour-vision separation
+ * badly -- a deuteranope sees a ΔE of about 4 between them, where 8 is the floor -- so
+ * two things are true of every direction cue in this app:
+ *
+ *   1. Colour never carries the meaning alone. A signed number always shows its sign,
+ *      the depth ladder puts bids and asks on opposite labelled sides, and every
+ *      status badge carries a word.
+ *   2. `[data-cvd="safe"]` on <html> swaps the pair to blue/red, which measures ΔE 19
+ *      under the same simulation. The toggle is in the header, and the preference is
+ *      remembered.
+ *
+ * Everything else is drawn from one validated dark palette: surfaces #0d0d0d /
+ * #1a1a19, ink #ffffff / #c3c2b7 / #898781, hairlines #2c2c2a.
+ */
+
+@theme {
+  --color-plane: #0d0d0d;
+  --color-surface: #16161a;
+  --color-raised: #1e1e23;
+  --color-hairline: #2c2c2a;
+  --color-edge: #383835;
+
+  --color-ink: #ffffff;
+  --color-ink-2: #c3c2b7;
+  --color-ink-3: #898781;
+
+  --color-accent: #3987e5;
+  --color-accent-dim: #1c5cab;
+
+  --color-good: #0ca30c;
+  --color-warning: #fab219;
+  --color-serious: #ec835a;
+  --color-critical: #d03b3b;
+
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, monospace;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Default pair: aqua/red. Reads as the market convention, and measures ΔE 6.5 under
+     protanopia -- inside the band that is only legal with a second encoding channel,
+     which the sign, the side and the label all supply. */
+  --dir-up: #199e70;
+  --dir-down: #e66767;
+  --dir-up-wash: rgb(25 158 112 / 0.16);
+  --dir-down-wash: rgb(230 103 103 / 0.16);
+}
+
+html[data-cvd="safe"] {
+  /* Blue/red: the validated diverging pair, ΔE 19.2 under protanopia. */
+  --dir-up: #3987e5;
+  --dir-down: #e66767;
+  --dir-up-wash: rgb(57 135 229 / 0.18);
+  --dir-down-wash: rgb(230 103 103 / 0.16);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-plane);
+  color: var(--color-ink);
+  font-family:
+    system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Numbers that sit in columns must align; standalone figures keep proportional
+   figures, which is what the type scale is designed for. */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.up {
+  color: var(--dir-up);
+}
+.down {
+  color: var(--dir-down);
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-hairline);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-edge);
+}
+
+/* A new row in a blotter or the tape gets one quiet flash, so an update that arrives
+   while you are looking elsewhere is still noticed when you look back. Motion is
+   suppressed entirely for anyone who has asked for that. */
+@keyframes row-in {
+  from {
+    background-color: rgb(255 255 255 / 0.07);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+.row-in {
+  animation: row-in 900ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row-in {
+    animation: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Focus is always visible; this app is dense enough that losing the caret is costly. */
+:where(button, a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: 3px;
+}

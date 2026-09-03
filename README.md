@@ -3,13 +3,15 @@
 A multi-asset, multi-tenant paper-trading engine built around a deterministic,
 event-sourced fill core.
 
-Python 3.12 · FastAPI · SQLite + DuckDB · fully embedded, zero infrastructure.
+Python 3.12 · FastAPI · SQLite + DuckDB · React + TypeScript · fully embedded, zero
+infrastructure.
 
 ## Status
 
-**Phase 6 complete** — the engine, the books, a live API, the risk that governs them,
-real market data feeding all of it, and options priced, margined and settled. See
-[docs/architecture.md](docs/architecture.md) for the design and
+**Phase 7 complete** — the engine, the books, a live API, the risk that governs them,
+real market data feeding all of it, options priced and settled, a true price-time-priority
+matching engine where users trade with *each other*, and a dashboard to watch it happen.
+See [docs/architecture.md](docs/architecture.md) for the design and
 [docs/decisions/](docs/decisions/) for the reasoning behind each choice.
 
 | Phase | Scope | Status |
@@ -21,11 +23,12 @@ real market data feeding all of it, and options priced, margined and settled. Se
 | 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | ✅ Done |
 | 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | ✅ Done |
 | 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, margin, assignment | ✅ Done |
-| 7 | True price-time-priority matching engine, React dashboard, deploy | |
+| 7 | Price-time-priority matching engine, React dashboard, single-image deploy | ✅ Done |
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/). No database server, no Docker, no API keys.
+Requires [uv](https://docs.astral.sh/uv/), and Node 22+ for the dashboard. No database
+server, no Docker, no API keys.
 
 ```bash
 uv sync --extra dev
@@ -51,15 +54,27 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 
 ## Run it
 
+Build the dashboard once, then start one process that serves both it and the API:
+
 ```bash
-uv run uvicorn tengine.api.app:app --reload
+npm --prefix clients/web ci && npm --prefix clients/web run build
 ```
 
-Swagger UI at `http://localhost:8000/docs` is the demo surface until the React app
-exists. Register, place an order, push a quote, and watch the fill land:
+```bash
+TENGINE_FEED=synthetic uv run uvicorn tengine.api.app:app --reload
+```
+
+`http://localhost:8000` is the terminal; `http://localhost:8000/docs` is Swagger UI, and
+still the fastest way to poke at an endpoint directly. Open an account in the UI, or:
 
 ```bash
-curl -sX POST localhost:8000/auth/register -H 'content-type: application/json' -d '{"email":"you@example.com","password":"correct horse battery"}'
+curl -sX POST localhost:8000/auth/register -H 'content-type: application/json' -d '{"email":"you@example.com","password":"correct horse battery","mode":"MARGIN"}'
+```
+
+For frontend work, run Vite instead and let it proxy to the API — same origin, hot reload:
+
+```bash
+npm --prefix clients/web run dev
 ```
 
 Set `TENGINE_SECRET_KEY` to a random 32+ byte string before deploying — without it the
@@ -68,8 +83,11 @@ deliberately annoying rather than insecure. `TENGINE_FEED=synthetic` runs a back
 market so a deployed demo is alive without anyone poking it; `TENGINE_FEED=binance`
 connects to a real one, needs no credentials, and works at any hour.
 
-`docker compose up` builds and runs the whole thing; the `backup` profile adds
-Litestream, which streams the SQLite WAL to object storage.
+`docker compose up` builds and runs the whole thing — one image, one container, one
+port. The image builds the dashboard in a Node stage and copies the bundle into a runtime
+that carries no Node and no Python toolchain; the entire persistent state is three files
+on the `data` volume. The `backup` profile adds Litestream, which streams the SQLite WAL
+to object storage.
 
 ## The one thing to know before reading the code
 
@@ -101,6 +119,71 @@ that review is the whole value of the suite:
 uv run python -m tests.golden.regenerate
 ```
 
+## Users trade with each other, and the maker sets the price
+
+Phase 7 adds a real limit order book: an arriving order is matched against other
+accounts' resting orders in strict price-then-arrival order, before anything touches the
+outside market. It **composes with** the quote-driven model rather than replacing it —
+whatever the book cannot fill stays working and is filled from the quote stream exactly
+as before. The evidence that it is genuinely additive is that every pre-existing golden
+fixture is byte-identical after the change.
+
+Replacing would have been the obvious move and is wrong. With a handful of paper users
+there is almost never a counterparty, so a pure order book would leave nearly every order
+unfilled — trading an honest simulation of retail fills for a book that is empty most of
+the time.
+
+A trade prints at the **resting** order's price. Cross a bid of 101 into a resting ask of
+100 and you pay 100, because the maker was there first; the alternative makes the printed
+price depend on which of two orders happened to arrive second. Internal crosses pay no
+slippage, because slippage estimates the cost of liquidity whose far side you cannot see,
+and here the far side is a specific order for a specific size.
+
+The rules that cost something to get right:
+
+- **Self-matches are skipped, and the walk continues** — so you can trade *through* your
+  own price at a worse one. A wash trade is no economic change, two sets of fees, and a
+  volume figure that flatters whoever did it, which in a system with a leaderboard is an
+  exploit rather than a curiosity.
+- **A market order needs a reference price to cross at all**, and is collared 5% through
+  it. Otherwise resting an ask at 500 in a 100 market is a way to take another user's
+  money, and the fix is the same market-order collar NYSE and Nasdaq apply.
+- **IOC and FOK never provide liquidity.** They are in the book only because this
+  simulator observes the outside market at discrete events, and treating that queueing
+  artifact as a standing offer would let one fill after the moment it declared it would
+  not wait.
+
+A cross emits a public `TradeExecuted` print carrying **no account and no order ids**,
+followed by the two private fills. That is what makes it safe to broadcast to every
+socket, and `api/ws.py` decides exactly on that basis. Reasoning in
+[ADR-0013](docs/decisions/ADR-0013-matching-engine.md).
+
+## The dashboard
+
+`clients/web/` — React + TypeScript + Vite + Tailwind, with TradingView Lightweight
+Charts. It is served by the API itself from the same origin: one process, no CORS to
+configure, and no second deployment that can be pointed at the wrong backend.
+
+The panel that earns its place is the **order book**, because without it a cross between
+two users is indistinguishable from any other fill in a blotter. It shows the two
+liquidity sources side by side and deliberately does not merge them — resting user orders
+in the ladder, the outside quote below it — and the tape marks every print as `cross` or
+`market`.
+
+Two details worth calling out:
+
+**Colour never carries meaning alone.** The conventional green/red pair fails
+colour-vision separation badly: run the pair through a deuteranopia simulation and it
+measures ΔE 4.1, where 8 is the floor. So every direction cue has a second channel — a
+signed number, an arrow glyph, bids and asks on opposite labelled sides of the ladder —
+and a one-click toggle in the header swaps to a blue/red pair that measures ΔE 19.2.
+
+**The client never recomputes the books.** Prices and the tape are pushed over the
+WebSocket; orders, fills, positions and balances are *invalidated* by an event and
+re-read from the server. Reimplementing the engine's bookkeeping in TypeScript to save a
+round trip is how two systems end up disagreeing about a position, and only one of them
+has a ledger behind it.
+
 ## The books balance, and that is tested rather than asserted
 
 Fills post to a real double-entry ledger. Every transaction balances *by construction* —
@@ -131,6 +214,8 @@ possible.
 | [0009](docs/decisions/ADR-0009-api-and-the-single-writer.md) | An HTTP/WebSocket surface over a single-writer engine; tenant scoping that fails closed |
 | [0010](docs/decisions/ADR-0010-risk-and-margin.md) | Risk as pure functions of a snapshot; the margin machine; the one float exemption |
 | [0011](docs/decisions/ADR-0011-live-market-data.md) | One pump for live and replay; exact decoding at the wire; DuckDB for history |
+| [0012](docs/decisions/ADR-0012-options.md) | Floats are correct in `options/`, with exactly one sanctioned crossing back to money |
+| [0013](docs/decisions/ADR-0013-matching-engine.md) | A real order book *alongside* the quote-driven model, not instead of it |
 
 ## The same code path runs live and replay
 
@@ -200,8 +285,9 @@ it something that *cannot* be forgotten. Four controls, described in
 ## Honest limitations
 
 Free market data is delayed or partial-volume, simulated fills systematically differ
-from live ones, and the compliance-flavoured features are simulations rather than
-regulatory compliance. All of this is documented in full in
+from live ones, the internal book is only as deep as its users make it, buying power is
+not reserved against working orders, and the compliance-flavoured features are simulations
+rather than regulatory compliance. All of this is documented in full in
 [docs/data-caveats.md](docs/data-caveats.md) — including one regulatory claim that is
 explicitly flagged as unverified.
 

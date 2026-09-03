@@ -25,6 +25,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from tengine.api.config import Settings
 from tengine.api.routers import auth, market, options, orders, portfolio, risk
@@ -223,6 +224,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(options.router)
     app.include_router(risk.router)
     app.include_router(ws_router)
+
+    # The dashboard, mounted **last** so every API route is matched first. A mount at
+    # "/" is a catch-all, and a catch-all registered earlier would swallow /orders and
+    # answer it with index.html -- which fails as a 200 rather than as a 404, and is
+    # therefore the kind of bug that reaches production.
+    #
+    # Absent in development (Vite serves the app and proxies here) and in the test
+    # suite, so its absence is the normal case rather than an error.
+    if config.web_root.is_dir():
+        app.mount("/", StaticFiles(directory=config.web_root, html=True), name="web")
+        logger.info("serving the dashboard from %s", config.web_root)
+    else:
+        logger.info(
+            "no dashboard at %s; the API is available on its own and Swagger UI is at /docs",
+            config.web_root,
+        )
+
     return app
 
 

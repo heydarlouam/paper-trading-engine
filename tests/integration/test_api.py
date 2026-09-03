@@ -9,10 +9,15 @@ fills happen exactly when the test says they do.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
 from fastapi import FastAPI
+from httpx import ASGITransport
 
+from tengine.api.app import create_app
+from tengine.api.config import Settings
 from tests.integration.conftest import PASSWORD, Trader
 
 
@@ -341,3 +346,52 @@ class TestOperations:
         schema = (await client.get("/openapi.json")).json()
         assert "/orders" in schema["paths"]
         assert "/auth/login" in schema["paths"]
+
+
+class TestTheDashboardMount:
+    """The bundle is served by this app, from the same origin as the API.
+
+    The ordering is the part worth a test. A ``StaticFiles`` mount at "/" is a
+    catch-all, and one registered before the routers would answer ``GET /orders`` with
+    index.html -- a 200 carrying HTML where JSON was expected, which fails far away from
+    its cause.
+    """
+
+    async def test_the_api_still_wins_every_path_it_owns(
+        self, tmp_path: Path, alice: Trader, client: httpx.AsyncClient
+    ) -> None:
+        assert (await client.get("/orders", headers=alice.headers)).status_code == 200
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.get("/market/book/AAPL")).status_code == 200
+
+    async def test_an_absent_bundle_leaves_the_api_working(self, client: httpx.AsyncClient) -> None:
+        """Development and CI both run with no build output, so this is the normal case
+        rather than a degraded one."""
+        assert (await client.get("/health")).status_code == 200
+        assert (await client.get("/nothing-here")).status_code == 404
+
+    async def test_a_built_bundle_is_served_at_the_root(self, tmp_path: Path) -> None:
+        web = tmp_path / "web"
+        web.mkdir()
+        (web / "index.html").write_text("<!doctype html><title>tengine</title>", encoding="utf-8")
+
+        settings = Settings(
+            secret_key="test-signing-key-not-a-real-one-but-long-enough-for-hs256",
+            database_path=tmp_path / "web.db",
+            journal_path=tmp_path / "web.jsonl",
+            market_store_path=tmp_path / "web.duckdb",
+            feed="none",
+            margin_watch=False,
+            web_root=web,
+        )
+        application = create_app(settings)
+        async with application.router.lifespan_context(application):
+            transport = ASGITransport(app=application)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://testserver"
+            ) as web_client:
+                page = await web_client.get("/")
+                assert page.status_code == 200
+                assert "tengine" in page.text
+                # And the API is still reachable underneath it.
+                assert (await web_client.get("/health")).status_code == 200

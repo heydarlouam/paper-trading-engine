@@ -23,6 +23,7 @@ __all__ = ["Settings"]
 _DEFAULT_DB = Path("data") / "tengine.db"
 _DEFAULT_JOURNAL = Path("data") / "journal" / "events.jsonl"
 _DEFAULT_MARKET_STORE = Path("data") / "market.duckdb"
+_DEFAULT_WEB_ROOT = Path("clients") / "web" / "dist"
 _MIN_SECRET_BYTES = 32
 
 
@@ -112,6 +113,16 @@ class Settings:
 
     margin_interval_seconds: float = 0.5
     """The heartbeat, per the architecture spec."""
+
+    web_root: Path = field(default_factory=lambda: Path(_env("WEB_ROOT", str(_DEFAULT_WEB_ROOT))))
+    """Where the built dashboard lives. Served from this app when the directory exists.
+
+    One process and one origin, deliberately. A separately hosted frontend would mean
+    CORS configuration, a second deployment, and a second thing that can be pointed at
+    the wrong backend — for a bundle that is a few hundred kilobytes of static files the
+    API is already serving requests for. In development Vite proxies to this app
+    instead, which keeps the same-origin assumption true on both sides.
+    """
 
     default_account_mode: str = field(default_factory=lambda: _env("ACCOUNT_MODE", "CASH"))
     """CASH or MARGIN for newly registered accounts. Cash is the safe default: it cannot

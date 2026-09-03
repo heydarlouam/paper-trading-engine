@@ -32,6 +32,12 @@ def settings(tmp_path: Path) -> Settings:
         secret_key="test-signing-key-not-a-real-one-but-long-enough-for-hs256",
         database_path=tmp_path / "test.db",
         journal_path=tmp_path / "journal.jsonl",
+        # Every path the app writes to belongs under tmp_path, this one included.
+        # DuckDB takes an exclusive lock on its file, so a default here means the suite
+        # writes into the developer's own data directory and fails outright whenever a
+        # local server happens to be running.
+        market_store_path=tmp_path / "market.duckdb",
+        web_root=tmp_path / "no-dashboard",
         seed_deposit="100000",
         feed="none",
         quotes_require_admin=False,

@@ -92,7 +92,8 @@ the sum over `ledger_entries` is. Treating the cache as truth is how the
 | `options/` | Contracts, Black-Scholes, CRR binomial, IV solve, Greeks, assignment. |
 | `tenancy/` | Tenant context and scoped repositories — the RLS stand-in. |
 | `persistence/` | SQLAlchemy models, session, migrations. |
-| `api/` | FastAPI: REST, WebSocket, auth. |
+| `api/` | FastAPI: REST, WebSocket, auth. Also serves the built dashboard. |
+| `clients/web/` | React + TypeScript dashboard. Built by Vite, bundled into the image. |
 
 ## Two liquidity sources
 

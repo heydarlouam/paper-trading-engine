@@ -1,5 +1,6 @@
 # The whole deployment. There is no database service because there is no database
-# server: SQLite and the journal are two files on the `data` volume (ADR-0001).
+# server: SQLite and the journal are two files on the `data` volume (ADR-0001), and
+# there is no frontend service because the API serves the built dashboard itself.
 
 services:
   api:
@@ -22,6 +23,8 @@ services:
       # An injected quote moves the market for every account, so on a shared
       # deployment it is restricted to admins.
       TENGINE_QUOTES_REQUIRE_ADMIN: "1"
+      # Where the image put the built dashboard. Unset it to run headless.
+      TENGINE_WEB_ROOT: "/app/web"
     restart: unless-stopped
 
   # Continuous backup of the SQLite WAL to object storage. Enable with:

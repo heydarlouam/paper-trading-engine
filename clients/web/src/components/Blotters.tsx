@@ -1,0 +1,276 @@
+/**
+ * Positions, orders and fills.
+ *
+ * All three are server-owned projections; this file renders them and nothing more.
+ * Every figure a trader might act on — realised PnL, average cost, filled quantity —
+ * is computed once, in the ledger, and read here. Recomputing any of it in the browser
+ * would be a second implementation of the accounting, and eventually a second answer.
+ */
+
+import { useState } from "react";
+import { api, ApiError } from "../lib/api";
+import { useStore } from "../store";
+import {
+  clockTime,
+  directionClass,
+  money,
+  price as fmtPrice,
+  quantity as fmtQuantity,
+  signedMoney,
+} from "../lib/format";
+import { Badge, Button, Empty, Panel } from "./ui";
+
+type Tab = "positions" | "orders" | "fills";
+
+const TERMINAL = new Set(["FILLED", "CANCELED", "REJECTED", "EXPIRED"]);
+
+const STATUS_TONE: Record<string, string> = {
+  FILLED: "good",
+  PARTIALLY_FILLED: "accent",
+  PENDING: "neutral",
+  NEW: "neutral",
+  CANCELED: "neutral",
+  REJECTED: "critical",
+  EXPIRED: "warning",
+};
+
+function Th({ children, right = false }: { children?: React.ReactNode; right?: boolean }) {
+  return (
+    <th
+      className={`px-3 py-1.5 text-[10px] font-medium tracking-[0.06em] text-ink-3 uppercase ${right ? "text-right" : "text-left"}`}
+    >
+      {children}
+    </th>
+  );
+}
+
+function Td({
+  children,
+  right = false,
+  className = "",
+}: {
+  children: React.ReactNode;
+  right?: boolean;
+  className?: string;
+}) {
+  return (
+    <td className={`px-3 py-1.5 text-[12px] ${right ? "text-right" : ""} ${className}`}>
+      {children}
+    </td>
+  );
+}
+
+function Positions() {
+  const positions = useStore((state) => state.positions);
+  if (positions.length === 0) return <Empty>No open positions.</Empty>;
+
+  return (
+    <table className="w-full">
+      <thead className="sticky top-0 bg-surface">
+        <tr>
+          <Th>Symbol</Th>
+          <Th right>Quantity</Th>
+          <Th right>Avg cost</Th>
+          <Th right>Mark</Th>
+          <Th right>Unrealised</Th>
+          <Th right>Realised</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {positions.map((position) => (
+          <tr key={position.symbol} className="border-t border-hairline/60 hover:bg-white/[0.03]">
+            <Td className="font-medium">{position.symbol}</Td>
+            <Td right className={`tnum ${directionClass(position.quantity)}`}>
+              {Number(position.quantity) > 0 ? "+" : ""}
+              {fmtQuantity(position.quantity)}
+            </Td>
+            <Td right className="tnum text-ink-2">
+              {fmtPrice(position.average_cost)}
+            </Td>
+            <Td right className="tnum text-ink-2">
+              {position.mark ? fmtPrice(position.mark) : "—"}
+            </Td>
+            <Td right className={`tnum ${directionClass(position.unrealized_pnl)}`}>
+              {position.unrealized_pnl === null ? "—" : signedMoney(position.unrealized_pnl)}
+            </Td>
+            <Td right className={`tnum ${directionClass(position.realized_pnl)}`}>
+              {signedMoney(position.realized_pnl)}
+            </Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Orders() {
+  const orders = useStore((state) => state.orders);
+  const refresh = useStore((state) => state.refreshPortfolio);
+  const raise = useStore((state) => state.raise);
+  const [cancelling, setCancelling] = useState<string | null>(null);
+
+  if (orders.length === 0) return <Empty>No orders yet.</Empty>;
+
+  async function cancel(orderId: string) {
+    setCancelling(orderId);
+    try {
+      await api.cancel(orderId);
+      await refresh();
+    } catch (error) {
+      raise(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setCancelling(null);
+    }
+  }
+
+  const sorted = [...orders].sort((a, b) => b.created_at_ns - a.created_at_ns);
+
+  return (
+    <table className="w-full">
+      <thead className="sticky top-0 bg-surface">
+        <tr>
+          <Th>Time</Th>
+          <Th>Symbol</Th>
+          <Th>Side</Th>
+          <Th>Type</Th>
+          <Th right>Limit</Th>
+          <Th right>Filled</Th>
+          <Th>Status</Th>
+          <Th right />
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map((order) => (
+          <tr key={order.id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
+            <Td className="tnum text-ink-3">{clockTime(order.created_at_ns)}</Td>
+            <Td className="font-medium">{order.symbol}</Td>
+            <Td>
+              <span style={{ color: order.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
+                {order.side === "BUY" ? "▲ Buy" : "▼ Sell"}
+              </span>
+            </Td>
+            <Td className="text-ink-2">{order.order_type.replace("_", "-")}</Td>
+            <Td right className="tnum text-ink-2">
+              {order.limit_price ? fmtPrice(order.limit_price) : "—"}
+            </Td>
+            <Td right className="tnum text-ink-2">
+              {fmtQuantity(order.filled_quantity)} / {fmtQuantity(order.quantity)}
+            </Td>
+            <Td>
+              <Badge tone={STATUS_TONE[order.status] ?? "neutral"}>
+                {order.status.replace("_", " ")}
+              </Badge>
+            </Td>
+            <Td right>
+              {!TERMINAL.has(order.status) && (
+                <Button
+                  variant="ghost"
+                  disabled={cancelling === order.id}
+                  onClick={() => void cancel(order.id)}
+                >
+                  {cancelling === order.id ? "…" : "Cancel"}
+                </Button>
+              )}
+            </Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function Fills() {
+  const fills = useStore((state) => state.fills);
+  if (fills.length === 0) return <Empty>No executions yet.</Empty>;
+
+  const sorted = [...fills].sort((a, b) => b.executed_at_ns - a.executed_at_ns);
+
+  return (
+    <table className="w-full">
+      <thead className="sticky top-0 bg-surface">
+        <tr>
+          <Th>Time</Th>
+          <Th>Symbol</Th>
+          <Th>Side</Th>
+          <Th right>Price</Th>
+          <Th right>Quantity</Th>
+          <Th right>Fees</Th>
+          <Th right>Notional</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map((fill) => (
+          <tr key={fill.id} className="row-in border-t border-hairline/60 hover:bg-white/[0.03]">
+            <Td className="tnum text-ink-3">{clockTime(fill.executed_at_ns)}</Td>
+            <Td className="font-medium">{fill.symbol}</Td>
+            <Td>
+              <span style={{ color: fill.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
+                {fill.side === "BUY" ? "▲ Buy" : "▼ Sell"}
+              </span>
+            </Td>
+            <Td right className="tnum">
+              {fmtPrice(fill.price)}
+            </Td>
+            <Td right className="tnum text-ink-2">
+              {fmtQuantity(fill.quantity)}
+            </Td>
+            <Td right className="tnum text-ink-3">
+              {money(fill.fees)}
+            </Td>
+            <Td right className="tnum text-ink-2">
+              {money(String(Number(fill.price) * Number(fill.quantity)))}
+            </Td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function Blotters() {
+  const [tab, setTab] = useState<Tab>("positions");
+  // Each of these selects a primitive. A selector that builds an object would return a
+  // fresh reference on every call, and zustand's store subscription compares snapshots
+  // by identity -- so the component would re-render forever.
+  const positionCount = useStore((state) => state.positions.length);
+  const workingCount = useStore(
+    (state) => state.orders.filter((order) => !TERMINAL.has(order.status)).length,
+  );
+  const fillCount = useStore((state) => state.fills.length);
+
+  const tabs: { id: Tab; label: string; count: number }[] = [
+    { id: "positions", label: "Positions", count: positionCount },
+    { id: "orders", label: "Orders", count: workingCount },
+    { id: "fills", label: "Fills", count: fillCount },
+  ];
+
+  return (
+    <Panel
+      title={tabs.find((entry) => entry.id === tab)?.label ?? "Blotter"}
+      className="h-full min-h-0"
+      actions={
+        <div className="flex gap-1">
+          {tabs.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              onClick={() => setTab(entry.id)}
+              className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                tab === entry.id
+                  ? "bg-raised text-ink"
+                  : "text-ink-3 hover:bg-raised/60 hover:text-ink-2"
+              }`}
+            >
+              {entry.label}
+              {entry.count > 0 && <span className="tnum ml-1 text-ink-3">{entry.count}</span>}
+            </button>
+          ))}
+        </div>
+      }
+    >
+      {tab === "positions" && <Positions />}
+      {tab === "orders" && <Orders />}
+      {tab === "fills" && <Fills />}
+    </Panel>
+  );
+}

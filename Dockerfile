@@ -1,4 +1,20 @@
-# Multi-stage so the runtime image carries no build tooling.
+# Three stages, so the runtime image carries neither Node nor a Python toolchain.
+#
+# The dashboard is built here and copied into the final image rather than deployed
+# separately. One process serving one origin means no CORS to configure, no second
+# deployment to keep in step, and no way to point a frontend at the wrong backend.
+FROM node:22-alpine AS web
+
+WORKDIR /web
+# The lockfile first, in its own layer: dependencies change far less often than source,
+# and `npm ci` installs exactly what the lockfile pins rather than re-resolving.
+COPY clients/web/package.json clients/web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY clients/web/ ./
+RUN npm run build
+
+
 FROM python:3.12-slim AS build
 
 # uv installs from the lockfile, so an image build resolves to exactly the versions CI

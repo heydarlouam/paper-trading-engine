@@ -26,6 +26,8 @@ def client(tmp_path: Path) -> TestClient:
         secret_key="test-signing-key-not-a-real-one-but-long-enough-for-hs256",
         database_path=tmp_path / "ws.db",
         journal_path=tmp_path / "ws.jsonl",
+        market_store_path=tmp_path / "ws.duckdb",
+        web_root=tmp_path / "no-dashboard",
         seed_deposit="100000",
         feed="none",
         quotes_require_admin=False,
