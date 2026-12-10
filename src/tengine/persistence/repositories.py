@@ -20,6 +20,7 @@ crosses accounts, so it never grows one.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from typing import Any
 
@@ -33,6 +34,7 @@ from tengine.persistence.models import (
     Account,
     AdminAdjustment,
     Balance,
+    CloseRequest,
     DepositRequest,
     Fill,
     Instrument,
@@ -49,6 +51,7 @@ __all__ = [
     "AccountRepository",
     "AdminRepository",
     "AuthRepository",
+    "CloseRequestRepository",
     "InstrumentRepository",
     "LedgerRepository",
     "OrderRepository",
@@ -355,6 +358,49 @@ class AdminRepository:
         if for_update:
             statement = statement.with_for_update()
         return (await self._session.execute(statement)).scalar_one_or_none()
+
+
+class CloseRequestRepository(ScopedRepository):
+    """The idempotency records for one tenant's position closes.
+
+    Tenant-scoped like every other user-facing read: a key belongs to one account, and a
+    caller must not be able to discover another account's key by guessing it.
+    """
+
+    __slots__ = ()
+
+    async def by_key(self, account_id: AccountId, key: str) -> CloseRequest | None:
+        owned = str(self._tenant.require(account_id))
+        statement = self._scoped(
+            select(CloseRequest).where(
+                CloseRequest.account_id == owned,
+                CloseRequest.idempotency_key == key,
+            )
+        )
+        return (await self._session.execute(statement)).scalar_one_or_none()
+
+    def add(
+        self,
+        *,
+        account_id: AccountId,
+        key: str,
+        instrument_id: str,
+        fingerprint: str,
+        order_id: str,
+        ts_ns: int,
+    ) -> CloseRequest:
+        """Record a key, its request fingerprint, and the order it produced."""
+        row = CloseRequest(
+            id=hashlib.sha256(f"{account_id}:{key}".encode()).hexdigest(),
+            account_id=str(self._tenant.require(account_id)),
+            idempotency_key=key,
+            instrument_id=instrument_id,
+            fingerprint=fingerprint,
+            order_id=order_id,
+            created_at_ns=ts_ns,
+        )
+        self._session.add(row)
+        return row
 
 
 class InstrumentRepository:

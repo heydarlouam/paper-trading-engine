@@ -14,13 +14,14 @@ from tengine.core.events import (
     MarketQuote,
     OrderAccepted,
     OrderFilled,
+    OrderId,
     OrderType,
 )
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.runtime.recovery import recover
-from tengine.runtime.runner import EngineRunner, RunnerStopped
+from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
 from tests.support import ALICE, deposit, quote, submit
 
 
@@ -237,3 +238,43 @@ class TestRecovery:
         assert engine.to_snapshot() == live.engine.to_snapshot()
         assert books.ledger.balances(ALICE) == live.books.ledger.balances(ALICE)
         assert report.working_orders == 1, "the resting limit order survived the restart"
+
+
+class TestPreconditions:
+    """A checked submission decides against state the writer has already applied.
+
+    This is the property the close endpoint relies on: the check and the action happen
+    in one task, with nothing able to slip between them. Testing it here keeps the
+    guarantee independent of the HTTP layer that happens to use it today.
+    """
+
+    async def test_a_refusal_journals_nothing(self, runner: EngineRunner) -> None:
+        before = runner.journal.last_seq
+        with pytest.raises(SubmissionRefused) as caught:
+            await runner.submit_checked(submit(1, "o1", OrderType.MARKET), lambda: "not today")
+
+        assert caught.value.reason == "not today"
+        assert runner.journal.last_seq == before, "a refused submission is not durable"
+        assert runner.engine.order(OrderId("o1")) is None
+        assert runner.processed == 0
+
+    async def test_the_check_sees_an_earlier_queued_submission(self, runner: EngineRunner) -> None:
+        seen: dict[str, int] = {}
+
+        def precondition() -> str | None:
+            seen["working"] = len(runner.engine.working_orders())
+            return None
+
+        await asyncio.gather(
+            runner.submit(submit(1, "o1", OrderType.LIMIT, limit="99")),
+            runner.submit_checked(submit(2, "o2", OrderType.LIMIT, limit="99"), precondition),
+        )
+
+        assert seen["working"] == 1, "the second decision saw the first order resting"
+
+    async def test_a_refusal_does_not_stop_the_writer(self, runner: EngineRunner) -> None:
+        with pytest.raises(SubmissionRefused):
+            await runner.submit_checked(submit(1, "o1", OrderType.MARKET), lambda: "no")
+
+        produced = await runner.submit(submit(2, "o2", OrderType.MARKET))
+        assert [type(event).__name__ for event in produced] == ["OrderAccepted"]

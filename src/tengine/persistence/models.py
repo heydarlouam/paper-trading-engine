@@ -267,6 +267,34 @@ class Fill(AccountScoped, Base):
     )
 
 
+class CloseRequest(AccountScoped, Base):
+    """The durable record that makes a position close idempotent.
+
+    The order id alone cannot carry this. It is derived from the account and the
+    caller's key, so it says nothing about *what* was asked for, and a retry with the
+    same key but a different volume is a different intent: replaying the first order
+    would silently ignore the new request. The fingerprint of the canonical request sits
+    here, next to the order it produced, and a mismatch is a conflict.
+
+    Rows are only written after the close was accepted. A refused or failed request
+    records nothing, so a later retry cannot replay a success that never happened.
+    """
+
+    __tablename__ = "close_requests"
+
+    id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "idempotency_key", name="uq_close_requests_account_key"),
+    )
+
+
 _LEDGER_ACCOUNTS: Final = tuple(account.value for account in LedgerAccount)
 """The chart of accounts, taken from the domain enum rather than restated here.
 

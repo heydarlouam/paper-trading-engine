@@ -10,6 +10,7 @@ from tengine.persistence.models import (
     AccountScoped,
     AdminAdjustment,
     Balance,
+    CloseRequest,
     DepositRequest,
     Fill,
     Instrument,
@@ -74,6 +75,7 @@ class TestScopedModels:
             Order,
             Position,
             AdminAdjustment,
+            CloseRequest,
             DepositRequest,
             WithdrawalRequest,
         }

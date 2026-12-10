@@ -9,13 +9,16 @@ and the property tests already prove the two agree.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.deps import get_books, get_engine, get_runner, get_session, get_tenant
+from tengine.api.idempotency import KeyedLocks
 from tengine.api.routers.orders import order_out, validate_lot_size
 from tengine.api.schemas import (
     AccountOut,
@@ -41,14 +44,17 @@ from tengine.core.events import (
 from tengine.core.fixed import Price, Quantity
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.persistence import models
 from tengine.persistence.repositories import (
     AccountRepository,
+    CloseRequestRepository,
     InstrumentRepository,
     LedgerRepository,
     OrderRepository,
     PortfolioRepository,
 )
-from tengine.runtime.runner import EngineRunner
+from tengine.portfolio.closing import close_refusal
+from tengine.runtime.runner import EngineRunner, SubmissionRefused
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import mark_unscoped
 
@@ -56,6 +62,9 @@ router = APIRouter(tags=["portfolio"])
 
 _clock = LiveClock()
 _UNPROCESSABLE = 422
+
+_close_locks = KeyedLocks()
+"""One lock per (account, key), so a retried close sees the first attempt's outcome."""
 
 
 @router.get("/accounts", response_model=list[AccountOut])
@@ -174,24 +183,96 @@ async def close_position(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown symbol {symbol!r}"
         )
-    instrument_id = InstrumentId(instrument.id)
 
+    # Covers every request field that changes what the close does. A retry with a
+    # different volume or symbol is a different intent and must not replay this one.
+    fingerprint = _close_fingerprint(account=account, symbol=instrument.id, body=body)
+
+    if idempotency_key is None:
+        return await _execute_close(
+            session=session,
+            tenant=tenant,
+            runner=runner,
+            books=books,
+            engine=engine,
+            account=account,
+            instrument=instrument,
+            body=body,
+            fingerprint=fingerprint,
+            requests=None,
+            idempotency_key=None,
+        )
+
+    requests = CloseRequestRepository(session, tenant)
+    # One request per key at a time: the second must see the first's outcome instead of
+    # racing it to the engine.
+    async with _close_locks.hold(f"{account}:{idempotency_key}"):
+        recorded = await requests.by_key(account, idempotency_key)
+        if recorded is not None:
+            return await _replay_close(session, tenant, recorded, fingerprint)
+        return await _execute_close(
+            session=session,
+            tenant=tenant,
+            runner=runner,
+            books=books,
+            engine=engine,
+            account=account,
+            instrument=instrument,
+            body=body,
+            fingerprint=fingerprint,
+            requests=requests,
+            idempotency_key=idempotency_key,
+        )
+
+
+async def _execute_close(
+    *,
+    session: AsyncSession,
+    tenant: TenantContext,
+    runner: EngineRunner,
+    books: Bookkeeper,
+    engine: EngineState,
+    account: AccountId,
+    instrument: models.Instrument,
+    body: ClosePositionIn,
+    fingerprint: str,
+    requests: CloseRequestRepository | None,
+    idempotency_key: str | None,
+) -> OrderOut:
+    """Decide the size and side, then submit the close through the writer.
+
+    The early check exists to answer an obviously invalid request with a clear message.
+    The check that counts runs inside ``runner.submit_checked``: positions and working
+    orders are read in the same task that journals the order, with every other
+    submission queued behind it, so two concurrent closes cannot both pass it.
+    """
+    instrument_id = InstrumentId(instrument.id)
     held = books.portfolio.position(account, instrument_id).quantity
+    requested = body.parsed_quantity()
+    open_quantity = abs(Quantity(held.raw))
     if held.is_zero:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"no open position in {instrument.id}",
         )
-
-    open_quantity = abs(Quantity(held.raw))
-    side = Side.SELL if held.is_positive else Side.BUY
-    requested = body.parsed_quantity()
-    quantity = open_quantity if requested is None else requested
-    if quantity > open_quantity:
+    if requested is not None and requested > open_quantity:
         raise HTTPException(
             status_code=_UNPROCESSABLE,
-            detail=f"close volume {quantity} exceeds the open position of {open_quantity} lots",
+            detail=f"close volume {requested} exceeds the open position of {open_quantity} lots",
         )
+    quantity = open_quantity if requested is None else requested
+    side = Side.SELL if held.is_positive else Side.BUY
+
+    refusal = close_refusal(
+        position=held,
+        working=engine.working_orders(),
+        account=account,
+        instrument_id=instrument_id,
+        side=side,
+        quantity=quantity,
+    )
+    if refusal is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     validate_lot_size(quantity, instrument.contract_specs)
 
     order_id = OrderId(
@@ -199,35 +280,37 @@ async def close_position(
         if idempotency_key is None
         else str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:close:{account}:{idempotency_key}"))
     )
-    # A retry of a request that already got through must return that same order, not
-    # trip the in-flight guard below. The key is the caller's promise that this is the
-    # same intent, so it is checked first.
-    replay = await OrderRepository(session, tenant).by_id(str(order_id))
-    if replay is not None:
-        return order_out(replay)
 
-    already_closing = _pending_closing_quantity(engine, account, instrument_id, side)
-    if already_closing + quantity > open_quantity:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"{already_closing} lots of this position are already being closed; "
-                f"{open_quantity - already_closing} remain closeable"
-            ),
-        )
-
-    produced = await runner.submit(
-        OrderSubmitted(
-            ts_ns=_clock.now_ns(),
-            account_id=account,
-            order_id=order_id,
+    def precondition() -> str | None:
+        """Re-decided by the writer, atomically with every other submission."""
+        return close_refusal(
+            position=books.portfolio.position(account, instrument_id).quantity,
+            working=engine.working_orders(),
+            account=account,
             instrument_id=instrument_id,
             side=side,
-            order_type=OrderType.MARKET,
             quantity=quantity,
-            time_in_force=TimeInForce.DAY,
         )
-    )
+
+    try:
+        produced = await runner.submit_checked(
+            OrderSubmitted(
+                ts_ns=_clock.now_ns(),
+                account_id=account,
+                order_id=order_id,
+                instrument_id=instrument_id,
+                side=side,
+                order_type=OrderType.MARKET,
+                quantity=quantity,
+                time_in_force=TimeInForce.DAY,
+            ),
+            precondition,
+        )
+    except SubmissionRefused as refusal_error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=refusal_error.reason
+        ) from refusal_error
+
     for event in produced:
         if isinstance(event, OrderRejected | OrderRiskRejected):
             raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
@@ -237,22 +320,64 @@ async def close_position(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
         )
+
+    if requests is not None and idempotency_key is not None:
+        requests.add(
+            account_id=account,
+            key=idempotency_key,
+            instrument_id=instrument.id,
+            fingerprint=fingerprint,
+            order_id=str(order_id),
+            ts_ns=stored.created_at_ns,
+        )
+        try:
+            await session.flush()
+        except IntegrityError:
+            # Only a second process can reach this, because the key is locked in this
+            # one. The close itself already happened, so the caller is given the order
+            # rather than a failure that would invite a retry.
+            await session.rollback()
+
     return order_out(stored)
 
 
-def _pending_closing_quantity(
-    engine: EngineState, account: AccountId, instrument_id: InstrumentId, side: Side
-) -> Quantity:
-    """Lots already promised to closing this position by working orders."""
-    total = Quantity.zero()
-    for order in engine.working_orders():
-        if (
-            order.account_id == account
-            and order.instrument_id == instrument_id
-            and order.side is side
-        ):
-            total = total + order.leaves_quantity
-    return total
+def _close_fingerprint(*, account: AccountId, symbol: str, body: ClosePositionIn) -> str:
+    """Deterministic digest of the request fields that change the close.
+
+    Canonical because two requests that differ only in field order or whitespace are the
+    same request, and must replay rather than conflict.
+    """
+    canonical = json.dumps(
+        {
+            "account_id": str(account),
+            "symbol": symbol,
+            "quantity": body.quantity,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+async def _replay_close(
+    session: AsyncSession,
+    tenant: TenantContext,
+    record: models.CloseRequest,
+    fingerprint: str,
+) -> OrderOut:
+    """Return the order a key already produced, or refuse a different request."""
+    if record.fingerprint != fingerprint:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key was already used for a different close request",
+        )
+    order = await OrderRepository(session, tenant).by_id(record.order_id)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="the close recorded for this Idempotency-Key is no longer readable",
+        )
+    return order_out(order)
 
 
 @router.get("/accounts/{account_id}/ledger", response_model=list[LedgerEntryOut])

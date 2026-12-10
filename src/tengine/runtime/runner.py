@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -55,17 +55,33 @@ from tengine.persistence.session import session_scope
 from tengine.risk.margin import maintenance_requirement
 from tengine.runtime.risk_gate import RiskGate
 
-__all__ = ["EngineRunner", "RunnerStopped"]
+__all__ = ["EngineRunner", "RunnerStopped", "SubmissionRefused"]
 
 
 class RunnerStopped(RuntimeError):
     """Raised on a submission that the runner will never process."""
 
 
+class SubmissionRefused(RuntimeError):
+    """Raised when a submission's precondition fails inside the single writer.
+
+    The check runs immediately before the event is journalled, in the same task that
+    owns the state, so nothing can change between deciding and applying. A refusal
+    therefore leaves no journal entry, no order, and no financial effect: the caller is
+    told why and nothing half-applied exists to clean up.
+    """
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 @dataclass(slots=True)
 class _Submission:
     event: Event
     future: asyncio.Future[list[Event]]
+    precondition: Callable[[], str | None] | None = None
+    """Decided by the writer, not the caller. None means no extra check."""
 
 
 class EngineRunner:
@@ -144,11 +160,32 @@ class EngineRunner:
 
     async def submit(self, event: Event) -> list[Event]:
         """Queue an event and await everything it causes."""
+        return await self._submit(event, None)
+
+    async def submit_checked(
+        self, event: Event, precondition: Callable[[], str | None]
+    ) -> list[Event]:
+        """Queue an event whose precondition is checked by the writer itself.
+
+        This is the only place a *decision about current state* can be atomic with the
+        action it authorises. A handler that reads positions and then submits has a
+        window between the two, and two concurrent requests can both pass the same
+        check; here the check runs inside the single-writer task, with every other
+        submission queued behind it, so the second request sees the first one's order.
+
+        ``precondition`` returns a refusal reason or None. A refusal raises
+        ``SubmissionRefused`` and applies nothing.
+        """
+        return await self._submit(event, precondition)
+
+    async def _submit(
+        self, event: Event, precondition: Callable[[], str | None] | None
+    ) -> list[Event]:
         if not self._running:
             raise RunnerStopped("engine is not running")
 
         future: asyncio.Future[list[Event]] = asyncio.get_running_loop().create_future()
-        await self._queue.put(_Submission(event=event, future=future))
+        await self._queue.put(_Submission(event=event, future=future, precondition=precondition))
         return await future
 
     async def drain(self) -> None:
@@ -161,7 +198,7 @@ class EngineRunner:
         while True:
             submission = await self._queue.get()
             try:
-                produced = await self._step(submission.event)
+                produced = await self._step(submission.event, submission.precondition)
             except asyncio.CancelledError:
                 if not submission.future.done():
                     submission.future.set_exception(RunnerStopped("cancelled mid-step"))
@@ -178,7 +215,16 @@ class EngineRunner:
             finally:
                 self._queue.task_done()
 
-    async def _step(self, event: Event) -> list[Event]:
+    async def _step(
+        self, event: Event, precondition: Callable[[], str | None] | None = None
+    ) -> list[Event]:
+        # 0a. The caller's precondition, decided now: the state it reads cannot move
+        #     between this line and the journal write two lines later.
+        if precondition is not None:
+            precondition_failure = precondition()
+            if precondition_failure is not None:
+                raise SubmissionRefused(precondition_failure)
+
         if isinstance(event, AdminBalanceAdjusted):
             self.books.validate_admin_adjustment(event)
         if isinstance(event, FundsWithdrawn):
