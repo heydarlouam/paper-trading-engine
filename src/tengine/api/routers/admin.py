@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import uuid
+from hashlib import sha256
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tengine.api.deps import get_books, get_current_user, get_runner, get_session
+from tengine.api.deps import get_books, get_current_user, get_runner, get_session, get_tenant
 from tengine.api.schemas import (
     AdminAdjustmentIn,
     AdminAdjustmentOut,
     AdminAdjustmentRecordOut,
+    WithdrawalRequestIn,
+    WithdrawalDecisionIn,
+    WithdrawalRequestOut,
 )
 from tengine.core.clock import LiveClock
-from tengine.core.events import AccountId, AdminBalanceAdjusted, FinancialDirection
+from tengine.core.events import AccountId, AdminBalanceAdjusted, FinancialDirection, FundsWithdrawn
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence import models
 from tengine.runtime.runner import EngineRunner
+from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import mark_unscoped
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -148,3 +153,160 @@ async def list_account_adjustments(
         )
         for row in rows
     ]
+
+
+
+def _withdrawal_out(row: models.WithdrawalRequest) -> WithdrawalRequestOut:
+    return WithdrawalRequestOut(
+        request_id=row.id, account_id=row.account_id, requester_user_id=row.requester_user_id,
+        amount=str(row.amount), reason=row.reason, status=row.status,
+        decision_reason=row.decision_reason, decision_by=row.decision_by,
+        idempotency_key=row.idempotency_key, created_at_ns=row.created_at_ns,
+        updated_at_ns=row.updated_at_ns,
+    )
+
+
+@router.post("/accounts/{account_id}/withdrawals", response_model=WithdrawalRequestOut,
+             status_code=status.HTTP_201_CREATED)
+async def request_withdrawal(
+    account_id: str,
+    body: WithdrawalRequestIn,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=96),
+    user: models.User = Depends(get_current_user),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> WithdrawalRequestOut:
+    account = AccountId(account_id)
+    if not tenant.owns(account):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+    key = sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
+    request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:withdrawal:{user.id}:{idempotency_key}"))
+    existing = await session.get(models.WithdrawalRequest, request_id)
+    if existing is not None:
+        if (existing.account_id != account_id or existing.amount != body.parsed_amount()
+                or existing.reason != body.reason or existing.idempotency_key != key):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="Idempotency-Key was already used for a different request")
+        return _withdrawal_out(existing)
+    now = LiveClock().now_ns()
+    row = models.WithdrawalRequest(
+        id=request_id, account_id=account_id, requester_user_id=user.id,
+        amount=body.parsed_amount(), reason=body.reason, status="PENDING",
+        idempotency_key=key, created_at_ns=now, updated_at_ns=now,
+    )
+    session.add(row)
+    await session.flush()
+    return _withdrawal_out(row)
+
+
+@router.get("/accounts/{account_id}/withdrawals", response_model=list[WithdrawalRequestOut])
+async def list_my_withdrawals(
+    account_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> list[WithdrawalRequestOut]:
+    if not tenant.owns(AccountId(account_id)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+    rows = (await session.execute(
+        select(models.WithdrawalRequest).where(models.WithdrawalRequest.account_id == account_id)
+        .order_by(models.WithdrawalRequest.created_at_ns.desc()).limit(limit)
+    )).scalars().all()
+    return [_withdrawal_out(row) for row in rows]
+
+
+@router.get("/withdrawals", response_model=list[WithdrawalRequestOut])
+async def list_withdrawals_for_admin(
+    request_status: str | None = Query(default=None, alias="status",
+        pattern="^(PENDING|PROCESSING|APPROVED|REJECTED)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[WithdrawalRequestOut]:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    mark_unscoped(session)
+    statement = select(models.WithdrawalRequest).order_by(
+        models.WithdrawalRequest.created_at_ns.desc()).limit(limit)
+    if request_status is not None:
+        statement = statement.where(models.WithdrawalRequest.status == request_status)
+    rows = (await session.execute(statement)).scalars().all()
+    return [_withdrawal_out(row) for row in rows]
+
+
+@router.post("/withdrawals/{request_id}/approve", response_model=WithdrawalRequestOut)
+async def approve_withdrawal(
+    request_id: str,
+    body: WithdrawalDecisionIn,
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> WithdrawalRequestOut:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    mark_unscoped(session)
+    row = (await session.execute(
+        select(models.WithdrawalRequest).where(models.WithdrawalRequest.id == request_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown withdrawal request")
+    if row.status == "APPROVED":
+        return _withdrawal_out(row)
+    if row.status == "REJECTED":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="withdrawal was rejected")
+    if row.status == "PENDING":
+        row.status = "PROCESSING"
+        row.decision_by = user.id
+        row.decision_reason = body.reason
+        row.updated_at_ns = LiveClock().now_ns()
+        await session.commit()
+    elif row.status == "PROCESSING" and row.decision_by != user.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="withdrawal is being processed by another administrator")
+    event = FundsWithdrawn(
+        ts_ns=LiveClock().now_ns(), withdrawal_id=row.id, idempotency_key=row.id,
+        account_id=AccountId(row.account_id), actor_user_id=row.decision_by or user.id,
+        amount=row.amount, reason=row.decision_reason or body.reason,
+    )
+    try:
+        await runner.submit(event)
+    except ValueError as error:
+        if "insufficient available cash" in str(error):
+            row.status = "REJECTED"
+            row.decision_reason = f"Rejected: {error}"
+            row.updated_at_ns = LiveClock().now_ns()
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+    await session.refresh(row)
+    return _withdrawal_out(row)
+
+
+@router.post("/withdrawals/{request_id}/reject", response_model=WithdrawalRequestOut)
+async def reject_withdrawal(
+    request_id: str,
+    body: WithdrawalDecisionIn,
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> WithdrawalRequestOut:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    mark_unscoped(session)
+    row = (await session.execute(
+        select(models.WithdrawalRequest).where(models.WithdrawalRequest.id == request_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown withdrawal request")
+    if row.status == "REJECTED":
+        return _withdrawal_out(row)
+    if row.status != "PENDING":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"cannot reject a {row.status.lower()} withdrawal")
+    row.status = "REJECTED"
+    row.decision_by = user.id
+    row.decision_reason = body.reason
+    row.updated_at_ns = LiveClock().now_ns()
+    await session.flush()
+    return _withdrawal_out(row)

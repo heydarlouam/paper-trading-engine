@@ -85,6 +85,8 @@ class Bookkeeper:
         key = f"withdrawal:{event.idempotency_key}"
         existing = self.ledger.transaction_for_key(key)
         if existing is None:
+            if self.cash(event.account_id) < event.amount:
+                raise ValueError("insufficient available cash for withdrawal")
             return
         candidate = post_withdrawal(event)
         if (

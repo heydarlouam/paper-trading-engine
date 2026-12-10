@@ -68,6 +68,7 @@ __all__ = [
     "Order",
     "Position",
     "User",
+    "WithdrawalRequest",
 ]
 
 _ID: Final = String(36)
@@ -311,6 +312,39 @@ class AdminAdjustment(AccountScoped, Base):
         Index("ix_admin_adjustments_account_created", "account_id", "created_at_ns"),
         CheckConstraint("direction IN ('CREDIT', 'DEBIT')", name="ck_admin_adjustment_direction"),
         CheckConstraint("amount > 0", name="ck_admin_adjustment_amount_positive"),
+    )
+
+
+class WithdrawalRequest(AccountScoped, Base):
+    """Durable user withdrawal request and administrator decision lifecycle."""
+
+    __tablename__ = "withdrawal_requests"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    requester_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    amount: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PENDING")
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    account: Mapped[Account] = relationship(lazy="raise")
+    requester: Mapped[User] = relationship(foreign_keys=[requester_user_id], lazy="raise")
+    decision_maker: Mapped[User | None] = relationship(foreign_keys=[decision_by], lazy="raise")
+
+    __table_args__ = (
+        Index("ix_withdrawal_account_created", "account_id", "created_at_ns"),
+        Index("ix_withdrawal_status_created", "status", "created_at_ns"),
+        UniqueConstraint("requester_user_id", "idempotency_key", name="uq_withdrawal_requester_key"),
+        CheckConstraint("amount > 0", name="ck_withdrawal_amount_positive"),
+        CheckConstraint(
+            "status IN ('PENDING', 'PROCESSING', 'APPROVED', 'REJECTED')",
+            name="ck_withdrawal_status",
+        ),
     )
 
 
