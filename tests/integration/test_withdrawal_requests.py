@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 
 import pytest
@@ -106,3 +107,34 @@ async def test_withdrawal_cannot_make_cash_negative(client, app, alice) -> None:
     )
     assert response.status_code == 409
     assert app.state.books.cash(AccountId(alice.account_id)).is_positive
+
+
+
+@pytest.mark.asyncio
+async def test_concurrent_withdrawals_cannot_overdraw_account(app, client, alice) -> None:
+    await _promote(app, alice)
+    request_ids = []
+    for key in ("withdrawal-race-001", "withdrawal-race-002"):
+        response = await client.post(
+            f"/accounts/{alice.account_id}/withdrawals",
+            headers={**alice.headers, "Idempotency-Key": key},
+            json={"amount": "60000", "reason": "concurrency reservation test"},
+        )
+        assert response.status_code == 201, response.text
+        request_ids.append(response.json()["request_id"])
+
+    responses = await asyncio.gather(*[
+        client.post(
+            f"/admin/withdrawals/{request_id}/approve",
+            headers=alice.headers,
+            json={"reason": "concurrent approval"},
+        )
+        for request_id in request_ids
+    ])
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    approved = await client.get("/admin/withdrawals?status=APPROVED", headers=alice.headers)
+    rejected = await client.get("/admin/withdrawals?status=REJECTED", headers=alice.headers)
+    assert approved.status_code == rejected.status_code == 200
+    assert len(approved.json()) == 1
+    assert len(rejected.json()) == 1
+    assert Decimal(str(app.state.books.cash(AccountId(alice.account_id)))) == Decimal("40000")

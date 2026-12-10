@@ -10,7 +10,8 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import DBAPIError
 
 from tengine.core.events import AccountId
-from tengine.persistence.models import Account, User
+from tengine.core.fixed import Money
+from tengine.persistence.models import Account, DepositRequest, User, WithdrawalRequest
 from tengine.persistence.session import (
     acquire_postgres_writer_lock,
     create_engine,
@@ -68,6 +69,30 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                         mode="MARGIN",
                         created_at_ns=1,
                     ),
+                    WithdrawalRequest(
+                        id=str(uuid4()), account_id=account_a, requester_user_id=user_a,
+                        amount=Money.parse("10"), reason="tenant A", status="PENDING",
+                        decision_reason=None, decision_by=None, idempotency_key="withdrawal-a",
+                        created_at_ns=1, updated_at_ns=1,
+                    ),
+                    WithdrawalRequest(
+                        id=str(uuid4()), account_id=account_b, requester_user_id=user_b,
+                        amount=Money.parse("20"), reason="tenant B", status="PENDING",
+                        decision_reason=None, decision_by=None, idempotency_key="withdrawal-b",
+                        created_at_ns=1, updated_at_ns=1,
+                    ),
+                    DepositRequest(
+                        id=str(uuid4()), account_id=account_a, requester_user_id=user_a,
+                        amount=Money.parse("30"), reason="tenant A", status="PENDING",
+                        decision_reason=None, decision_by=None, idempotency_key="deposit-a",
+                        created_at_ns=1, updated_at_ns=1,
+                    ),
+                    DepositRequest(
+                        id=str(uuid4()), account_id=account_b, requester_user_id=user_b,
+                        amount=Money.parse("40"), reason="tenant B", status="PENDING",
+                        decision_reason=None, decision_by=None, idempotency_key="deposit-b",
+                        created_at_ns=1, updated_at_ns=1,
+                    ),
                 ]
             )
             await session.commit()
@@ -89,6 +114,12 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
             )
             assert visible_accounts == [account_a]
             assert visible_users == [user_a]
+            assert (
+                await session.execute(text("SELECT account_id FROM withdrawal_requests"))
+            ).scalars().all() == [account_a]
+            assert (
+                await session.execute(text("SELECT account_id FROM deposit_requests"))
+            ).scalars().all() == [account_a]
 
         async with factory() as session:
             bind_tenant(
@@ -115,6 +146,8 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
     finally:
         async with factory() as session:
             mark_unscoped(session)
+            await session.execute(delete(WithdrawalRequest).where(WithdrawalRequest.account_id.in_([account_a, account_b])))
+            await session.execute(delete(DepositRequest).where(DepositRequest.account_id.in_([account_a, account_b])))
             await session.execute(
                 delete(Account).where(Account.id.in_([account_a, account_b, unauthorized_account]))
             )

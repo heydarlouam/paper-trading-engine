@@ -31,6 +31,7 @@ from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import mark_unscoped
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+user_router = APIRouter(tags=["financial-requests"])
 
 
 @router.post(
@@ -170,7 +171,7 @@ def _withdrawal_out(row: models.WithdrawalRequest) -> WithdrawalRequestOut:
     )
 
 
-@router.post("/accounts/{account_id}/withdrawals", response_model=WithdrawalRequestOut,
+@user_router.post("/accounts/{account_id}/withdrawals", response_model=WithdrawalRequestOut,
              status_code=status.HTTP_201_CREATED)
 async def request_withdrawal(
     account_id: str,
@@ -203,7 +204,7 @@ async def request_withdrawal(
     return _withdrawal_out(row)
 
 
-@router.get("/accounts/{account_id}/withdrawals", response_model=list[WithdrawalRequestOut])
+@user_router.get("/accounts/{account_id}/withdrawals", response_model=list[WithdrawalRequestOut])
 async def list_my_withdrawals(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
@@ -372,7 +373,7 @@ def _deposit_out(row: models.DepositRequest) -> DepositRequestOut:
     )
 
 
-@router.post("/accounts/{account_id}/deposits", response_model=DepositRequestOut,
+@user_router.post("/accounts/{account_id}/deposits", response_model=DepositRequestOut,
              status_code=status.HTTP_201_CREATED)
 async def request_deposit(
     account_id: str,
@@ -404,7 +405,7 @@ async def request_deposit(
     return _deposit_out(row)
 
 
-@router.get("/accounts/{account_id}/deposits", response_model=list[DepositRequestOut])
+@user_router.get("/accounts/{account_id}/deposits", response_model=list[DepositRequestOut])
 async def list_my_deposits(
     account_id: str,
     limit: int = Query(default=100, ge=1, le=500),
