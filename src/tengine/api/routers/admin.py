@@ -191,7 +191,7 @@ async def request_withdrawal(
     account = AccountId(account_id)
     if not tenant.owns(account):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
-    key = hashlib.hashlib.sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
+    key = hashlib.sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
     request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:withdrawal:{user.id}:{idempotency_key}"))
     existing = await session.get(models.WithdrawalRequest, request_id)
     if existing is not None:
