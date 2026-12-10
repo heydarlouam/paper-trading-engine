@@ -1,29 +1,31 @@
-name: Run one pytest target
+name: Run selected pytest targets
 
 on:
   workflow_dispatch:
     inputs:
-      test_target:
-        description: "One pytest file or node id (run only this target)"
+      test_targets:
+        description: "One pytest target per line (file path or node id)"
         required: true
         type: string
-        default: "tests/unit/test_order_volume.py::test_accepts_minimum_volume"
+        default: |
+          tests/unit/test_order_volume.py::test_rejects_volume_below_minimum
+          tests/unit/test_order_volume.py::test_rejects_volume_above_maximum
+          tests/unit/test_order_volume.py::test_rejects_volume_off_step
 
 permissions:
   contents: read
 
-# Serialize manual runs: do not run two isolated test targets at the same time.
 concurrency:
   group: isolated-pytest-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   pytest:
-    name: "pytest: ${{ inputs.test_target }}"
+    name: Run selected pytest targets
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      TEST_TARGET: ${{ inputs.test_target }}
+      TEST_TARGETS: ${{ inputs.test_targets }}
     steps:
       - name: Check out selected branch
         uses: actions/checkout@v4
@@ -37,18 +39,45 @@ jobs:
       - name: Install project dependencies
         run: uv sync --extra dev
 
-      - name: Validate requested pytest target
+      - name: Validate requested pytest targets
         shell: bash
         run: |
-          if [[ "$TEST_TARGET" != tests/* || "$TEST_TARGET" == *".."* || "$TEST_TARGET" == *$'\n'* ]]; then
-            echo "test_target must be a single path or node id under tests/"
-            exit 2
-          fi
-          test_path="${TEST_TARGET%%::*}"
-          if [[ ! -f "$test_path" ]]; then
-            echo "pytest target does not exist: $test_path"
+          mapfile -t TARGETS <<< "$TEST_TARGETS"
+          VALID_TARGETS=()
+
+          for target in "${TARGETS[@]}"; do
+            [[ -z "$target" ]] && continue
+
+            if [[ "$target" != tests/* || "$target" == *".."* || "$target" =~ [[:space:]] ]]; then
+              echo "Invalid pytest target: $target"
+              echo "Each target must be a path or node id under tests/, without whitespace or '..'."
+              exit 2
+            fi
+
+            test_path="${target%%::*}"
+            if [[ ! -f "$test_path" ]]; then
+              echo "pytest target does not exist: $test_path"
+              exit 2
+            fi
+
+            VALID_TARGETS+=("$target")
+          done
+
+          if [[ ${#VALID_TARGETS[@]} -eq 0 ]]; then
+            echo "At least one pytest target is required."
             exit 2
           fi
 
-      - name: Run exactly the selected pytest target
-        run: uv run pytest -q "$TEST_TARGET"
+          printf 'Validated %s pytest target(s):\n' "${#VALID_TARGETS[@]}"
+          printf '  %s\n' "${VALID_TARGETS[@]}"
+
+      - name: Run selected pytest targets
+        shell: bash
+        run: |
+          mapfile -t TARGETS <<< "$TEST_TARGETS"
+          VALID_TARGETS=()
+          for target in "${TARGETS[@]}"; do
+            [[ -z "$target" ]] && continue
+            VALID_TARGETS+=("$target")
+          done
+          uv run pytest -q "${VALID_TARGETS[@]}"
