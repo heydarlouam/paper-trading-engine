@@ -11,7 +11,12 @@ from sqlalchemy.exc import DBAPIError
 
 from tengine.core.events import AccountId
 from tengine.persistence.models import Account, User
-from tengine.persistence.session import create_engine, create_session_factory
+from tengine.persistence.session import (
+    acquire_postgres_writer_lock,
+    create_engine,
+    create_session_factory,
+    release_postgres_writer_lock,
+)
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import bind_tenant, mark_unscoped
 
@@ -116,3 +121,24 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
             await session.execute(delete(User).where(User.id.in_([user_a, user_b])))
             await session.commit()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_advisory_lock_rejects_a_second_engine_writer() -> None:
+    url = os.environ.get("TENGINE_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("TENGINE_TEST_POSTGRES_URL is not configured")
+
+    engine = create_engine(url)
+    lock = await acquire_postgres_writer_lock(engine)
+    assert lock is not None
+    try:
+        with pytest.raises(RuntimeError, match="single-writer lock"):
+            await acquire_postgres_writer_lock(engine)
+    finally:
+        await release_postgres_writer_lock(lock)
+
+    second_lock = await acquire_postgres_writer_lock(engine)
+    assert second_lock is not None
+    await release_postgres_writer_lock(second_lock)
+    await engine.dispose()
