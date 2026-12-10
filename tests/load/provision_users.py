@@ -28,7 +28,7 @@ def post(url: str, payload: dict[str, str]) -> tuple[int, dict[str, object]]:
 def main() -> None:
     base = os.environ["BASE_URL"].rstrip("/")
     count = int(os.environ.get("COUNT", "1000"))
-    domain = os.environ.get("EMAIL_DOMAIN", "load.invalid")
+    domain = os.environ.get("EMAIL_DOMAIN", "load.example.com")
     password = os.environ["LOAD_TEST_PASSWORD"]
     if count < 1 or count > 10000:
         raise ValueError("COUNT must be between 1 and 10000")

@@ -16,7 +16,7 @@ Install k6 and set:
 ```sh
 export BASE_URL="https://your-isolated-test-host"
 export LOAD_TEST_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
-export EMAIL_DOMAIN="load.invalid"
+export EMAIL_DOMAIN="load.example.com"
 export COUNT=1000
 ```
 
