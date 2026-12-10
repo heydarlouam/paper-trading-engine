@@ -26,13 +26,19 @@ from tengine.core.events import (
     AdminBalanceAdjusted,
     Event,
     FundsDeposited,
+    FundsWithdrawn,
     InstrumentId,
     OrderFilled,
 )
 from tengine.core.fixed import Money
 from tengine.ledger.accounts import LedgerAccount
 from tengine.ledger.entries import Transaction, fill_idempotency_key
-from tengine.ledger.posting import post_admin_adjustment, post_deposit, post_fill
+from tengine.ledger.posting import (
+    post_admin_adjustment,
+    post_deposit,
+    post_fill,
+    post_withdrawal,
+)
 from tengine.ledger.state import LedgerState
 from tengine.portfolio.state import Marks, PortfolioState
 
@@ -60,6 +66,8 @@ class Bookkeeper:
             return self._on_fill(event)
         if isinstance(event, FundsDeposited):
             return self._post(post_deposit(event))
+        if isinstance(event, FundsWithdrawn):
+            return self._post(post_withdrawal(event))
         if isinstance(event, AdminBalanceAdjusted):
             existing = self.ledger.transaction_for_key(f"admin-adjustment:{event.idempotency_key}")
             if existing is not None:

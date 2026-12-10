@@ -48,6 +48,7 @@ from tengine.core.events import (
     FillId,
     FinancialDirection,
     FundsDeposited,
+    FundsWithdrawn,
     OrderFilled,
 )
 from tengine.core.fixed import Money
@@ -55,7 +56,7 @@ from tengine.ledger.accounts import LedgerAccount
 from tengine.ledger.entries import Entry, Transaction, fill_idempotency_key
 from tengine.portfolio.positions import PositionChange
 
-__all__ = ["post_admin_adjustment", "post_deposit", "post_fill"]
+__all__ = ["post_admin_adjustment", "post_deposit", "post_fill", "post_withdrawal"]
 
 _ZERO: Money = Money(0)
 
@@ -188,6 +189,23 @@ def post_deposit(event: FundsDeposited) -> Transaction:
         entries=(
             Entry.debit_of(LedgerAccount.CASH, event.amount),
             Entry.credit_of(LedgerAccount.OPENING_BALANCE, event.amount),
+        ),
+    )
+
+
+def post_withdrawal(event: FundsWithdrawn) -> Transaction:
+    """Record an approved withdrawal: Dr WITHDRAWALS / Cr CASH."""
+    if not event.amount.is_positive:
+        raise ValueError(f"a withdrawal must be positive, got {event.amount}")
+    return Transaction(
+        txn_id=f"txn-withdrawal-{event.withdrawal_id}",
+        account_id=event.account_id,
+        idempotency_key=f"withdrawal:{event.idempotency_key}",
+        ts_ns=event.ts_ns,
+        memo=f"withdrawal {event.amount} approved by {event.actor_user_id}: {event.reason}",
+        entries=(
+            Entry.debit_of(LedgerAccount.WITHDRAWALS, event.amount),
+            Entry.credit_of(LedgerAccount.CASH, event.amount),
         ),
     )
 

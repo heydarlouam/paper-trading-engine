@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from tengine.core.events import FundsDeposited, Side
+from tengine.core.events import FundsDeposited, FundsWithdrawn, Side
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.ledger.accounts import LedgerAccount, NormalSide, balance_of
 from tengine.ledger.entries import Entry, Transaction, fill_idempotency_key
-from tengine.ledger.posting import post_deposit, post_fill
+from tengine.ledger.posting import post_deposit, post_fill, post_withdrawal
 from tengine.ledger.state import LedgerState
 from tengine.portfolio.positions import Position, apply_fill
 from tests.support import AAPL, ALICE, BOB, deposit, fill
@@ -125,6 +125,40 @@ class TestTransactionValidation:
         assert transaction.net(LedgerAccount.CASH) == Money.parse("100")
         assert transaction.net(LedgerAccount.OPENING_BALANCE) == Money.parse("100")
         assert transaction.net(LedgerAccount.FEES).is_zero
+
+
+class TestWithdrawalPosting:
+    def test_withdrawal_debits_withdrawals_and_credits_cash(self) -> None:
+        event = FundsWithdrawn(
+            ts_ns=6,
+            withdrawal_id="withdrawal-1",
+            idempotency_key="withdrawal-request-1",
+            account_id=ALICE,
+            actor_user_id="admin-1",
+            amount=Money.parse("125.50"),
+            reason="approved demo withdrawal",
+        )
+        transaction = post_withdrawal(event)
+        assert transaction.net(LedgerAccount.WITHDRAWALS) == Money.parse("125.50")
+        assert transaction.net(LedgerAccount.CASH) == Money.parse("-125.50")
+        assert transaction.idempotency_key == "withdrawal:withdrawal-request-1"
+
+    def test_withdrawal_is_replay_idempotent(self) -> None:
+        event = FundsWithdrawn(
+            ts_ns=6,
+            withdrawal_id="withdrawal-1",
+            idempotency_key="withdrawal-request-1",
+            account_id=ALICE,
+            actor_user_id="admin-1",
+            amount=Money.parse("125.50"),
+            reason="approved demo withdrawal",
+        )
+        ledger = LedgerState()
+        transaction = post_withdrawal(event)
+        assert ledger.post(transaction) is True
+        assert ledger.post(post_withdrawal(event)) is False
+        assert ledger.cash(ALICE).is_zero
+        assert ledger.balance(ALICE, LedgerAccount.WITHDRAWALS) == Money.parse("125.50")
 
 
 class TestDepositPosting:

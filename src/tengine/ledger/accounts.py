@@ -58,6 +58,7 @@ class LedgerAccount(Enum):
     FEES = "FEES"
     OPENING_BALANCE = "OPENING_BALANCE"
     ADMIN_ADJUSTMENTS = "ADMIN_ADJUSTMENTS"
+    WITHDRAWALS = "WITHDRAWALS"
 
     @property
     def normal_side(self) -> NormalSide:
@@ -76,6 +77,7 @@ _NORMAL_SIDE: Final[dict[LedgerAccount, NormalSide]] = {
     LedgerAccount.REALIZED_PNL: NormalSide.CREDIT,
     LedgerAccount.OPENING_BALANCE: NormalSide.CREDIT,
     LedgerAccount.ADMIN_ADJUSTMENTS: NormalSide.CREDIT,
+    LedgerAccount.WITHDRAWALS: NormalSide.DEBIT,
 }
 
 _ASSETS: Final = frozenset({LedgerAccount.CASH, LedgerAccount.SECURITIES})

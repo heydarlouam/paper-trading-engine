@@ -161,6 +161,7 @@ class LedgerState:
             + held[LedgerAccount.ADMIN_ADJUSTMENTS]
             + held[LedgerAccount.REALIZED_PNL]
             - held[LedgerAccount.FEES]
+            - held[LedgerAccount.WITHDRAWALS]
         )
         return assets, claims
 

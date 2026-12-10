@@ -44,6 +44,7 @@ __all__ = [
     "FillId",
     "FinancialDirection",
     "FundsDeposited",
+    "FundsWithdrawn",
     "InstrumentId",
     "JsonValue",
     "MarginStatusChanged",
@@ -450,6 +451,29 @@ class AdminBalanceAdjusted(Event):
     def __post_init__(self) -> None:
         if not self.amount.is_positive:
             raise ValueError("admin adjustment amount must be positive")
+        if not self.idempotency_key or len(self.idempotency_key) > 96:
+            raise ValueError("idempotency_key must contain 1 to 96 characters")
+        if not self.reason.strip() or len(self.reason) > 500:
+            raise ValueError("reason must contain 1 to 500 characters")
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FundsWithdrawn(Event):
+    """Approved cash withdrawal, posted exactly once through the ledger."""
+
+    EVENT_TYPE: ClassVar[str] = "funds.withdrawn"
+
+    withdrawal_id: str
+    idempotency_key: str
+    account_id: AccountId
+    actor_user_id: str
+    amount: Money
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.amount.is_positive:
+            raise ValueError("withdrawal amount must be positive")
         if not self.idempotency_key or len(self.idempotency_key) > 96:
             raise ValueError("idempotency_key must contain 1 to 96 characters")
         if not self.reason.strip() or len(self.reason) > 500:
