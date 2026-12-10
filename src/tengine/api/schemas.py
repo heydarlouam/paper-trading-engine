@@ -148,7 +148,13 @@ class PlaceOrder(Base):
     symbol: Annotated[str, Field(min_length=1, max_length=64)]
     side: Side
     order_type: OrderType
-    quantity: Annotated[str, _DECIMAL]
+    quantity: Annotated[
+        str,
+        Field(
+            pattern=r"^-?\d+(\.\d+)?$",
+            description="Order quantity in standard lots, not underlying asset units.",
+        ),
+    ]
     time_in_force: TimeInForce = TimeInForce.DAY
     limit_price: Annotated[str, _DECIMAL] | None = None
     stop_price: Annotated[str, _DECIMAL] | None = None

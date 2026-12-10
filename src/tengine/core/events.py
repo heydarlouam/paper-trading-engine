@@ -230,6 +230,8 @@ class MarketTrade(Event):
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderSubmitted(Event):
+    """An order command; quantity is always expressed in standard lots."""
+
     EVENT_TYPE: ClassVar[str] = "order.submitted"
 
     account_id: AccountId
@@ -265,6 +267,8 @@ class OrderRejected(Event):
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderFilled(Event):
+    """An execution; quantity and leaves_quantity are standard lots."""
+
     EVENT_TYPE: ClassVar[str] = "order.filled"
 
     account_id: AccountId
