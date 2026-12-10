@@ -79,8 +79,11 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
     before = await read_projection()
     assert len(before[0]) == 1
     assert Money.parse(before[0][0]["fees"]) == Money.parse("0.40")
-    assert before[2][0]["average_cost"] == "2000.01"
-    assert before[2][0]["cost_basis"] == "2000.01"
+    # The fill price includes the configured adverse slippage. With XAUUSD quantity
+    # 0.01 and multiplier 100, the position cost per standard unit equals the fill price.
+    executed_price = before[0][0]["price"]
+    assert before[2][0]["average_cost"] == executed_price
+    assert before[2][0]["cost_basis"] == executed_price
 
     async with session_scope(app.state.session_factory) as session:
         multipliers = await load_instrument_multipliers(session)
