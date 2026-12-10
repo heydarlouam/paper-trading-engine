@@ -1,0 +1,54 @@
+name: Run one pytest target
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_target:
+        description: "One pytest file or node id (run only this target)"
+        required: true
+        type: string
+        default: "tests/unit/test_order_volume.py::test_accepts_minimum_volume"
+
+permissions:
+  contents: read
+
+# Serialize manual runs: do not run two isolated test targets at the same time.
+concurrency:
+  group: isolated-pytest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pytest:
+    name: "pytest: ${{ inputs.test_target }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TEST_TARGET: ${{ inputs.test_target }}
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v4
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install project dependencies
+        run: uv sync --extra dev
+
+      - name: Validate requested pytest target
+        shell: bash
+        run: |
+          if [[ "$TEST_TARGET" != tests/* || "$TEST_TARGET" == *".."* || "$TEST_TARGET" == *$'\n'* ]]; then
+            echo "test_target must be a single path or node id under tests/"
+            exit 2
+          fi
+          test_path="${TEST_TARGET%%::*}"
+          if [[ ! -f "$test_path" ]]; then
+            echo "pytest target does not exist: $test_path"
+            exit 2
+          fi
+
+      - name: Run exactly the selected pytest target
+        run: uv run pytest -q "$TEST_TARGET"
