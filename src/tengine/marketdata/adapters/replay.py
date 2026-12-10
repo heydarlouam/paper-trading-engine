@@ -27,7 +27,7 @@ __all__ = ["ReplaySource", "record"]
 
 @dataclass(frozen=True, slots=True)
 class ReplaySource:
-    """Streams the market events out of a journal file, skipping everything else."""
+    """Streams canonical market events from the journal; sizes are already standard lots."""
 
     path: Path
     instruments: frozenset[InstrumentId] | None = None

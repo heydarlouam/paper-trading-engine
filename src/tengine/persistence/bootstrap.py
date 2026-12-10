@@ -18,6 +18,7 @@ _READ_MODEL: Sequence[type[models.Base]] = (
     models.Balance, models.Position, models.LedgerEntry, models.Fill, models.Order,
 )
 
+# contract_size is underlying asset units represented by one standard lot.
 _INSTRUMENTS: dict[str, dict[str, object]] = {
     "BTCUSD": {"display_name": "Bitcoin", "kind": "crypto", "contract_size": 1, "price_precision": 2},
     "ETHUSD": {"display_name": "Ethereum", "kind": "crypto", "contract_size": 1, "price_precision": 2},

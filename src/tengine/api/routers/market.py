@@ -1,8 +1,8 @@
 """Market data in and out.
 
-``POST /market/quote`` injects a quote by hand. It exists because the end-to-end path
-needs market events to produce a fill, and waiting on a real feed would make both the
-demo and the integration tests non-deterministic. Phase 5 replaces it with adapters.
+``POST /market/quote`` injects a quote by hand. Its bid_size and ask_size fields are
+standard lots, the same unit used by orders and fills. Live provider sizes are converted
+from underlying units at the adapter boundary before reaching the engine.
 
 One caveat worth stating rather than hiding: an injected quote is **global**. It moves
 the market for every account, so on a shared deployment one user can fill another

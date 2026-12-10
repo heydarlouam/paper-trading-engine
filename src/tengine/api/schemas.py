@@ -230,8 +230,9 @@ class LedgerEntryOut(Base):
 class QuoteIn(Base):
     """A quote injected by hand, for demos and tests.
 
-    Real feeds arrive through an adapter in Phase 5. This endpoint exists so the
-    end-to-end path can be driven deterministically without waiting on a market.
+    bid_size and ask_size are expressed in standard lots, matching the engine event
+    contract. Live provider sizes are converted from underlying units at the feed
+    boundary before entering the engine.
     """
 
     symbol: str
