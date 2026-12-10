@@ -10,7 +10,6 @@ from fastapi import HTTPException
 from tengine.api.routers.orders import _validate_lot_size
 from tengine.core.fixed import Quantity
 
-
 SPECS = json.dumps({"min_size": "0.01", "max_size": "1.00", "step_size": "0.01"})
 
 
