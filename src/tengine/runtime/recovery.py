@@ -5,33 +5,33 @@ about what it does and does not restore.
 
 **Restored exactly:** ``EngineState`` (working orders, books, counters) and the
 ``Bookkeeper`` (ledger balances and positions). Both are pure functions of the event
-sequence, so replaying the journal reproduces them byte for byte -- the property tests
-assert this over random sessions.
+sequence, so replaying the journal reproduces them byte for byte.
 
 **Not restored here:** the SQL read model. Those tables were written as the events were
 originally processed and are still on disk. If the process died between journalling an
 event and writing its projection, the read model is one step behind the journal until
-the tables are rebuilt. The journal remains authoritative either way, which is the
-whole point of writing it first; the gap is a stale query result, never a lost fill.
-``rebuild_projections`` closes it by replaying into empty tables.
+the tables are rebuilt. The journal remains authoritative either way.
+``rebuild_projections`` closes that gap by replaying into empty tables.
 
 Replaying the whole journal, outputs included
 ---------------------------------------------
 Both the commands and the engine's own output are fed back in. That works because each
-consumer ignores what is not its own: ``EngineState.apply`` ignores ``OrderFilled`` (it
-already accounted for that fill when the market event was applied), while the
-``Bookkeeper`` ignores everything *except* fills and deposits. Feeding each of them the
-whole stream is therefore simpler and safer than trying to route events by kind, and it
-cannot drift out of step with the engine's own notion of which events matter.
+consumer ignores what is not its own: ``EngineState.apply`` ignores ``OrderFilled``
+(it already accounted for that fill when the market event was applied), while the
+``Bookkeeper`` ignores everything except fills and deposits. Feeding each consumer
+the whole stream is simpler and safer than routing events by kind.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tengine.core.events import AccountId, Event, InstrumentId
 from tengine.core.journal import EventJournal
+from tengine.engine.fees import FeeModel
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence.bootstrap import clear_read_model
@@ -83,19 +83,20 @@ async def rebuild_projections(
     *,
     journal: EventJournal,
     session_factory: async_sessionmaker[AsyncSession],
+    fee_model: FeeModel,
+    multipliers: Mapping[InstrumentId, int],
 ) -> int:
-    """Drop and rewrite the read model from the journal.
+    """Rebuild SQL read models using the same execution and contract configuration.
 
-    The read-model tables are derived data, so the honest repair is to discard them and
-    replay rather than to reconcile row by row. Reference tables (``users``,
-    ``accounts``, ``instruments``) are left alone: those are *entered* by users, not
-    derived from events, so they are authoritative in the database.
+    These arguments are deliberately required: silently falling back to zero fees or
+    unit contract multipliers would produce a plausible but financially incorrect
+    projection. Callers must supply the same configuration used by the live runtime.
     """
     async with session_scope(session_factory) as session:
         await clear_read_model(session)
 
-    engine = EngineState()
-    books = Bookkeeper()
+    engine = EngineState(fee_model=fee_model)
+    books = Bookkeeper(multipliers)
     written = 0
 
     async with session_scope(session_factory) as session:
