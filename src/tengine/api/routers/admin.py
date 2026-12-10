@@ -86,7 +86,15 @@ async def adjust_account_balance(
         amount=body.parsed_amount(),
         reason=body.reason,
     )
-    await runner.submit(event)
+    try:
+        await runner.submit(event)
+    except ValueError as error:
+        if "idempotency key reused" in str(error):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency-Key was already used for a different adjustment",
+            ) from error
+        raise
 
     return AdminAdjustmentOut(
         adjustment_id=adjustment_id,

@@ -36,7 +36,14 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tengine.core.bus import Bus
-from tengine.core.events import Event, MarketQuote, MarketTrade, OrderFilled, OrderSubmitted
+from tengine.core.events import (
+    AdminBalanceAdjusted,
+    Event,
+    MarketQuote,
+    MarketTrade,
+    OrderFilled,
+    OrderSubmitted,
+)
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -169,6 +176,9 @@ class EngineRunner:
                 self._queue.task_done()
 
     async def _step(self, event: Event) -> list[Event]:
+        if isinstance(event, AdminBalanceAdjusted):
+            self.books.validate_admin_adjustment(event)
+
         # 0. Pre-trade risk, *before* anything is journalled. A refused order is
         #    recorded as a single self-contained OrderRiskRejected and the submission is
         #    never written, so a replayed journal cannot hand the engine an order that

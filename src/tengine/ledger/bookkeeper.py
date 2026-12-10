@@ -61,12 +61,30 @@ class Bookkeeper:
         if isinstance(event, FundsDeposited):
             return self._post(post_deposit(event))
         if isinstance(event, AdminBalanceAdjusted):
-            key = f"admin-adjustment:{event.idempotency_key}"
-            existing = self.ledger.transaction_for_key(key)
+            existing = self.ledger.transaction_for_key(
+                f"admin-adjustment:{event.idempotency_key}"
+            )
             if existing is not None:
+                self.validate_admin_adjustment(event)
                 return [existing]
             return self._post(post_admin_adjustment(event))
         return []
+
+    def validate_admin_adjustment(self, event: AdminBalanceAdjusted) -> None:
+        """Reject conflicting reuse before the event is written to the journal."""
+        key = f"admin-adjustment:{event.idempotency_key}"
+        existing = self.ledger.transaction_for_key(key)
+        if existing is None:
+            return
+        candidate = post_admin_adjustment(event)
+        if (
+            existing.txn_id != candidate.txn_id
+            or existing.account_id != candidate.account_id
+            or existing.idempotency_key != candidate.idempotency_key
+            or existing.memo != candidate.memo
+            or existing.entries != candidate.entries
+        ):
+            raise ValueError("idempotency key reused with different adjustment data")
 
     def apply_all(self, events: Iterable[Event]) -> list[Transaction]:
         posted: list[Transaction] = []
