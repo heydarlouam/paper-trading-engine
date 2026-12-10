@@ -8,13 +8,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tests.integration.conftest import Trader
-
 from tengine.core.fixed import Money
 from tengine.engine.fees import PerLotFees
 from tengine.persistence.bootstrap import load_instrument_multipliers
 from tengine.persistence.session import session_scope
 from tengine.runtime.recovery import rebuild_projections
+from tests.integration.conftest import Trader
 
 
 @pytest.mark.asyncio

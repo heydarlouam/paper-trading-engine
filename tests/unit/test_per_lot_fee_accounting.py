@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from tests.support import AAPL, ALICE, deposit
-
 from tengine.core.events import (
     MarketQuote,
     OrderFilled,
@@ -19,6 +17,7 @@ from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tests.support import AAPL, ALICE, deposit
 
 
 def market_order(order_id: str, side: Side) -> OrderSubmitted:
