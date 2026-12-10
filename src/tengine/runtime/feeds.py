@@ -115,6 +115,8 @@ def build_feed(
     """Build a feed whose output sizes are always standard lots."""
     if name == "none":
         return None
+    if name not in ("synthetic", "binance", "alpaca"):
+        raise ValueError(f"unknown feed {name!r}")
     if not contract_sizes:
         raise ValueError(
             "active instrument contract_sizes are required for an enabled market feed"
