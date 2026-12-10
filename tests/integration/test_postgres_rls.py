@@ -11,12 +11,20 @@ from sqlalchemy.exc import DBAPIError
 
 from tengine.core.events import AccountId
 from tengine.core.fixed import Money
-from tengine.persistence.models import Account, DepositRequest, LedgerEntry, User, WithdrawalRequest
+from tengine.persistence.models import (
+    Account,
+    DepositRequest,
+    LedgerEntry,
+    User,
+    UserStatusEvent,
+    WithdrawalRequest,
+)
 from tengine.persistence.session import (
     acquire_postgres_writer_lock,
     create_engine,
     create_session_factory,
     release_postgres_writer_lock,
+    verify_schema,
 )
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import bind_tenant, mark_unscoped
@@ -30,6 +38,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
 
     engine = create_engine(url)
     factory = create_session_factory(engine)
+    await verify_schema(engine)
     user_a, user_b = str(uuid4()), str(uuid4())
     account_a, account_b = str(uuid4()), str(uuid4())
     unauthorized_account = str(uuid4())
@@ -104,6 +113,16 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                         idempotency_key="postgres-long-ledger-id",
                         created_at_ns=1,
                     ),
+                    UserStatusEvent(
+                        id=str(uuid4()), target_user_id=user_a, actor_user_id=user_b,
+                        is_active=False, reason="RLS test", idempotency_key="user-status-a",
+                        created_at_ns=1,
+                    ),
+                    UserStatusEvent(
+                        id=str(uuid4()), target_user_id=user_b, actor_user_id=user_a,
+                        is_active=False, reason="RLS test", idempotency_key="user-status-b",
+                        created_at_ns=1,
+                    ),
                 ]
             )
             await session.commit()
@@ -129,6 +148,10 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                 await session.execute(text("SELECT txn_id FROM ledger_entries"))
             ).scalars().all()
             assert long_txn_ids == [f"txn-deposit-{account_a}-1234567890123456789"]
+            visible_status_targets = (
+                await session.execute(text("SELECT target_user_id FROM user_status_events"))
+            ).scalars().all()
+            assert visible_status_targets == [user_a]
             assert (
                 await session.execute(text("SELECT account_id FROM withdrawal_requests"))
             ).scalars().all() == [account_a]
@@ -162,6 +185,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
         async with factory() as session:
             mark_unscoped(session)
             await session.execute(delete(LedgerEntry).where(LedgerEntry.account_id == account_a))
+            await session.execute(delete(UserStatusEvent).where(UserStatusEvent.target_user_id.in_([user_a, user_b])))
             await session.execute(delete(WithdrawalRequest).where(WithdrawalRequest.account_id.in_([account_a, account_b])))
             await session.execute(delete(DepositRequest).where(DepositRequest.account_id.in_([account_a, account_b])))
             await session.execute(
