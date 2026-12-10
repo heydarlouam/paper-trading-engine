@@ -1,22 +1,22 @@
 """How much an account can actually buy.
 
-Three answers to what sounds like one question, because brokers really do compute three
-different numbers and quote whichever the situation calls for:
+The engine exposes three distinct buying-power figures:
 
-* **Cash** -- settled cash, no leverage. What a cash account has.
-* **Overnight (Reg-T)** -- twice the equity not already committed to margin on existing
-  positions. The 2x falls out of the 50% initial requirement: put up half, borrow half.
-* **Day trade** -- four times the maintenance excess, available only intraday and only
-  to a margin account that qualifies. The 4x exists because a position closed the same
-  day never has to be financed overnight.
+* **Cash** -- settled cash, with no leverage.
+* **Overnight** -- remaining equity after reserving initial margin for current gross
+  exposure, multiplied by the account's configured leverage. At the default 1:300
+  policy, each dollar of uncommitted equity supports up to 300 dollars of additional
+  notional exposure. Existing exposure consumes margin at exact notional / leverage.
+* **Day trade** -- a configurable multiple of maintenance excess for an account that
+  qualifies under the selected day-trading regime. The default multiplier is 4x;
+  accounts that do not qualify fall back to overnight buying power.
 
-Each is a pure function of a snapshot and a policy. That is worth insisting on: buying
-power is the single most consequential number in a trading account, it has to be right
-in a dozen edge cases nobody hits in normal use, and a pure function is the only kind
-that can be exhaustively tested without constructing an account first.
+These are pure functions of an account snapshot and a risk policy. Keeping the
+calculations pure makes edge cases deterministic and testable without constructing
+an account or invoking the runtime.
 
-Every result is floored at zero. A negative buying power is not a number anyone can use,
-and reporting one would make the comparison at every call site subtly wrong.
+Every result is floored at zero. Negative buying power cannot be used to open a
+position and would make comparisons at call sites ambiguous.
 """
 
 from __future__ import annotations

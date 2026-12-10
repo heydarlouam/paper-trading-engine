@@ -82,7 +82,7 @@ _SEVERITY: Final[dict[MarginState, int]] = {
 class RiskPolicy:
     """Rates and thresholds. One instance per deployment, passed to pure functions."""
 
-    # ---- Reg-T ----------------------------------------------------------------
+    # ---- demo leverage and margin ---------------------------------------------
 
     leverage: int = 300
     """Fixed leverage for every demo margin account; initial margin is notional / 300."""
@@ -94,12 +94,11 @@ class RiskPolicy:
     """0.17% of long market value under the 1:300 demo policy."""
 
     maintenance_short_bps: int = 20
-    """0.20% of short market value.
+    """0.20% of short market value under the default demo risk policy.
 
-    Deliberately not the 25% used for longs. FINRA 4210 sets a higher maintenance
-    requirement on shorts because their loss is unbounded -- a long can only go to zero,
-    a short can go to infinity. Treating both at 25% would understate the risk of
-    exactly the positions that most need the margin.
+    Kept separate from the long rate so deployments can configure short-side
+    maintenance independently; this is a simulator policy, not a claim of regulatory
+    margin compliance.
     """
 
     day_trade_multiplier: int = 4

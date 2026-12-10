@@ -21,7 +21,7 @@ See [docs/architecture.md](docs/architecture.md) for the design and
 | 1 | Order book, fill models, OMS state machine, synthetic feed | ✅ Done |
 | 2 | Double-entry ledger, positions, PnL | ✅ Done |
 | 3 | FastAPI, JWT auth, tenant scoping, WebSockets — first end-to-end demo | ✅ Done |
-| 4 | Stop/stop-limit, TIF, Reg-T margin, margin-call FSM, Sharpe/Sortino, leaderboard | ✅ Done |
+| 4 | Stop/stop-limit, leveraged demo margin, margin-call FSM, Sharpe/Sortino, leaderboard | ✅ Done |
 | 5 | Live adapters (Alpaca, Binance), DuckDB market-data store | ✅ Done |
 | 6 | Options: chains, Black-Scholes, CRR binomial, IV solve, Greeks, margin, assignment | ✅ Done |
 | 7 | Price-time-priority matching engine, React dashboard, single-image deploy | ✅ Done |
@@ -249,9 +249,12 @@ database, no clock, no books. A margin-call scenario is four constructed snapsho
 rather than forty events through an engine, which is why the boundary cases that matter
 (a flipped position, a hedged book, an account with no marks) are three lines each.
 
-Reg-T is implemented as it actually works: 50% initial, 25% maintenance on longs and
-**30% on shorts**, because a long can only fall to zero while a short's loss is
-unbounded. Long and short exposure are never netted — a book long \$50k and short \$50k
+The demo margin policy uses fixed 1:300 leverage by default. Initial margin is
+calculated as exact notional divided by configured leverage and rounded upward.
+Maintenance is configured separately at 0.17% of long market value and 0.20% of
+short market value. These are simulator risk settings, not a representation of
+regulatory margin rules. Long and short exposure are never netted — a book long
+\\$50k and short \\$50k
 has zero net exposure and a very real margin requirement.
 
 The margin machine runs `HEALTHY → AT_RISK → MARGIN_CALL → LIQUIDATING` on a 500 ms

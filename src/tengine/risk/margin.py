@@ -1,23 +1,16 @@
-"""Reg-T margin requirements.
+"""Initial and maintenance margin requirements for demo accounts.
 
-Two requirements, doing different jobs, and conflating them is the usual mistake:
+Initial margin gates new exposure and is calculated from exact notional divided by
+the leverage configured in RiskPolicy (1:300 by default), rounded upward.
+Maintenance margin is the equity that must remain against existing exposure; the
+default demo policy requires 0.17% of long market value and 0.20% of short market
+value. These rates are configurable policy settings, not regulatory requirements.
 
-* **Initial margin** (50%) is what you must put up to *open* a position. It gates new
-  orders and nothing else.
-* **Maintenance margin** (25% long, 30% short) is what you must keep to *hold* one.
-  Falling below it is what a margin call is.
+An account can remain above its maintenance requirement while having no initial
+margin available for additional exposure. Buying power and margin health are therefore
+separate questions.
 
-An account can therefore sit comfortably above maintenance while having no initial
-margin left to open anything with, which is exactly the state a fully-invested margin
-account is in, and is why buying power and margin health are separate questions.
-
-Shorts are held to a higher maintenance rate than longs because a long can only fall to
-zero while a short's loss is unbounded. Using one rate for both would understate the
-requirement on precisely the positions that most need it.
-
-Rounding is **up**, always. A requirement rounded down in the trader's favour is a
-requirement the broker cannot actually meet, and the amounts here are the difference
-between a call being issued and not.
+Rounding is **up**, so fixed-point calculations never understate the required margin.
 """
 
 from __future__ import annotations
