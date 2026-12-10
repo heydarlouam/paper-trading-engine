@@ -23,7 +23,6 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
 
     engine = create_engine(url)
     factory = create_session_factory(engine)
-    suffix = uuid4().hex
     user_a, user_b = str(uuid4()), str(uuid4())
     account_a, account_b = str(uuid4()), str(uuid4())
     unauthorized_account = str(uuid4())
