@@ -78,6 +78,8 @@ For frontend work, run Vite instead and let it proxy to the API — same origin,
 npm --prefix clients/web run dev
 ```
 
+New accounts start with a **zero USD balance** by default. Set `TENGINE_SEED_DEPOSIT` only when an explicitly funded development/demo environment is intended; zero does not create a funding ledger entry.
+
 Set `TENGINE_SECRET_KEY` to a random 32+ byte string before deploying — without it the
 app generates one at startup, so every restart invalidates every token. That is
 deliberately annoying rather than insecure. `TENGINE_FEED=synthetic` runs a background

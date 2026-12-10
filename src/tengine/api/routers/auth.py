@@ -94,14 +94,16 @@ async def register(
     await session.flush()
     await session.commit()
 
-    await runner.submit(
-        FundsDeposited(
-            ts_ns=now,
-            account_id=AccountId(account.id),
-            amount=Money.parse(settings.seed_deposit),
-            reference="opening balance",
+    opening_balance = Money.parse(settings.seed_deposit)
+    if opening_balance.is_positive:
+        await runner.submit(
+            FundsDeposited(
+                ts_ns=now,
+                account_id=AccountId(account.id),
+                amount=opening_balance,
+                reference="opening balance",
+            )
         )
-    )
 
     return _tokens(settings, user.id)
 

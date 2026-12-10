@@ -62,8 +62,12 @@ class Settings:
     database_path: Path = field(default_factory=lambda: Path(_env("DATABASE", str(_DEFAULT_DB))))
     journal_path: Path = field(default_factory=lambda: Path(_env("JOURNAL", str(_DEFAULT_JOURNAL))))
 
-    seed_deposit: str = field(default_factory=lambda: _env("SEED_DEPOSIT", "100000"))
-    """Opening balance granted to a newly registered account, in base currency units."""
+    seed_deposit: str = field(default_factory=lambda: _env("SEED_DEPOSIT", "0"))
+    """Optional opening credit for a newly registered account, in base currency units.
+
+    Shared demo deployments start unfunded. An administrator or an explicit test/development
+    configuration may opt into a positive opening credit; zero never creates a ledger posting.
+    """
 
     symbols: tuple[str, ...] = ("AAPL", "MSFT", "NVDA", "SPY", "BTC-USD")
     """The instrument universe. Phase 5 replaces this with a real provider listing."""
