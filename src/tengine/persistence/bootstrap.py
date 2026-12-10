@@ -12,21 +12,65 @@ from tengine.core.events import AccountId, InstrumentId
 from tengine.persistence import models
 from tengine.tenancy.scoping import mark_unscoped
 
-__all__ = ["clear_read_model", "load_instrument_multipliers", "load_margin_accounts", "seed_instruments"]
+__all__ = [
+    "clear_read_model",
+    "load_instrument_multipliers",
+    "load_margin_accounts",
+    "seed_instruments",
+]
 
 _READ_MODEL: Sequence[type[models.Base]] = (
-    models.Balance, models.Position, models.LedgerEntry, models.Fill, models.Order,
+    models.Balance,
+    models.Position,
+    models.LedgerEntry,
+    models.Fill,
+    models.Order,
 )
 
 # contract_size is underlying asset units represented by one standard lot.
 _INSTRUMENTS: dict[str, dict[str, object]] = {
-    "BTCUSD": {"display_name": "Bitcoin", "kind": "crypto", "contract_size": 1, "price_precision": 2},
-    "ETHUSD": {"display_name": "Ethereum", "kind": "crypto", "contract_size": 1, "price_precision": 2},
-    "UKOIL": {"display_name": "UK Oil", "kind": "oil", "contract_size": 1000, "price_precision": 3},
-    "US30": {"display_name": "Dow Jones 30", "kind": "index", "contract_size": 1, "price_precision": 2},
-    "USOIL": {"display_name": "US Oil", "kind": "oil", "contract_size": 1000, "price_precision": 3},
-    "XAGUSD": {"display_name": "Silver", "kind": "metal", "contract_size": 100, "price_precision": 3},
-    "XAUUSD": {"display_name": "Gold", "kind": "metal", "contract_size": 100, "price_precision": 2},
+    "BTCUSD": {
+        "display_name": "Bitcoin",
+        "kind": "crypto",
+        "contract_size": 1,
+        "price_precision": 2,
+    },
+    "ETHUSD": {
+        "display_name": "Ethereum",
+        "kind": "crypto",
+        "contract_size": 1,
+        "price_precision": 2,
+    },
+    "UKOIL": {
+        "display_name": "UK Oil",
+        "kind": "oil",
+        "contract_size": 1000,
+        "price_precision": 3,
+    },
+    "US30": {
+        "display_name": "Dow Jones 30",
+        "kind": "index",
+        "contract_size": 1,
+        "price_precision": 2,
+    },
+    "USOIL": {
+        "display_name": "US Oil",
+        "kind": "oil",
+        "contract_size": 1000,
+        "price_precision": 3,
+    },
+    "XAGUSD": {
+        "display_name": "Silver",
+        "kind": "metal",
+        "contract_size": 100,
+        "price_precision": 3,
+    },
+    "XAUUSD": {
+        "display_name": "Gold",
+        "kind": "metal",
+        "contract_size": 100,
+        "price_precision": 2,
+    },
 }
 
 
@@ -35,25 +79,40 @@ async def seed_instruments(session: AsyncSession, symbols: Iterable[str]) -> int
     mark_unscoped(session)
     requested = tuple(dict.fromkeys(symbols))
     if set(requested) != set(_INSTRUMENTS):
-        raise ValueError("the demo universe must contain exactly BTCUSD, ETHUSD, UKOIL, US30, USOIL, XAGUSD, XAUUSD")
+        raise ValueError(
+            "the demo universe must contain exactly BTCUSD, ETHUSD, UKOIL, US30, USOIL, XAGUSD, XAUUSD"
+        )
 
     rows = (await session.execute(select(models.Instrument))).scalars().all()
     by_symbol = {row.symbol: row for row in rows}
     added = 0
     for symbol, spec in _INSTRUMENTS.items():
         contract_size = int(spec["contract_size"])
-        specs = json.dumps({
-            "display_name": spec["display_name"], "kind": spec["kind"],
-            "min_size": "0.01", "max_size": "1.00", "step_size": "0.01",
-            "price_precision": int(spec["price_precision"]),
-            "contract_size": str(contract_size),
-        }, sort_keys=True, separators=(",", ":"))
+        specs = json.dumps(
+            {
+                "display_name": spec["display_name"],
+                "kind": spec["kind"],
+                "min_size": "0.01",
+                "max_size": "1.00",
+                "step_size": "0.01",
+                "price_precision": int(spec["price_precision"]),
+                "contract_size": str(contract_size),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         row = by_symbol.get(symbol)
         if row is None:
-            session.add(models.Instrument(
-                id=symbol, symbol=symbol, asset_class=str(spec["kind"]),
-                contract_specs=specs, multiplier=contract_size, is_active=True,
-            ))
+            session.add(
+                models.Instrument(
+                    id=symbol,
+                    symbol=symbol,
+                    asset_class=str(spec["kind"]),
+                    contract_specs=specs,
+                    multiplier=contract_size,
+                    is_active=True,
+                )
+            )
             added += 1
         else:
             row.asset_class = str(spec["kind"])

@@ -55,21 +55,13 @@ def test_opening_and_closing_fills_both_post_commission_once() -> None:
     books.apply(deposit("10000"))
 
     engine.apply(market_order("open-long", Side.BUY))
-    opening = [
-        event
-        for event in engine.apply(market_quote(2))
-        if isinstance(event, OrderFilled)
-    ]
+    opening = [event for event in engine.apply(market_quote(2)) if isinstance(event, OrderFilled)]
     assert len(opening) == 1
     assert opening[0].fees == Money.parse("0.40")
     books.apply_all(opening)
 
     engine.apply(market_order("close-long", Side.SELL))
-    closing = [
-        event
-        for event in engine.apply(market_quote(3))
-        if isinstance(event, OrderFilled)
-    ]
+    closing = [event for event in engine.apply(market_quote(3)) if isinstance(event, OrderFilled)]
     assert len(closing) == 1
     assert closing[0].fees == Money.parse("0.40")
     books.apply_all(closing)

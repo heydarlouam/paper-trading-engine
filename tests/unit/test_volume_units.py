@@ -105,10 +105,7 @@ async def test_feed_boundary_normalizes_quote_and_trade_sizes_to_lots(
         )
 
     normalized = [
-        event
-        async for event in standard_lot_events(
-            source(), {instrument: contract_size}
-        )
+        event async for event in standard_lot_events(source(), {instrument: contract_size})
     ]
 
     assert isinstance(normalized[0], MarketQuote)
@@ -136,9 +133,7 @@ async def test_feed_boundary_normalizes_quote_and_trade_sizes_to_lots(
     external_result = QuoteDrivenFillModel(slippage=NoSlippage()).on_market_event(
         normalized[0], external_book
     )
-    assert [fill.quantity for fill in external_result.fills] == [
-        Quantity.parse("0.01")
-    ]
+    assert [fill.quantity for fill in external_result.fills] == [Quantity.parse("0.01")]
 
     # Internal user-to-user matching uses the same standard-lot quantity unchanged.
     internal_book = OrderBook(instrument)
@@ -172,9 +167,7 @@ async def test_feed_boundary_normalizes_quote_and_trade_sizes_to_lots(
     internal_trades = PriceTimeMatcher().on_arrival(
         taker, internal_book, reference=Price.parse("100")
     )
-    assert [trade.quantity for trade in internal_trades] == [
-        Quantity.parse("0.01")
-    ]
+    assert [trade.quantity for trade in internal_trades] == [Quantity.parse("0.01")]
 
 
 @pytest.mark.parametrize("contract_size", [1, 100, 1000])
@@ -256,7 +249,4 @@ async def test_missing_contract_size_fails_closed() -> None:
         )
 
     with pytest.raises(ValueError, match="no active contract_size"):
-        _ = [
-            event
-            async for event in standard_lot_events(source(), {})
-        ]
+        _ = [event async for event in standard_lot_events(source(), {})]

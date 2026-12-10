@@ -27,9 +27,10 @@ async def test_new_account_starts_with_zero_usd_and_no_funding_posting(
         margin_watch=False,
     )
     app = create_app(settings)
-    async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://testserver"
-    ) as client:
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client,
+    ):
         registered = await client.post(
             "/auth/register",
             json={"email": "unfunded@example.com", "password": "correct horse battery"},
@@ -40,14 +41,10 @@ async def test_new_account_starts_with_zero_usd_and_no_funding_posting(
         assert len(accounts) == 1
         account_id = accounts[0]["id"]
 
-        balances = (
-            await client.get(f"/accounts/{account_id}/balances", headers=headers)
-        ).json()
+        balances = (await client.get(f"/accounts/{account_id}/balances", headers=headers)).json()
         assert balances["cash"] == "0"
         assert balances["opening_balance"] == "0"
         assert balances["equity"] == "0"
 
-        ledger = (
-            await client.get(f"/accounts/{account_id}/ledger", headers=headers)
-        ).json()
+        ledger = (await client.get(f"/accounts/{account_id}/ledger", headers=headers)).json()
         assert ledger == []

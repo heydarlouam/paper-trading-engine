@@ -32,9 +32,7 @@ __all__ = ["FeedSelection", "build_feed", "standard_lot_events"]
 logger = logging.getLogger("tengine.marketdata")
 
 _BINANCE_SYMBOLS = {"BTCUSD": "BTCUSDT", "ETHUSD": "ETHUSDT"}
-_NON_EQUITY_SYMBOLS = frozenset(
-    {"BTCUSD", "ETHUSD", "UKOIL", "US30", "USOIL", "XAGUSD", "XAUUSD"}
-)
+_NON_EQUITY_SYMBOLS = frozenset({"BTCUSD", "ETHUSD", "UKOIL", "US30", "USOIL", "XAGUSD", "XAUUSD"})
 
 
 class FeedSelection:
@@ -118,9 +116,7 @@ def build_feed(
     if name not in ("synthetic", "binance", "alpaca"):
         raise ValueError(f"unknown feed {name!r}")
     if not contract_sizes:
-        raise ValueError(
-            "active instrument contract_sizes are required for an enabled market feed"
-        )
+        raise ValueError("active instrument contract_sizes are required for an enabled market feed")
 
     if name == "synthetic":
         if not symbols:
@@ -138,26 +134,16 @@ def build_feed(
         async def events() -> AsyncIterator[MarketEvent]:
             while True:
                 for source in sources:
-                    async for event in paced(
-                        source, interval_seconds=interval_seconds
-                    ):
+                    async for event in paced(source, interval_seconds=interval_seconds):
                         yield event
 
-        stamped = _stamped_now(
-            events(), clock if clock is not None else LiveClock()
-        )
-        return FeedSelection(
-            name, standard_lot_events(stamped, contract_sizes), symbols
-        )
+        stamped = _stamped_now(events(), clock if clock is not None else LiveClock())
+        return FeedSelection(name, standard_lot_events(stamped, contract_sizes), symbols)
 
     if name == "binance":
-        wanted = [
-            provider for symbol, provider in _BINANCE_SYMBOLS.items() if symbol in symbols
-        ]
+        wanted = [provider for symbol, provider in _BINANCE_SYMBOLS.items() if symbol in symbols]
         if not wanted:
-            raise ValueError(
-                "Binance feed supports only configured BTCUSD and ETHUSD instruments"
-            )
+            raise ValueError("Binance feed supports only configured BTCUSD and ETHUSD instruments")
         aliases = {
             InstrumentId(provider): InstrumentId(symbol)
             for symbol, provider in _BINANCE_SYMBOLS.items()
@@ -167,9 +153,7 @@ def build_feed(
         binance = BinanceFeed(
             transport=WebSocketTransport(url=binance_stream_url(wanted)), stats=stats
         )
-        events = standard_lot_events(
-            binance.stream(), contract_sizes, aliases=aliases
-        )
+        events = standard_lot_events(binance.stream(), contract_sizes, aliases=aliases)
         logger.info("binance feed for %s", ", ".join(wanted))
         canonical_symbols = [symbol for symbol in _BINANCE_SYMBOLS if symbol in symbols]
         return FeedSelection(name, events, canonical_symbols, stats)
@@ -184,9 +168,7 @@ def build_feed(
         stats = ConnectionStats()
         handshake = subscription_messages(wanted, alpaca_key, alpaca_secret)
         alpaca = AlpacaFeed(
-            transport=WebSocketTransport(
-                url=ALPACA_IEX_URL, handshake=handshake
-            ),
+            transport=WebSocketTransport(url=ALPACA_IEX_URL, handshake=handshake),
             stats=stats,
         )
         events = standard_lot_events(alpaca.stream(), contract_sizes)

@@ -57,9 +57,7 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
         balances = cast(
             dict[str, object],
             (
-                await client.get(
-                    f"/accounts/{trader.account_id}/balances", headers=trader.headers
-                )
+                await client.get(f"/accounts/{trader.account_id}/balances", headers=trader.headers)
             ).json(),
         )
         positions = cast(
@@ -69,9 +67,7 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
         ledger = cast(
             list[dict[str, str]],
             (
-                await client.get(
-                    f"/accounts/{trader.account_id}/ledger", headers=trader.headers
-                )
+                await client.get(f"/accounts/{trader.account_id}/ledger", headers=trader.headers)
             ).json(),
         )
         return fills, balances, positions, ledger

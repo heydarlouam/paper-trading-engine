@@ -104,16 +104,8 @@ def test_partial_fill_commissions_sum_exactly_to_cumulative_lot_fee() -> None:
     )
     engine.apply(market_order("partial", "0.03"))
 
-    first = [
-        event
-        for event in engine.apply(quote(2, "0.01"))
-        if isinstance(event, OrderFilled)
-    ]
-    second = [
-        event
-        for event in engine.apply(quote(3, "0.02"))
-        if isinstance(event, OrderFilled)
-    ]
+    first = [event for event in engine.apply(quote(2, "0.01")) if isinstance(event, OrderFilled)]
+    second = [event for event in engine.apply(quote(3, "0.02")) if isinstance(event, OrderFilled)]
 
     assert len(first) == len(second) == 1
     assert first[0].quantity == Quantity.parse("0.01")
@@ -147,7 +139,4 @@ def test_unfilled_pending_order_does_not_incur_commission() -> None:
     )
 
     assert not any(isinstance(event, OrderFilled) for event in engine.apply(pending))
-    assert not any(
-        isinstance(event, OrderFilled)
-        for event in engine.apply(quote(2, "1"))
-    )
+    assert not any(isinstance(event, OrderFilled) for event in engine.apply(quote(2, "1")))

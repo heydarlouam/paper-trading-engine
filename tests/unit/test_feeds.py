@@ -36,9 +36,7 @@ class TestSelection:
             build_feed("nasdaq", SYMBOLS)
 
     def test_synthetic_covers_every_configured_symbol(self) -> None:
-        selection = build_feed(
-            "synthetic", SYMBOLS, contract_sizes=CONTRACT_SIZES
-        )
+        selection = build_feed("synthetic", SYMBOLS, contract_sizes=CONTRACT_SIZES)
         assert selection is not None
         assert selection.name == "synthetic"
         assert selection.symbols == SYMBOLS
