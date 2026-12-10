@@ -60,7 +60,14 @@ __all__ = [
     "verify_schema",
 ]
 
-_POSTGRES_SCHEMA_REVISION = "f5b6c7d8e9f1"
+_POSTGRES_SCHEMA_REVISION = "b7c8d9e0f1a2"
+"""The Alembic revision a PostgreSQL deployment must be on before it serves traffic."""
+
+
+def expected_postgres_revision() -> str:
+    """The revision ``verify_schema`` requires, read by the test that keeps it at head."""
+    return _POSTGRES_SCHEMA_REVISION
+
 
 _PRAGMAS: tuple[tuple[str, str], ...] = (
     ("journal_mode", "WAL"),

@@ -16,9 +16,11 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine
 
 from tengine.persistence.models import Base
+from tengine.persistence.session import expected_postgres_revision
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -80,3 +82,17 @@ def test_downgrade_removes_every_table(alembic_config: Config) -> None:
         engine.dispose()
 
     assert remaining <= {"alembic_version"}, f"tables survived downgrade: {remaining}"
+
+
+def test_the_startup_gate_expects_the_current_head() -> None:
+    """The startup check compares against a constant, so the constant must be head.
+
+    Without this, a new migration deploys and every PostgreSQL start refuses traffic with
+    "schema revision is not current". The failure would only appear on a real server.
+    """
+    config = Config(str(PROJECT_ROOT / "alembic.ini"))
+    config.set_main_option(
+        "script_location", str(PROJECT_ROOT / "src/tengine/persistence/migrations")
+    )
+    script = ScriptDirectory.from_config(config)
+    assert script.get_current_head() == expected_postgres_revision()
