@@ -89,7 +89,7 @@ class ScopedRepository:
     def tenant(self) -> TenantContext:
         return self._tenant
 
-    def _scoped[S: Select[*tuple[Any, ...]]](self, statement: S) -> S:
+    def _scoped[S: Select[Any]](self, statement: S) -> S:
         """Narrow a statement to the tenant, on top of what the hook already did."""
         return statement.options(*tenant_criteria(self._tenant))
 
