@@ -35,7 +35,11 @@ from tengine.core.fixed import Price, Quantity
 __all__ = ["Bar", "MarketEvent"]
 
 type MarketEvent = MarketQuote | MarketTrade
-"""What a market-data source emits and the fill model consumes."""
+"""Canonical engine event. Runtime feed events have sizes in standard lots.
+
+Provider-reported underlying-unit sizes are converted once before entering the engine,
+journal, market-data store, or replay. Persisted canonical events are already in lots.
+"""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

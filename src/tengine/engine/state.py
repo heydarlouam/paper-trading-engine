@@ -25,6 +25,14 @@ straight back in: only commands and market data do anything, and the outputs reg
 identically. That property *is* the event-sourcing claim, and ``tests/property``
 asserts it.
 
+Volume unit contract
+--------------------
+All order quantities, internal-book depth, external quote sizes, trade-print sizes,
+and fills are standard lots. Provider underlying-unit sizes are converted once by
+``runtime.feeds.standard_lot_events`` before reaching this state machine. The
+instrument contract_size is applied only when converting lots into notional/PnL;
+it is never applied to a fill quantity a second time.
+
 Two liquidity sources
 ---------------------
 An order can be filled two ways, and they are deliberately separate objects:

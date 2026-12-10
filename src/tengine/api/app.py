@@ -136,6 +136,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             interval_seconds=config.feed_interval_seconds,
             alpaca_key=config.alpaca_key,
             alpaca_secret=config.alpaca_secret,
+            contract_sizes=multipliers,
         )
 
         pump: MarketDataPump | None = None

@@ -37,10 +37,11 @@ class PortfolioState:
     __slots__ = ("_multipliers", "_positions")
 
     def __init__(self, multipliers: Mapping[InstrumentId, int] | None = None) -> None:
-        """``multipliers`` carries option contract size (100 shares per contract).
+        """Map each instrument to underlying units represented by one standard lot.
 
-        Defaulting to 1 is correct for equities, crypto, and FX -- everything before
-        Phase 6 -- and the lookup exists now so options do not need this class changed.
+        Live runtime and recovery inject the active database-backed mapping. The
+        one-unit fallback is retained only for isolated unit-contract domain fixtures;
+        every configured production instrument is seeded with its own contract_size.
         """
         self._positions: dict[_Key, Position] = {}
         self._multipliers: dict[InstrumentId, int] = dict(multipliers or {})

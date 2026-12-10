@@ -355,9 +355,10 @@ class Price(Fixed):
     ) -> Money:
         """Cash value of ``quantity`` units at this price.
 
-        ``multiplier`` carries option contract size (100 shares per contract) and is
-        applied before rescaling so no precision is lost in between. The product is
-        computed at scale 18 in unbounded Python ints, then rescaled once.
+        ``multiplier`` is the instrument contract_size: underlying units represented
+        by one standard lot. It is applied before rescaling so no precision is lost in
+        between. The product is computed at scale 18 in unbounded Python ints, then
+        rescaled once.
 
         Rounding is mandatory -- callers pass ``adverse_rounding(buying=...)``.
         """
