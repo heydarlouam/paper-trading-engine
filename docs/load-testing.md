@@ -32,8 +32,7 @@ commit or reuse these credentials outside the disposable environment.
 ## Run
 
 ```sh
-TENGINE_LOAD_TEST_ACK=YES VUS=1000 DURATION=5m \
-  k6 run -e BASE_URL="$BASE_URL" -e VUS=1000 -e DURATION=5m tests/load/k6.js
+k6 run -e TENGINE_LOAD_TEST_ACK=YES -e BASE_URL="$BASE_URL" -e VUS=1000 -e DURATION=5m tests/load/k6.js
 ```
 
 The profile logs in each virtual user once, then repeatedly reads its account list,
