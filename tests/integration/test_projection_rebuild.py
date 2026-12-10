@@ -1,4 +1,4 @@
-"""Projection rebuilds must preserve live trading economics."""
+"""Projection rebuilds must preserve standard-lot trading economics."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tengine.core.fixed import Money
+from tengine.core.events import InstrumentId
+from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.fees import PerLotFees
 from tengine.persistence.bootstrap import load_instrument_multipliers
 from tengine.persistence.session import session_scope
@@ -16,15 +17,32 @@ from tengine.runtime.recovery import rebuild_projections
 from tests.integration.conftest import Trader
 
 
+@pytest.mark.parametrize(
+    ("symbol", "contract_size"),
+    [
+        ("BTCUSD", 1),
+        ("ETHUSD", 1),
+        ("UKOIL", 1000),
+        ("US30", 1),
+        ("USOIL", 1000),
+        ("XAGUSD", 100),
+        ("XAUUSD", 100),
+    ],
+)
 @pytest.mark.asyncio
-async def test_rebuild_preserves_fees_and_contract_multipliers(
-    app: FastAPI, client: httpx.AsyncClient
+async def test_rebuild_preserves_fees_and_contract_size_for_every_instrument(
+    symbol: str,
+    contract_size: int,
+    app: FastAPI,
+    client: httpx.AsyncClient,
 ) -> None:
-    """A rebuilt XAUUSD fill keeps its 40 USD/lot fee and 100-unit contract size."""
-    trader = await Trader(client, "projection-rebuild@example.com").register()
+    """Every instrument keeps the per-lot fee and its own contract size on rebuild."""
+    trader = await Trader(
+        client, f"projection-rebuild-{symbol.lower()}@example.com"
+    ).register()
 
     placed = await trader.place(
-        symbol="XAUUSD",
+        symbol=symbol,
         side="BUY",
         order_type="MARKET",
         quantity="0.01",
@@ -35,9 +53,9 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
         "/market/quote",
         headers=trader.headers,
         json={
-            "symbol": "XAUUSD",
-            "bid": "2000.00",
-            "ask": "2000.01",
+            "symbol": symbol,
+            "bid": "100.00",
+            "ask": "100.01",
             "bid_size": "0.01",
             "ask_size": "0.01",
         },
@@ -76,20 +94,25 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
     assert len(before[0]) == 1
     assert before[0][0]["quantity"] == "0.01"
     assert Money.parse(before[0][0]["fees"]) == Money.parse("0.40")
-    # The fill price includes the configured adverse slippage. With XAUUSD quantity
-    # 0.01 and multiplier 100, the position cost per standard unit equals the fill price.
-    executed_price = before[0][0]["price"]
-    assert before[2][0]["average_cost"] == executed_price
-    assert before[2][0]["cost_basis"] == executed_price
+    executed_price = Price.parse(before[0][0]["price"])
+    assert before[2][0]["quantity"] == "0.01"
+    assert before[2][0]["average_cost"] == str(executed_price)
+
+    expected_cost_basis = executed_price.notional(
+        Quantity.parse("0.01"), Rounding.HALF_EVEN, contract_size
+    )
+    assert before[2][0]["cost_basis"] == str(expected_cost_basis)
 
     async with session_scope(app.state.session_factory) as session:
-        multipliers = await load_instrument_multipliers(session)
+        contract_sizes = await load_instrument_multipliers(session)
+
+    assert contract_sizes[InstrumentId(symbol)] == contract_size
 
     written = await rebuild_projections(
         journal=app.state.journal,
         session_factory=app.state.session_factory,
         fee_model=PerLotFees(),
-        multipliers=multipliers,
+        multipliers=contract_sizes,
     )
     assert written == app.state.journal.last_seq
 
