@@ -27,7 +27,6 @@ from tengine.risk.margin import initial_requirement
 from tengine.risk.policy import RiskPolicy
 from tengine.runtime.feeds import standard_lot_events
 
-
 INSTRUMENTS = (
     ("BTCUSD", 1, "0.01", "1"),
     ("ETHUSD", 1, "0.01", "1"),
