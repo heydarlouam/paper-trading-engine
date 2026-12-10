@@ -60,7 +60,9 @@ class Settings:
     refresh_token_days: int = field(default_factory=lambda: _env_int("REFRESH_TOKEN_DAYS", 14))
 
     database_path: Path = field(default_factory=lambda: Path(_env("DATABASE", str(_DEFAULT_DB))))
-    database_url: str | None = field(default_factory=lambda: _env("DATABASE_URL", "").strip() or None)
+    database_url: str | None = field(
+        default_factory=lambda: _env("DATABASE_URL", "").strip() or None
+    )
     journal_path: Path = field(default_factory=lambda: Path(_env("JOURNAL", str(_DEFAULT_JOURNAL))))
 
     seed_deposit: str = field(default_factory=lambda: _env("SEED_DEPOSIT", "0"))
