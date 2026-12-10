@@ -67,6 +67,10 @@ class Bookkeeper:
         if isinstance(event, FundsDeposited):
             return self._post(post_deposit(event))
         if isinstance(event, FundsWithdrawn):
+            existing = self.ledger.transaction_for_key(f"withdrawal:{event.idempotency_key}")
+            if existing is not None:
+                self.validate_withdrawal(event)
+                return [existing]
             return self._post(post_withdrawal(event))
         if isinstance(event, AdminBalanceAdjusted):
             existing = self.ledger.transaction_for_key(f"admin-adjustment:{event.idempotency_key}")
