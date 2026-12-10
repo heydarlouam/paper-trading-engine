@@ -265,7 +265,7 @@ async def approve_withdrawal(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="withdrawal is being processed by another administrator")
     event = FundsWithdrawn(
-        ts_ns=LiveClock().now_ns(), withdrawal_id=row.id, idempotency_key=row.id,
+        ts_ns=LiveClock().now_ns(), withdrawal_id=row.id, idempotency_key=row.idempotency_key,
         account_id=AccountId(row.account_id), actor_user_id=row.decision_by or user.id,
         amount=row.amount, reason=row.decision_reason or body.reason,
     )

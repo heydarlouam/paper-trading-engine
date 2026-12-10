@@ -68,6 +68,7 @@ __all__ = [
     "Order",
     "Position",
     "User",
+    "UserStatusEvent",
     "WithdrawalRequest",
 ]
 
@@ -121,9 +122,28 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_admin: Mapped[bool] = mapped_column(default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
 
     accounts: Mapped[list[Account]] = relationship(back_populates="user", lazy="raise")
+
+
+class UserStatusEvent(Base):
+    """Append-only audit of administrator account access changes."""
+
+    __tablename__ = "user_status_events"
+
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    target_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    is_active: Mapped[bool] = mapped_column(nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False, unique=True)
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        Index("ix_user_status_target_created", "target_user_id", "created_at_ns"),
+    )
 
 
 class Account(Base):

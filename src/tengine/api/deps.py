@@ -117,6 +117,8 @@ async def get_current_user(
     user = await AuthRepository(session).user_by_id(claims.user_id)
     if user is None:
         raise _UNAUTHORIZED
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="account is suspended")
     return user
 
 

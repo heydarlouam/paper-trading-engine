@@ -28,6 +28,8 @@ __all__ = [
     "WithdrawalRequestIn",
     "WithdrawalDecisionIn",
     "WithdrawalRequestOut",
+    "UserStatusChangeIn",
+    "UserStatusEventOut",
     "BalancesOut",
     "BookOut",
     "Credentials",
@@ -115,6 +117,29 @@ class WithdrawalDecisionIn(Base):
         if len(normalized) < 3:
             raise ValueError("reason must contain at least three non-whitespace characters")
         return normalized
+
+
+class UserStatusChangeIn(Base):
+    is_active: bool
+    reason: Annotated[str, Field(min_length=3, max_length=500)]
+
+    @field_validator("reason")
+    @classmethod
+    def _non_blank_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("reason must contain at least three non-whitespace characters")
+        return normalized
+
+
+class UserStatusEventOut(Base):
+    event_id: str
+    user_id: str
+    is_active: bool
+    actor_user_id: str
+    reason: str
+    idempotency_key: str
+    created_at_ns: int
 
 
 class WithdrawalRequestOut(Base):
@@ -218,6 +243,7 @@ class BalancesOut(Base):
     fees: str
     opening_balance: str
     admin_adjustments: str
+    withdrawals: str
     equity: str
     unrealized_pnl: str
 
@@ -239,6 +265,7 @@ class BalancesOut(Base):
             fees=str(balances["FEES"]),
             opening_balance=str(balances["OPENING_BALANCE"]),
             admin_adjustments=str(balances["ADMIN_ADJUSTMENTS"]),
+            withdrawals=str(balances["WITHDRAWALS"]),
             equity=str(equity),
             unrealized_pnl=str(unrealized),
         )

@@ -119,7 +119,7 @@ async def login(
 
     # The same error and roughly the same work whether the user exists or not: a
     # different response for "no such user" turns login into an account enumerator.
-    if user is None:
+    if user is None or not user.is_active:
         hash_password(body.password)
         raise _BAD_CREDENTIALS
     if not verify_password(user.password_hash, body.password):
@@ -144,7 +144,8 @@ async def refresh(
     except TokenError as error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(error)) from error
 
-    if await AuthRepository(session).user_by_id(claims.user_id) is None:
+    user = await AuthRepository(session).user_by_id(claims.user_id)
+    if user is None or not user.is_active:
         raise _BAD_CREDENTIALS
 
     return _tokens(settings, claims.user_id)
