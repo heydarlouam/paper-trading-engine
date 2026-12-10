@@ -76,9 +76,7 @@ class Settings:
         default_factory=lambda: _env("QUOTES_REQUIRE_ADMIN", "0") == "1"
     )
 
-    internal_matching: bool = field(
-        default_factory=lambda: _env("INTERNAL_MATCHING", "0") == "1"
-    )
+    internal_matching: bool = field(default_factory=lambda: _env("INTERNAL_MATCHING", "0") == "1")
     """Whether orders from different demo accounts may execute against each other.
 
     Disabled by default: every account executes against the configured outside-market
