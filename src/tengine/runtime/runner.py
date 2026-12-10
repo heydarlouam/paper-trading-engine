@@ -51,8 +51,8 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.ledger.entries import Transaction
 from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
-from tengine.risk.margin import maintenance_requirement
 from tengine.persistence.session import session_scope
+from tengine.risk.margin import maintenance_requirement
 from tengine.runtime.risk_gate import RiskGate
 
 __all__ = ["EngineRunner", "RunnerStopped"]
