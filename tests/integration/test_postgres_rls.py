@@ -24,8 +24,9 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
     engine = create_engine(url)
     factory = create_session_factory(engine)
     suffix = uuid4().hex
-    user_a, user_b = f"user-{suffix}-a", f"user-{suffix}-b"
-    account_a, account_b = f"account-{suffix}-a", f"account-{suffix}-b"
+    user_a, user_b = str(uuid4()), str(uuid4())
+    account_a, account_b = str(uuid4()), str(uuid4())
+    unauthorized_account = str(uuid4())
 
     try:
         async with factory() as session:
@@ -95,7 +96,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
             )
             session.add(
                 Account(
-                    id=f"unauthorized-{suffix}",
+                    id=unauthorized_account,
                     user_id=user_b,
                     name="Unauthorized",
                     base_currency="USD",
@@ -110,7 +111,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
         async with factory() as session:
             mark_unscoped(session)
             await session.execute(
-                delete(Account).where(Account.id.in_([account_a, account_b, f"unauthorized-{suffix}"]))
+                delete(Account).where(Account.id.in_([account_a, account_b, unauthorized_account]))
             )
             await session.execute(delete(User).where(User.id.in_([user_a, user_b])))
             await session.commit()
