@@ -340,3 +340,8 @@ All demo accounts use margin mode with fixed 1:300 leverage. Initial margin is
 calculated by exact division by 300 and rounded upward. Maintenance requirements
 are 0.17% for long exposure and 0.20% for short exposure. The existing margin
 state machine and its recovery/liquidation transitions are preserved.
+
+
+## PostgreSQL
+
+Production PostgreSQL setup, RLS policy, and operational constraints are documented in [docs/deployment/postgresql.md](docs/deployment/postgresql.md). SQLite remains the default for development and tests.

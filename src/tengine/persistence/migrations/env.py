@@ -45,8 +45,14 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-_url = os.environ.get("TENGINE_DATABASE_URL")
+_url = os.environ.get("TENGINE_MIGRATION_DATABASE_URL") or os.environ.get(
+    "TENGINE_DATABASE_URL"
+)
 if _url:
+    if _url.startswith("postgres://"):
+        _url = _url.replace("postgres://", "postgresql+asyncpg://", 1)
+    elif _url.startswith("postgresql://"):
+        _url = _url.replace("postgresql://", "postgresql+asyncpg://", 1)
     config.set_main_option("sqlalchemy.url", _url)
 
 _SQLITE_PREFIX = "sqlite+aiosqlite:///"

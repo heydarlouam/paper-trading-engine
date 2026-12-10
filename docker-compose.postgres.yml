@@ -30,7 +30,7 @@ services:
     command:
       - /bin/sh
       - -c
-      - TENGINE_DATABASE_URL="$$TENGINE_MIGRATION_DATABASE_URL" alembic upgrade head && exec uvicorn tengine.api.app:app --host 0.0.0.0 --port 8000 --workers 1
+      - alembic upgrade head && exec uvicorn tengine.api.app:app --host 0.0.0.0 --port 8000 --workers 1
 
 volumes:
   postgres_data:
