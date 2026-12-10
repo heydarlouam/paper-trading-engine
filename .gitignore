@@ -35,3 +35,6 @@ clients/web/dist/
 # Claude Code local settings
 .claude/settings.local.json
 .claude/launch.json
+
+# Generated credentials for isolated load-test accounts.
+tests/load/users.json

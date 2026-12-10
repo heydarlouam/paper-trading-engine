@@ -204,6 +204,16 @@ tolerance — see [ADR-0008](docs/decisions/ADR-0008-double-entry-ledger.md) for
 positions store total cost rather than an average price, which is what makes exactness
 possible.
 
+## Productization work
+
+The API includes durable administrator-approved demo deposit and withdrawal requests,
+append-only administrator status audit, PostgreSQL tenant isolation, and an opt-in
+peer-matching mode. The shared demo keeps peer matching disabled by default.
+
+See [the load-test guide](docs/load-testing.md) for the 1,000-tenant acceptance profile.
+The repository currently has no license grant; see
+[licensing status](docs/legal/licensing-status.md) before commercial use or redistribution.
+
 ## Design decisions
 
 | ADR | Decision |

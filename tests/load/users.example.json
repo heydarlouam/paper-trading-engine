@@ -1,0 +1,10 @@
+[
+  {
+    "email": "tengine-load-00000@load.invalid",
+    "password": "replace-with-the-shared-test-password"
+  },
+  {
+    "email": "tengine-load-00001@load.invalid",
+    "password": "replace-with-the-shared-test-password"
+  }
+]
