@@ -24,7 +24,9 @@ make the in-memory engine horizontally scalable.
 5. Enable and FORCE RLS on users, accounts, orders, fills, positions, balances,
    ledger_entries, and admin_adjustments. Transaction-local settings are populated from
    the session's tenant context for ORM statements and flushes.
-6. Keep one API worker and one API replica until EngineState and the event journal move
+6. Acquire a PostgreSQL session-level advisory lock before starting the EngineRunner, so
+   a second API process fails startup instead of creating a competing writer.
+7. Keep one API worker and one API replica until EngineState and the event journal move
    behind a distributed single-writer boundary.
 
 ## Consequences

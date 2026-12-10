@@ -18,7 +18,7 @@ The single-writer story
 -----------------------
 SQLite permits one writer at a time. That reads like a limitation until you notice the
 engine is deliberately single-threaded: it *is* the only writer, which is the LMAX
-single-writer principle. The database constraint and the architecture agree.
+single-writer principle. The database constraint and the architecture agree. PostgreSQL uses a session-level advisory lock to preserve the same single-writer rule across processes.
 
 Async and blocking
 ------------------
@@ -50,7 +50,14 @@ from tengine.persistence.models import Base
 # control at all. Anything holding a session has necessarily imported this module.
 from tengine.tenancy import scoping as _scoping  # noqa: F401  (imported for its side effect)
 
-__all__ = ["create_engine", "create_session_factory", "session_scope", "verify_schema"]
+__all__ = [
+    "acquire_postgres_writer_lock",
+    "create_engine",
+    "create_session_factory",
+    "release_postgres_writer_lock",
+    "session_scope",
+    "verify_schema",
+]
 
 _POSTGRES_SCHEMA_REVISION = "a17c9e6d2b40"
 
@@ -162,3 +169,40 @@ async def verify_pragmas(engine: AsyncEngine) -> dict[str, str]:
             value = row.scalar()
             results[pragma] = str(value)
     return results
+
+
+_POSTGRES_WRITER_LOCK_ID = 9042026121001
+
+
+async def acquire_postgres_writer_lock(engine: AsyncEngine) -> AsyncConnection | None:
+    """Hold a session-level advisory lock so only one PostgreSQL engine writer runs."""
+    if engine.dialect.name != "postgresql":
+        return None
+    connection = await engine.connect()
+    try:
+        acquired = await connection.scalar(
+            text("SELECT pg_try_advisory_lock(:lock_id)"),
+            {"lock_id": _POSTGRES_WRITER_LOCK_ID},
+        )
+    except Exception:
+        await connection.close()
+        raise
+    if not acquired:
+        await connection.close()
+        raise RuntimeError(
+            "another TEngine process already holds the PostgreSQL single-writer lock"
+        )
+    return connection
+
+
+async def release_postgres_writer_lock(connection: AsyncConnection | None) -> None:
+    """Release the PostgreSQL single-writer lock and return its connection to the pool."""
+    if connection is None:
+        return
+    try:
+        await connection.execute(
+            text("SELECT pg_advisory_unlock(:lock_id)"),
+            {"lock_id": _POSTGRES_WRITER_LOCK_ID},
+        )
+    finally:
+        await connection.close()

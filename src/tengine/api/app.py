@@ -45,9 +45,11 @@ from tengine.persistence.bootstrap import (
     seed_instruments,
 )
 from tengine.persistence.session import (
+    acquire_postgres_writer_lock,
     create_all,
     create_engine,
     create_session_factory,
+    release_postgres_writer_lock,
     session_scope,
     verify_schema,
 )
@@ -90,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         books = Bookkeeper(multipliers)
 
         report = recover(engine=engine, books=books, journal=journal)
+        writer_lock = await acquire_postgres_writer_lock(engine_db)
         logger.info(
             "recovered %d events (seq %d), %d working orders across %d accounts",
             report.events_replayed,
@@ -173,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.staleness = staleness
         app.state.market_store = market_store
         app.state.feed = selection
+        app.state.writer_lock = writer_lock
 
         try:
             yield
@@ -185,6 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await runner.stop()
             journal.close()
             market_store.close()
+            await release_postgres_writer_lock(writer_lock)
             await engine_db.dispose()
 
     app = FastAPI(

@@ -36,7 +36,8 @@ SQLite continues to use the ORM tenant filter because SQLite does not implement 
 
 - Alembic migrations must run before the API starts. Startup fails if the recorded
   PostgreSQL revision is not the current head.
-- Keep one API/Uvicorn worker and one API replica. PostgreSQL does not make the current
+- A PostgreSQL advisory lock rejects a second API process before its EngineRunner starts.
+  Keep one API/Uvicorn worker and one API replica. PostgreSQL does not make the current
   in-process EngineState and local event journal safe for horizontal scaling.
 - Back up PostgreSQL and the durable event journal. DuckDB market history is a separate
   analytical store and should be backed up according to its retention policy.
