@@ -1,0 +1,36 @@
+# PostgreSQL production profile. Run with:
+# docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
+# The API uses the non-superuser tengine_app role; Alembic uses the migration/admin role.
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tengine
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${TENGINE_POSTGRES_ADMIN_PASSWORD:?set a strong PostgreSQL admin password}
+      TENGINE_POSTGRES_APP_PASSWORD: ${TENGINE_POSTGRES_APP_PASSWORD:?set a strong application password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tengine"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TENGINE_DATABASE_URL: postgresql+asyncpg://tengine_app:${TENGINE_POSTGRES_APP_PASSWORD}@postgres:5432/tengine
+      TENGINE_MIGRATION_DATABASE_URL: postgresql+asyncpg://postgres:${TENGINE_POSTGRES_ADMIN_PASSWORD}@postgres:5432/tengine
+    command:
+      - /bin/sh
+      - -c
+      - TENGINE_DATABASE_URL="$$TENGINE_MIGRATION_DATABASE_URL" alembic upgrade head && exec uvicorn tengine.api.app:app --host 0.0.0.0 --port 8000 --workers 1
+
+volumes:
+  postgres_data:

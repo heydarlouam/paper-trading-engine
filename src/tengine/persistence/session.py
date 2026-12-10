@@ -1,4 +1,4 @@
-"""Async SQLite engine and session factory.
+"""Async SQLite/PostgreSQL engine and session factory.
 
 SQLite pragmas
 --------------
@@ -50,7 +50,9 @@ from tengine.persistence.models import Base
 # control at all. Anything holding a session has necessarily imported this module.
 from tengine.tenancy import scoping as _scoping  # noqa: F401  (imported for its side effect)
 
-__all__ = ["create_engine", "create_session_factory", "session_scope"]
+__all__ = ["create_engine", "create_session_factory", "session_scope", "verify_schema"]
+
+_POSTGRES_SCHEMA_REVISION = "a17c9e6d2b40"
 
 _PRAGMAS: tuple[tuple[str, str], ...] = (
     ("journal_mode", "WAL"),
@@ -61,28 +63,57 @@ _PRAGMAS: tuple[tuple[str, str], ...] = (
 
 
 def create_engine(database_path: Path | str, *, echo: bool = False) -> AsyncEngine:
-    """Build an async engine for a SQLite file, or ``:memory:`` for tests."""
-    if str(database_path) == ":memory:":
+    """Build an async engine for SQLite paths or PostgreSQL/SQLite URLs."""
+    raw = str(database_path)
+    if raw == ":memory:":
         url = "sqlite+aiosqlite:///:memory:"
+    elif "://" in raw:
+        if raw.startswith("postgres://"):
+            url = raw.replace("postgres://", "postgresql+asyncpg://", 1)
+        elif raw.startswith("postgresql://"):
+            url = raw.replace("postgresql://", "postgresql+asyncpg://", 1)
+        elif raw.startswith("sqlite://"):
+            url = raw.replace("sqlite://", "sqlite+aiosqlite://", 1)
+        else:
+            url = raw
     else:
-        path = Path(database_path)
+        path = Path(raw)
         path.parent.mkdir(parents=True, exist_ok=True)
         url = f"sqlite+aiosqlite:///{path}"
 
-    engine = create_async_engine(url, echo=echo, future=True)
+    engine = create_async_engine(url, echo=echo, future=True, pool_pre_ping=True)
 
-    @event.listens_for(engine.sync_engine, "connect")
-    def _apply_pragmas(dbapi_connection: Any, _record: Any) -> None:
-        # Pragmas are per-connection, so this must run on every checkout, not once.
-        cursor = dbapi_connection.cursor()
-        try:
-            for pragma, value in _PRAGMAS:
-                cursor.execute(f"PRAGMA {pragma}={value}")
-        finally:
-            cursor.close()
+    if engine.dialect.name == "sqlite":
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _apply_pragmas(dbapi_connection: Any, _record: Any) -> None:
+            cursor = dbapi_connection.cursor()
+            try:
+                for pragma, value in _PRAGMAS:
+                    cursor.execute(f"PRAGMA {pragma}={value}")
+            finally:
+                cursor.close()
 
     return engine
 
+
+async def verify_schema(engine: AsyncEngine) -> None:
+    """Require the current Alembic head before a PostgreSQL app accepts traffic."""
+    if engine.dialect.name != "postgresql":
+        return
+    async with engine.connect() as connection:
+        try:
+            result = await connection.execute(text("SELECT version_num FROM alembic_version"))
+            revision = result.scalar_one_or_none()
+        except Exception as error:
+            raise RuntimeError(
+                "PostgreSQL schema is not migrated; run alembic upgrade head before startup"
+            ) from error
+    if revision != _POSTGRES_SCHEMA_REVISION:
+        raise RuntimeError(
+            f"PostgreSQL schema revision {revision!r} is not current; "
+            f"expected {_POSTGRES_SCHEMA_REVISION!r}. Run alembic upgrade head."
+        )
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """Session factory. ``expire_on_commit=False`` so objects stay usable after commit.

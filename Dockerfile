@@ -17,6 +17,9 @@ RUN npm run build
 
 FROM python:3.12-slim AS build
 
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
 # uv installs from the lockfile, so an image build resolves to exactly the versions CI
 # tested. Copying it from the official image avoids a curl-into-shell step.
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv

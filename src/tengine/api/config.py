@@ -60,6 +60,7 @@ class Settings:
     refresh_token_days: int = field(default_factory=lambda: _env_int("REFRESH_TOKEN_DAYS", 14))
 
     database_path: Path = field(default_factory=lambda: Path(_env("DATABASE", str(_DEFAULT_DB))))
+    database_url: str | None = field(default_factory=lambda: _env("DATABASE_URL", "").strip() or None)
     journal_path: Path = field(default_factory=lambda: Path(_env("JOURNAL", str(_DEFAULT_JOURNAL))))
 
     seed_deposit: str = field(default_factory=lambda: _env("SEED_DEPOSIT", "0"))
@@ -150,6 +151,11 @@ class Settings:
                 f'Generate one with: python -c "import secrets; '
                 f'print(secrets.token_urlsafe(48))"'
             )
+        if self.database_url is not None and not self.database_url.startswith((
+            "postgresql://", "postgresql+asyncpg://", "postgres://",
+            "sqlite://", "sqlite+aiosqlite://",
+        )):
+            raise ValueError("TENGINE_DATABASE_URL must be a PostgreSQL or SQLite async URL")
         if self.access_token_minutes < 1 or self.refresh_token_days < 1:
             raise ValueError("token lifetimes must be at least one unit")
         if self.feed not in ("none", "synthetic", "binance", "alpaca"):

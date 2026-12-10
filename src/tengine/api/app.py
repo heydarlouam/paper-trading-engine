@@ -49,6 +49,7 @@ from tengine.persistence.session import (
     create_engine,
     create_session_factory,
     session_scope,
+    verify_schema,
 )
 from tengine.risk.policy import RiskPolicy
 from tengine.runtime.equity import EquityRecorder
@@ -71,9 +72,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine_db = create_engine(config.database_path)
+        engine_db = create_engine(config.database_url or config.database_path)
         factory = create_session_factory(engine_db)
-        await create_all(engine_db)
+        if engine_db.dialect.name == "sqlite":
+            await create_all(engine_db)
+        else:
+            await verify_schema(engine_db)
         async with session_scope(factory) as session:
             await seed_instruments(session, config.symbols)
             multipliers = await load_instrument_multipliers(session)
@@ -214,6 +218,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         now = LiveClock().now_ns()
         return {
             "status": "ok",
+            "database": {"dialect": app.state.db_engine.dialect.name},
             "events_processed": app.state.runner.processed,
             "journal_seq": app.state.journal.last_seq,
             "working_orders": len(app.state.engine.working_orders()),

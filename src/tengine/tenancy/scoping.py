@@ -36,7 +36,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Final
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql.base import ExecutableOption
@@ -101,34 +101,70 @@ def tenant_of(session: Session | AsyncSession) -> TenantContext | None:
     return scope if isinstance(scope, TenantContext) else None
 
 
+def _set_postgres_rls_context(session: Session) -> None:
+    """Set transaction-local PostgreSQL row-level-security context."""
+    if session.get_bind().dialect.name != "postgresql":
+        return
+
+    info = session.info
+    tenant = info.get(_TENANT_KEY)
+    if tenant is None:
+        if not info.get(_UNSCOPED_KEY, False):
+            raise TenantScopeMissing
+        unrestricted = True
+        user_id = ""
+        account_ids = ""
+    elif isinstance(tenant, TenantContext):
+        unrestricted = tenant.unrestricted
+        user_id = tenant.user_id
+        account_ids = "" if unrestricted else ",".join(
+            sorted(str(account_id) for account_id in tenant.account_ids)
+        )
+    else:  # pragma: no cover - defensive
+        raise TenantScopeMissing
+
+    result = session.connection().execute(
+        text(
+            "SELECT set_config('tengine.unscoped', :unscoped, true), "
+            "set_config('tengine.user_id', :user_id, true), "
+            "set_config('tengine.account_ids', :account_ids, true)"
+        ),
+        {
+            "unscoped": "1" if unrestricted else "0",
+            "user_id": user_id,
+            "account_ids": account_ids,
+        },
+    )
+    result.close()
+
+
+@event.listens_for(Session, "before_flush")
+def _apply_rls_before_flush(
+    session: Session, _flush_context: object, _instances: object
+) -> None:
+    _set_postgres_rls_context(session)
+
+
 @event.listens_for(Session, "do_orm_execute")
 def _apply_tenant_scope(state: ORMExecuteState) -> None:
-    """Append the tenant predicate to every ORM SELECT on a scoped session."""
-    if not state.is_select:
-        return
-    if state.is_column_load:
-        # A column refresh on an object that was already loaded through a filtered
-        # query. Re-filtering adds nothing and can break the refresh.
+    """Apply PostgreSQL RLS context and SQLite ORM filtering."""
+    _set_postgres_rls_context(state.session)
+    if not state.is_select or state.is_column_load:
         return
     if state.execution_options.get(SKIP_TENANT_SCOPE, False):
         return
 
     info = state.session.info
     tenant = info.get(_TENANT_KEY)
-
     if tenant is None:
         if info.get(_UNSCOPED_KEY, False):
             return
         raise TenantScopeMissing
-
     if not isinstance(tenant, TenantContext):  # pragma: no cover - defensive
         raise TenantScopeMissing
-
     if tenant.unrestricted:
         return
-
     state.statement = state.statement.options(*tenant_criteria(tenant))
-
 
 _SCOPED_MODELS: list[type[AccountScoped]] | None = None
 
