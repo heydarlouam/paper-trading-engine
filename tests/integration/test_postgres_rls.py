@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError
 
 from tengine.core.events import AccountId
@@ -215,3 +216,84 @@ async def test_postgres_advisory_lock_rejects_a_second_engine_writer() -> None:
     assert second_lock is not None
     await release_postgres_writer_lock(second_lock)
     await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_withdrawal_decision_row_lock_serializes_admins() -> None:
+    url = os.environ.get("TENGINE_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("TENGINE_TEST_POSTGRES_URL is not configured")
+
+    engine = create_engine(url)
+    factory = create_session_factory(engine)
+    user_id, account_id, request_id = str(uuid4()), str(uuid4()), str(uuid4())
+    first_has_lock = asyncio.Event()
+    release_first = asyncio.Event()
+    observed_status: list[str] = []
+
+    try:
+        async with factory() as session:
+            mark_unscoped(session)
+            user = User(
+                id=user_id, email=f"{user_id}@lock.test", password_hash="not-a-real-hash",
+                is_admin=False, created_at_ns=1,
+            )
+            account = Account(
+                id=account_id, user_id=user_id, name="Default", base_currency="USD",
+                mode="MARGIN", created_at_ns=1,
+            )
+            request = WithdrawalRequest(
+                id=request_id, account_id=account_id, requester_user_id=user_id,
+                amount=Money.parse("10"), reason="row lock test", status="PENDING",
+                decision_reason=None, decision_by=None, idempotency_key="row-lock-key",
+                created_at_ns=1, updated_at_ns=1,
+            )
+            session.add_all([user, account, request])
+            await session.commit()
+
+        async def first_decision() -> None:
+            async with factory() as session:
+                mark_unscoped(session)
+                async with session.begin():
+                    row = (await session.execute(
+                        select(WithdrawalRequest)
+                        .where(WithdrawalRequest.id == request_id)
+                        .with_for_update()
+                    )).scalar_one()
+                    row.status = "PROCESSING"
+                    first_has_lock.set()
+                    await release_first.wait()
+
+        async def second_decision() -> None:
+            await first_has_lock.wait()
+            async with factory() as session:
+                mark_unscoped(session)
+                async with session.begin():
+                    row = (await session.execute(
+                        select(WithdrawalRequest)
+                        .where(WithdrawalRequest.id == request_id)
+                        .with_for_update()
+                    )).scalar_one()
+                    observed_status.append(row.status)
+                    row.status = "APPROVED"
+
+        first_task = asyncio.create_task(first_decision())
+        await first_has_lock.wait()
+        second_task = asyncio.create_task(second_decision())
+        await asyncio.sleep(0.1)
+        assert not second_task.done(), "second administrator must wait for the row lock"
+        release_first.set()
+        await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=5)
+        assert observed_status == ["PROCESSING"]
+
+    finally:
+        async with factory() as session:
+            mark_unscoped(session)
+            await session.execute(
+                delete(WithdrawalRequest).where(WithdrawalRequest.id == request_id)
+            )
+            await session.execute(delete(Account).where(Account.id == account_id))
+            await session.execute(delete(User).where(User.id == user_id))
+            await session.commit()
+        await engine.dispose()
