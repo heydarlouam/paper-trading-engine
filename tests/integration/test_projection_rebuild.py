@@ -78,6 +78,7 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
 
     before = await read_projection()
     assert len(before[0]) == 1
+    assert before[0][0]["quantity"] == "0.01"
     assert Money.parse(before[0][0]["fees"]) == Money.parse("0.40")
     # The fill price includes the configured adverse slippage. With XAUUSD quantity
     # 0.01 and multiplier 100, the position cost per standard unit equals the fill price.
