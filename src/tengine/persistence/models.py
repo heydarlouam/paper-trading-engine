@@ -142,6 +142,9 @@ class UserStatusEvent(Base):
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False, unique=True)
     created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
 
+    target: Mapped[User] = relationship(foreign_keys=[target_user_id], lazy="raise")
+    actor: Mapped[User] = relationship(foreign_keys=[actor_user_id], lazy="raise")
+
     __table_args__ = (
         Index("ix_user_status_target_created", "target_user_id", "created_at_ns"),
     )
