@@ -4,10 +4,25 @@ from __future__ import annotations
 
 import pytest
 
-from tengine.core.events import InstrumentId, MarketQuote, MarketTrade, Side
+from tengine.core.events import (
+    AccountId,
+    InstrumentId,
+    MarketQuote,
+    MarketTrade,
+    OrderId,
+    OrderStatus,
+    OrderType,
+    Side,
+    TimeInForce,
+)
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.core.volume import InstrumentVolumeSpec
+from tengine.engine.book import OrderBook
 from tengine.engine.fees import PerLotFees
+from tengine.engine.fills import QuoteDrivenFillModel
+from tengine.engine.matching import PriceTimeMatcher
+from tengine.engine.slippage import NoSlippage
+from tengine.oms.order import Order
 from tengine.risk.margin import initial_requirement
 from tengine.risk.policy import RiskPolicy
 from tengine.runtime.feeds import standard_lot_events
@@ -102,6 +117,65 @@ async def test_feed_boundary_normalizes_quote_and_trade_sizes_to_lots(
     assert normalized[0].ask_size == Quantity.parse("0.01")
     assert isinstance(normalized[1], MarketTrade)
     assert normalized[1].size == Quantity.parse("0.01")
+
+    # External quote matching consumes the normalized lot amount.
+    external_book = OrderBook(instrument)
+    external_book.add(
+        Order(
+            account_id=AccountId("external-test"),
+            order_id=OrderId("external-order"),
+            instrument_id=instrument,
+            side=Side.BUY,
+            order_type=OrderType.MARKET,
+            quantity=Quantity.parse("0.01"),
+            time_in_force=TimeInForce.DAY,
+            arrival=1,
+            status=OrderStatus.PENDING,
+            triggered=True,
+        )
+    )
+    external_result = QuoteDrivenFillModel(slippage=NoSlippage()).on_market_event(
+        normalized[0], external_book
+    )
+    assert [fill.quantity for fill in external_result.fills] == [
+        Quantity.parse("0.01")
+    ]
+
+    # Internal user-to-user matching uses the same standard-lot quantity unchanged.
+    internal_book = OrderBook(instrument)
+    internal_book.add(
+        Order(
+            account_id=AccountId("maker"),
+            order_id=OrderId("maker-order"),
+            instrument_id=instrument,
+            side=Side.SELL,
+            order_type=OrderType.LIMIT,
+            quantity=Quantity.parse("0.01"),
+            time_in_force=TimeInForce.DAY,
+            arrival=1,
+            limit_price=Price.parse("100"),
+            status=OrderStatus.PENDING,
+            triggered=True,
+        )
+    )
+    taker = Order(
+        account_id=AccountId("taker"),
+        order_id=OrderId("taker-order"),
+        instrument_id=instrument,
+        side=Side.BUY,
+        order_type=OrderType.MARKET,
+        quantity=Quantity.parse("0.01"),
+        time_in_force=TimeInForce.DAY,
+        arrival=2,
+        status=OrderStatus.PENDING,
+        triggered=True,
+    )
+    internal_trades = PriceTimeMatcher().on_arrival(
+        taker, internal_book, reference=Price.parse("100")
+    )
+    assert [trade.quantity for trade in internal_trades] == [
+        Quantity.parse("0.01")
+    ]
 
 
 @pytest.mark.parametrize("contract_size", [1, 100, 1000])
