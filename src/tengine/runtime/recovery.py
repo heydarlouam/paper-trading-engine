@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tengine.core.events import AccountId, Event, InstrumentId
+from tengine.core.events import InstrumentId
 from tengine.core.journal import EventJournal
 from tengine.engine.fees import FeeModel
 from tengine.engine.state import EngineState

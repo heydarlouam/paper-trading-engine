@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Final, Protocol, runtime_checkable
 
 from tengine.core.events import Side
-from tengine.core.fixed import Money, Price, Quantity, Rounding, SCALE_FACTOR
+from tengine.core.fixed import SCALE_FACTOR, Money, Price, Quantity, Rounding
 
 __all__ = ["BasisPointFees", "FeeModel", "PerLotFees", "PerUnitFees", "ZeroFees"]
 

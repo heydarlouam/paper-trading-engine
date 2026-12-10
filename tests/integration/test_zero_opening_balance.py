@@ -27,28 +27,27 @@ async def test_new_account_starts_with_zero_usd_and_no_funding_posting(
         margin_watch=False,
     )
     app = create_app(settings)
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://testserver"
-        ) as client:
-            registered = await client.post(
-                "/auth/register",
-                json={"email": "unfunded@example.com", "password": "correct horse battery"},
-            )
-            assert registered.status_code == 201
-            headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
-            accounts = (await client.get("/accounts", headers=headers)).json()
-            assert len(accounts) == 1
-            account_id = accounts[0]["id"]
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        registered = await client.post(
+            "/auth/register",
+            json={"email": "unfunded@example.com", "password": "correct horse battery"},
+        )
+        assert registered.status_code == 201
+        headers = {"Authorization": f"Bearer {registered.json()['access_token']}"}
+        accounts = (await client.get("/accounts", headers=headers)).json()
+        assert len(accounts) == 1
+        account_id = accounts[0]["id"]
 
-            balances = (
-                await client.get(f"/accounts/{account_id}/balances", headers=headers)
-            ).json()
-            assert balances["cash"] == "0"
-            assert balances["opening_balance"] == "0"
-            assert balances["equity"] == "0"
+        balances = (
+            await client.get(f"/accounts/{account_id}/balances", headers=headers)
+        ).json()
+        assert balances["cash"] == "0"
+        assert balances["opening_balance"] == "0"
+        assert balances["equity"] == "0"
 
-            ledger = (
-                await client.get(f"/accounts/{account_id}/ledger", headers=headers)
-            ).json()
-            assert ledger == []
+        ledger = (
+            await client.get(f"/accounts/{account_id}/ledger", headers=headers)
+        ).json()
+        assert ledger == []

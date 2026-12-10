@@ -38,7 +38,11 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.staleness import StalenessTracker
 from tengine.marketdata.store import MarketDataStore
-from tengine.persistence.bootstrap import load_instrument_multipliers, load_margin_accounts, seed_instruments
+from tengine.persistence.bootstrap import (
+    load_instrument_multipliers,
+    load_margin_accounts,
+    seed_instruments,
+)
 from tengine.persistence.session import (
     create_all,
     create_engine,

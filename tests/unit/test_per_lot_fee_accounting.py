@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from tengine.core.events import MarketQuote, OrderFilled, OrderId, OrderSubmitted, OrderType, Side, TimeInForce
+from tengine.core.events import (
+    MarketQuote,
+    OrderFilled,
+    OrderId,
+    OrderSubmitted,
+    OrderType,
+    Side,
+    TimeInForce,
+)
 from tengine.core.fixed import Money, Price, Quantity
 from tengine.engine.fees import PerLotFees
 from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+
 from tests.support import AAPL, ALICE, deposit
 
 
