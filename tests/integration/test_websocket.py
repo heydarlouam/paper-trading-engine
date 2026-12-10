@@ -100,14 +100,16 @@ class TestAuthentication:
                     "UPDATE users SET is_active = 0 WHERE id = ?", (user_id,)
                 )
                 connection.commit()
-            with pytest.raises(WebSocketDisconnect):
-                with client.websocket_connect(f"/ws?token={token}") as socket:
-                    socket.receive_json()
+            with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+                f"/ws?token={token}"
+            ) as socket:
+                socket.receive_json()
 
     def test_an_open_socket_is_closed_after_suspension(
         self, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from starlette.websockets import WebSocketDisconnect
+
         from tengine.api import ws as websocket_module
 
         monkeypatch.setattr(websocket_module, "_AUTH_RECHECK_INTERVAL_SECONDS", 0.05)

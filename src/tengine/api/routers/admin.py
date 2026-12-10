@@ -430,7 +430,7 @@ async def request_deposit(
     session.add(row)
     try:
         await session.flush()
-    except IntegrityError:
+    except IntegrityError as error:
         await session.rollback()
         existing = await session.get(models.DepositRequest, request_id)
         if (
