@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from tengine.api.config import Settings
-from tengine.api.routers import auth, market, options, orders, portfolio, risk
+from tengine.api.routers import admin, auth, market, options, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
 from tengine.core.clock import LiveClock
@@ -229,6 +229,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     app.include_router(auth.router)
+    app.include_router(admin.router)
     app.include_router(orders.router)
     app.include_router(portfolio.router)
     app.include_router(market.router)

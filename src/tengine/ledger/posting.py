@@ -43,13 +43,13 @@ broken as one that fails by a million.
 
 from __future__ import annotations
 
-from tengine.core.events import FillId, FundsDeposited, OrderFilled
+from tengine.core.events import AdminBalanceAdjusted, FillId, FinancialDirection, FundsDeposited, OrderFilled
 from tengine.core.fixed import Money
 from tengine.ledger.accounts import LedgerAccount
 from tengine.ledger.entries import Entry, Transaction, fill_idempotency_key
 from tengine.portfolio.positions import PositionChange
 
-__all__ = ["post_deposit", "post_fill"]
+__all__ = ["post_admin_adjustment", "post_deposit", "post_fill"]
 
 _ZERO: Money = Money(0)
 
@@ -136,6 +136,28 @@ def _opening_entries(change: PositionChange) -> list[Entry]:
             LedgerAccount.CASH, change.opened_cost
         )
     return _debit(LedgerAccount.CASH, change.opened_cost) + _credit(exposure, change.opened_cost)
+
+
+def post_admin_adjustment(event: AdminBalanceAdjusted) -> Transaction:
+    """Post an administrator credit/debit as a balanced equity movement."""
+    if event.direction is FinancialDirection.CREDIT:
+        entries = (
+            Entry.debit_of(LedgerAccount.CASH, event.amount),
+            Entry.credit_of(LedgerAccount.ADMIN_ADJUSTMENTS, event.amount),
+        )
+    else:
+        entries = (
+            Entry.debit_of(LedgerAccount.ADMIN_ADJUSTMENTS, event.amount),
+            Entry.credit_of(LedgerAccount.CASH, event.amount),
+        )
+    return Transaction(
+        txn_id=event.adjustment_id,
+        account_id=event.account_id,
+        idempotency_key=f"admin-adjustment:{event.idempotency_key}",
+        ts_ns=event.ts_ns,
+        memo=f"admin {event.direction.value.lower()} {event.amount}: {event.reason}",
+        entries=entries,
+    )
 
 
 def post_deposit(event: FundsDeposited) -> Transaction:

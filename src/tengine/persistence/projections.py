@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.core.events import (
     AccountId,
+    AdminBalanceAdjusted,
     Event,
     OrderAccepted,
     OrderCanceled,
@@ -71,6 +72,10 @@ class ProjectionWriter:
 
     async def write(self, batch: ProjectionBatch, books: Bookkeeper) -> None:
         touched: set[AccountId] = set()
+
+        if isinstance(batch.source, AdminBalanceAdjusted):
+            await self._insert_admin_adjustment(batch.source)
+            touched.add(batch.source.account_id)
 
         if isinstance(batch.source, OrderSubmitted):
             rejected = any(
@@ -168,6 +173,32 @@ class ProjectionWriter:
             return
         order.status = status
         order.updated_at_ns = ts_ns
+
+    async def _insert_admin_adjustment(self, event: AdminBalanceAdjusted) -> None:
+        existing = await self._session.get(models.AdminAdjustment, event.adjustment_id)
+        if existing is not None:
+            if (
+                existing.account_id != str(event.account_id)
+                or existing.actor_user_id != event.actor_user_id
+                or existing.direction != event.direction.value
+                or existing.amount != event.amount
+                or existing.reason != event.reason
+                or existing.idempotency_key != event.idempotency_key
+            ):
+                raise ValueError("idempotency key reused with different adjustment data")
+            return
+        self._session.add(
+            models.AdminAdjustment(
+                id=event.adjustment_id,
+                account_id=str(event.account_id),
+                actor_user_id=event.actor_user_id,
+                direction=event.direction.value,
+                amount=event.amount,
+                reason=event.reason,
+                idempotency_key=event.idempotency_key,
+                created_at_ns=event.ts_ns,
+            )
+        )
 
     # ---- ledger -------------------------------------------------------------
 

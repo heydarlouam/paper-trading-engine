@@ -39,9 +39,11 @@ from tengine.core.fixed import Fixed, Money, Price, Quantity
 
 __all__ = [
     "AccountId",
+    "AdminBalanceAdjusted",
     "Event",
     "FillId",
     "FundsDeposited",
+    "FinancialDirection",
     "InstrumentId",
     "JsonValue",
     "MarginStatusChanged",
@@ -424,6 +426,33 @@ class MarginStatusChanged(Event):
 # --------------------------------------------------------------------------------------
 # Funding
 # --------------------------------------------------------------------------------------
+
+
+class FinancialDirection(Enum):
+    CREDIT = "CREDIT"
+    DEBIT = "DEBIT"
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AdminBalanceAdjusted(Event):
+    """Auditable administrator credit/debit command."""
+    EVENT_TYPE: ClassVar[str] = "funds.admin_adjusted"
+    adjustment_id: str
+    idempotency_key: str
+    account_id: AccountId
+    actor_user_id: str
+    direction: FinancialDirection
+    amount: Money
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.amount.is_positive:
+            raise ValueError("admin adjustment amount must be positive")
+        if not self.idempotency_key or len(self.idempotency_key) > 96:
+            raise ValueError("idempotency_key must contain 1 to 96 characters")
+        if not self.reason.strip() or len(self.reason) > 500:
+            raise ValueError("reason must contain 1 to 500 characters")
 
 
 @register_event

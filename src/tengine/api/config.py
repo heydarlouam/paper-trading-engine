@@ -75,6 +75,11 @@ class Settings:
     quotes_require_admin: bool = field(
         default_factory=lambda: _env("QUOTES_REQUIRE_ADMIN", "0") == "1"
     )
+    """Whether hand-injected quotes are admin-only.
+
+    Off by default so the local demo is usable by anyone who registers. On a shared
+    deployment it should be on: an injected quote moves the market for every account,
+    so it lets one user fill another user's resting orders."""
 
     internal_matching: bool = field(default_factory=lambda: _env("INTERNAL_MATCHING", "0") == "1")
     """Whether orders from different demo accounts may execute against each other.
@@ -82,11 +87,6 @@ class Settings:
     Disabled by default: every account executes against the configured outside-market
     liquidity source. Enable explicitly only when peer-to-peer paper matching is desired.
     """
-    """Whether hand-injected quotes are admin-only.
-
-    Off by default so the local demo is usable by anyone who registers. On a shared
-    deployment it should be on: an injected quote moves the market for every account,
-    so it lets one user fill another user's resting orders."""
 
     feed: str = field(default_factory=lambda: _env("FEED", "none").lower())
     """Which market data source to run: ``none``, ``synthetic``, ``binance``, ``alpaca``.

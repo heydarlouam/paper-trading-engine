@@ -58,6 +58,7 @@ from tengine.persistence.types import MoneyColumn, PriceColumn, QuantityColumn
 
 __all__ = [
     "Account",
+    "AdminAdjustment",
     "AccountScoped",
     "Balance",
     "Base",
@@ -289,6 +290,26 @@ class LedgerEntry(AccountScoped, Base):
             "account_type IN (" + ", ".join(f"'{name}'" for name in _LEDGER_ACCOUNTS) + ")",
             name="ck_ledger_account_type",
         ),
+    )
+
+
+class AdminAdjustment(AccountScoped, Base):
+    """Immutable audit projection of an administrator cash adjustment."""
+    __tablename__ = "admin_adjustments"
+    id: Mapped[str] = mapped_column(_ID, primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False, unique=True)
+    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    account: Mapped[Account] = relationship(lazy="raise")
+    actor: Mapped[User] = relationship(lazy="raise")
+    __table_args__ = (
+        Index("ix_admin_adjustments_account_created", "account_id", "created_at_ns"),
+        CheckConstraint("direction IN ('CREDIT', 'DEBIT')", name="ck_admin_adjustment_direction"),
+        CheckConstraint("amount > 0", name="ck_admin_adjustment_amount_positive"),
     )
 
 

@@ -24,6 +24,7 @@ from collections.abc import Iterable, Mapping
 from tengine.core.events import (
     AccountId,
     Event,
+    AdminBalanceAdjusted,
     FundsDeposited,
     InstrumentId,
     OrderFilled,
@@ -31,7 +32,7 @@ from tengine.core.events import (
 from tengine.core.fixed import Money
 from tengine.ledger.accounts import LedgerAccount
 from tengine.ledger.entries import Transaction, fill_idempotency_key
-from tengine.ledger.posting import post_deposit, post_fill
+from tengine.ledger.posting import post_admin_adjustment, post_deposit, post_fill
 from tengine.ledger.state import LedgerState
 from tengine.portfolio.state import Marks, PortfolioState
 
@@ -59,6 +60,11 @@ class Bookkeeper:
             return self._on_fill(event)
         if isinstance(event, FundsDeposited):
             return self._post(post_deposit(event))
+        if isinstance(event, AdminBalanceAdjusted):
+            key = f"admin-adjustment:{event.idempotency_key}"
+            if self.ledger.was_posted(key):
+                return []
+            return self._post(post_admin_adjustment(event))
         return []
 
     def apply_all(self, events: Iterable[Event]) -> list[Transaction]:
