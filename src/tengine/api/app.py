@@ -34,6 +34,7 @@ from tengine.core.bus import InProcessBus
 from tengine.core.clock import LiveClock
 from tengine.core.journal import EventJournal
 from tengine.engine.fees import PerLotFees
+from tengine.engine.matching import NoCrossing, PriceTimeMatcher
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.staleness import StalenessTracker
@@ -78,7 +79,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             multipliers = await load_instrument_multipliers(session)
 
         journal = EventJournal(config.journal_path)
-        engine = EngineState(fee_model=PerLotFees())
+        engine = EngineState(
+            fee_model=PerLotFees(),
+            matcher=PriceTimeMatcher() if config.internal_matching else NoCrossing(),
+        )
         books = Bookkeeper(multipliers)
 
         report = recover(engine=engine, books=books, journal=journal)

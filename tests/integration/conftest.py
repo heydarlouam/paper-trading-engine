@@ -41,6 +41,8 @@ def settings(tmp_path: Path) -> Settings:
         seed_deposit="100000",
         feed="none",
         quotes_require_admin=False,
+        # Matching API tests explicitly exercise the opt-in peer liquidity mode.
+        internal_matching=True,
         # The heartbeat is driven by hand in the tests that need it: a background task
         # deciding to liquidate mid-assertion is the nondeterminism the design avoids.
         margin_watch=False,

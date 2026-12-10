@@ -26,6 +26,14 @@ book that is empty most of the time.
 
 ### Two liquidity sources, composed, not substituted
 
+The engine supports two independent liquidity sources. The internal book can cross an
+arriving order against other users' resting orders at their price, with no slippage;
+whatever remains can be filled from the **outside market** by `QuoteDrivenFillModel`.
+
+The API deployment selects the matcher explicitly. `TENGINE_INTERNAL_MATCHING` defaults
+to `0`, so a shared demo executes against outside-market liquidity and does not depend on
+other demo users being online. Set it to `1` to opt into peer-to-peer matching.
+
 An arriving order crosses the **internal book** first — other users' resting orders, at
 their price, with no slippage. Whatever it cannot get there stays working and is filled
 from the **outside market** by `QuoteDrivenFillModel` exactly as in Phase 1.

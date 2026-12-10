@@ -75,6 +75,15 @@ class Settings:
     quotes_require_admin: bool = field(
         default_factory=lambda: _env("QUOTES_REQUIRE_ADMIN", "0") == "1"
     )
+
+    internal_matching: bool = field(
+        default_factory=lambda: _env("INTERNAL_MATCHING", "0") == "1"
+    )
+    """Whether orders from different demo accounts may execute against each other.
+
+    Disabled by default: every account executes against the configured outside-market
+    liquidity source. Enable explicitly only when peer-to-peer paper matching is desired.
+    """
     """Whether hand-injected quotes are admin-only.
 
     Off by default so the local demo is usable by anyone who registers. On a shared

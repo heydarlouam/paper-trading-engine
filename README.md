@@ -124,9 +124,11 @@ uv run python -m tests.golden.regenerate
 
 ## Users trade with each other, and the maker sets the price
 
-Phase 7 adds a real limit order book: an arriving order is matched against other
-accounts' resting orders in strict price-then-arrival order, before anything touches the
-outside market. It **composes with** the quote-driven model rather than replacing it —
+Phase 7 adds an optional real limit order book: when `TENGINE_INTERNAL_MATCHING=1`, an
+arriving order is matched against other accounts' resting orders in strict price-then-arrival
+order, before anything touches the outside market. It **composes with** the quote-driven
+model rather than replacing it. This option is **disabled by default**, so a shared demo
+uses outside-market liquidity and users do not depend on other users being online —
 whatever the book cannot fill stays working and is filled from the quote stream exactly
 as before. The evidence that it is genuinely additive is that every pre-existing golden
 fixture is byte-identical after the change.
@@ -239,7 +241,8 @@ straight to `Price.parse`, and an architecture test fails the build if anything 
 `marketdata` calls `json.loads` without it. Reasoning in
 [ADR-0011](docs/decisions/ADR-0011-live-market-data.md).
 
-Set `TENGINE_FEED` to `none`, `synthetic`, `binance`, or `alpaca`. Binance needs no
+Set `TENGINE_INTERNAL_MATCHING=1` only when peer-to-peer paper matching is wanted; it
+is off by default. Set `TENGINE_FEED` to `none`, `synthetic`, `binance`, or `alpaca`. Binance needs no
 credentials and runs 24/7, which makes it the one to develop against from any timezone.
 
 ## Risk is a pure function of a snapshot
