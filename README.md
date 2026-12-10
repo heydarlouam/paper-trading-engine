@@ -306,8 +306,26 @@ Personal portfolio project.
 
 The active instrument universe is BTCUSD, ETHUSD, UKOIL, USOIL, US30, XAGUSD,
 and XAUUSD. Every instrument accepts lot sizes from 0.01 through 1.00 inclusive,
-in exact 0.01 increments. The instrument-specific contract size is applied as the
-notional multiplier; user-entered order quantities remain lots.
+in exact 0.01 increments. API order quantities, internal matching quantities, fills,
+portfolio positions, and margin inputs are all standard lots.
+
+| Instrument | Underlying units per standard lot |
+|---|---:|
+| BTCUSD | 1 |
+| ETHUSD | 1 |
+| UKOIL | 1,000 |
+| US30 | 1 |
+| USOIL | 1,000 |
+| XAGUSD | 100 |
+| XAUUSD | 100 |
+
+Provider quote and trade sizes arrive in underlying market units. The runtime feed
+boundary converts them to standard lots using the active instrument contract_size,
+rounding down so displayed liquidity is never overstated. The normalized event is what
+the engine, journal, and market-data store receive; replay preserves it verbatim and
+must not convert it again. Manually injected POST /market/quote sizes are already
+standard lots. The contract size is applied exactly once when calculating notional,
+position value, PnL, and margin; it is not applied to order/fill quantities or matching.
 
 Commission is USD 40 per full lot per executed side (USD 0.40 per 0.01 lot).
 Opening and closing fills are charged independently. The linear fixed-point fee
