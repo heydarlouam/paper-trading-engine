@@ -1,0 +1,117 @@
+"""PostgreSQL RLS tests use a restricted application role, not the table owner."""
+from __future__ import annotations
+
+import os
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import delete, text
+from sqlalchemy.exc import DBAPIError
+
+from tengine.core.events import AccountId
+from tengine.persistence.models import Account, User
+from tengine.persistence.session import create_engine, create_session_factory
+from tengine.tenancy.context import TenantContext
+from tengine.tenancy.scoping import bind_tenant, mark_unscoped
+
+
+@pytest.mark.asyncio
+async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
+    url = os.environ.get("TENGINE_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("TENGINE_TEST_POSTGRES_URL is not configured")
+
+    engine = create_engine(url)
+    factory = create_session_factory(engine)
+    suffix = uuid4().hex
+    user_a, user_b = f"user-{suffix}-a", f"user-{suffix}-b"
+    account_a, account_b = f"account-{suffix}-a", f"account-{suffix}-b"
+
+    try:
+        async with factory() as session:
+            mark_unscoped(session)
+            session.add_all(
+                [
+                    User(
+                        id=user_a,
+                        email=f"{user_a}@example.test",
+                        password_hash="not-a-real-hash",
+                        is_admin=False,
+                        created_at_ns=1,
+                    ),
+                    User(
+                        id=user_b,
+                        email=f"{user_b}@example.test",
+                        password_hash="not-a-real-hash",
+                        is_admin=False,
+                        created_at_ns=1,
+                    ),
+                    Account(
+                        id=account_a,
+                        user_id=user_a,
+                        name="Default",
+                        base_currency="USD",
+                        mode="MARGIN",
+                        created_at_ns=1,
+                    ),
+                    Account(
+                        id=account_b,
+                        user_id=user_b,
+                        name="Default",
+                        base_currency="USD",
+                        mode="MARGIN",
+                        created_at_ns=1,
+                    ),
+                ]
+            )
+            await session.commit()
+
+        async with factory() as session:
+            bind_tenant(
+                session,
+                TenantContext(
+                    user_id=user_a,
+                    account_ids=frozenset({AccountId(account_a)}),
+                    unrestricted=False,
+                ),
+            )
+            visible_accounts = (
+                await session.execute(text("SELECT id FROM accounts ORDER BY id"))
+            ).scalars().all()
+            visible_users = (
+                await session.execute(text("SELECT id FROM users ORDER BY id"))
+            ).scalars().all()
+            assert visible_accounts == [account_a]
+            assert visible_users == [user_a]
+
+        async with factory() as session:
+            bind_tenant(
+                session,
+                TenantContext(
+                    user_id=user_a,
+                    account_ids=frozenset({AccountId(account_a)}),
+                    unrestricted=False,
+                ),
+            )
+            session.add(
+                Account(
+                    id=f"unauthorized-{suffix}",
+                    user_id=user_b,
+                    name="Unauthorized",
+                    base_currency="USD",
+                    mode="MARGIN",
+                    created_at_ns=2,
+                )
+            )
+            with pytest.raises(DBAPIError):
+                await session.commit()
+            await session.rollback()
+    finally:
+        async with factory() as session:
+            mark_unscoped(session)
+            await session.execute(
+                delete(Account).where(Account.id.in_([account_a, account_b, f"unauthorized-{suffix}"]))
+            )
+            await session.execute(delete(User).where(User.id.in_([user_a, user_b])))
+            await session.commit()
+        await engine.dispose()

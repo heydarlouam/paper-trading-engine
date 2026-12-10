@@ -19,6 +19,22 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    env:
+      TENGINE_TEST_POSTGRES_URL: postgresql+asyncpg://tengine_app:app_password@localhost:5432/tengine
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: tengine
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d tengine"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +54,46 @@ jobs:
 
       - name: Type check
         run: uv run mypy
+
+      - name: Prepare PostgreSQL RLS test database
+        run: |
+          uv run python - <<'PY'
+          import asyncio
+          import asyncpg
+
+          async def main() -> None:
+              connection = await asyncpg.connect(
+                  "postgresql://postgres:postgres@localhost:5432/tengine"
+              )
+              await connection.execute(
+                  "CREATE ROLE tengine_app LOGIN PASSWORD 'app_password' "
+                  "NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS"
+              )
+              await connection.close()
+
+          asyncio.run(main())
+          PY
+          TENGINE_MIGRATION_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/tengine uv run alembic upgrade head
+          uv run python - <<'PY'
+          import asyncio
+          import asyncpg
+
+          async def main() -> None:
+              connection = await asyncpg.connect(
+                  "postgresql://postgres:postgres@localhost:5432/tengine"
+              )
+              await connection.execute("GRANT CONNECT ON DATABASE tengine TO tengine_app")
+              await connection.execute("GRANT USAGE ON SCHEMA public TO tengine_app")
+              await connection.execute(
+                  "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO tengine_app"
+              )
+              await connection.execute(
+                  "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO tengine_app"
+              )
+              await connection.close()
+
+          asyncio.run(main())
+          PY
 
       - name: Test
         run: uv run pytest -q
