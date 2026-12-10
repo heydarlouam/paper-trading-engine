@@ -14,6 +14,8 @@ from tengine.api.schemas import (
     AdminAdjustmentIn,
     AdminAdjustmentOut,
     AdminAdjustmentRecordOut,
+    DepositRequestIn,
+    DepositRequestOut,
     WithdrawalRequestIn,
     WithdrawalDecisionIn,
     WithdrawalRequestOut,
@@ -21,7 +23,7 @@ from tengine.api.schemas import (
     UserStatusEventOut,
 )
 from tengine.core.clock import LiveClock
-from tengine.core.events import AccountId, AdminBalanceAdjusted, FinancialDirection, FundsWithdrawn
+from tengine.core.events import AccountId, AdminBalanceAdjusted, FinancialDirection, FundsDeposited, FundsWithdrawn
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence import models
 from tengine.runtime.runner import EngineRunner
@@ -357,3 +359,151 @@ async def change_user_status(
         actor_user_id=user.id, reason=body.reason, idempotency_key=idempotency_key,
         created_at_ns=now,
     )
+
+
+
+def _deposit_out(row: models.DepositRequest) -> DepositRequestOut:
+    return DepositRequestOut(
+        request_id=row.id, account_id=row.account_id, requester_user_id=row.requester_user_id,
+        amount=str(row.amount), reason=row.reason, status=row.status,
+        decision_reason=row.decision_reason, decision_by=row.decision_by,
+        idempotency_key=row.idempotency_key, created_at_ns=row.created_at_ns,
+        updated_at_ns=row.updated_at_ns,
+    )
+
+
+@router.post("/accounts/{account_id}/deposits", response_model=DepositRequestOut,
+             status_code=status.HTTP_201_CREATED)
+async def request_deposit(
+    account_id: str,
+    body: DepositRequestIn,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=96),
+    user: models.User = Depends(get_current_user),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> DepositRequestOut:
+    if not tenant.owns(AccountId(account_id)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+    key = sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
+    request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:deposit:{user.id}:{idempotency_key}"))
+    existing = await session.get(models.DepositRequest, request_id)
+    if existing is not None:
+        if (existing.account_id != account_id or existing.amount != body.parsed_amount()
+                or existing.reason != body.reason or existing.idempotency_key != key):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="Idempotency-Key was already used for a different request")
+        return _deposit_out(existing)
+    now = LiveClock().now_ns()
+    row = models.DepositRequest(
+        id=request_id, account_id=account_id, requester_user_id=user.id,
+        amount=body.parsed_amount(), reason=body.reason, status="PENDING",
+        idempotency_key=key, created_at_ns=now, updated_at_ns=now,
+    )
+    session.add(row)
+    await session.flush()
+    return _deposit_out(row)
+
+
+@router.get("/accounts/{account_id}/deposits", response_model=list[DepositRequestOut])
+async def list_my_deposits(
+    account_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> list[DepositRequestOut]:
+    if not tenant.owns(AccountId(account_id)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+    rows = (await session.execute(
+        select(models.DepositRequest).where(models.DepositRequest.account_id == account_id)
+        .order_by(models.DepositRequest.created_at_ns.desc()).limit(limit)
+    )).scalars().all()
+    return [_deposit_out(row) for row in rows]
+
+
+@router.get("/deposits", response_model=list[DepositRequestOut])
+async def list_deposits_for_admin(
+    request_status: str | None = Query(default=None, alias="status",
+        pattern="^(PENDING|PROCESSING|APPROVED|REJECTED)$"),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[DepositRequestOut]:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    mark_unscoped(session)
+    statement = select(models.DepositRequest).order_by(
+        models.DepositRequest.created_at_ns.desc()).limit(limit)
+    if request_status is not None:
+        statement = statement.where(models.DepositRequest.status == request_status)
+    rows = (await session.execute(statement)).scalars().all()
+    return [_deposit_out(row) for row in rows]
+
+
+@router.post("/deposits/{request_id}/approve", response_model=DepositRequestOut)
+async def approve_deposit(
+    request_id: str,
+    body: WithdrawalDecisionIn,
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> DepositRequestOut:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    mark_unscoped(session)
+    row = (await session.execute(
+        select(models.DepositRequest).where(models.DepositRequest.id == request_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown deposit request")
+    if row.status == "APPROVED":
+        return _deposit_out(row)
+    if row.status == "REJECTED":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="deposit was rejected")
+    if row.status == "PENDING":
+        row.status = "PROCESSING"
+        row.decision_by = user.id
+        row.decision_reason = body.reason
+        row.updated_at_ns = LiveClock().now_ns()
+        await session.commit()
+    elif row.status == "PROCESSING" and row.decision_by != user.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="deposit is being processed by another administrator")
+    event = FundsDeposited(
+        ts_ns=LiveClock().now_ns(), account_id=AccountId(row.account_id),
+        amount=row.amount, reference=f"approved deposit request {row.id}",
+        request_id=row.id, actor_user_id=row.decision_by or user.id,
+        approval_reason=row.decision_reason or body.reason,
+    )
+    await runner.submit(event)
+    await session.refresh(row)
+    return _deposit_out(row)
+
+
+@router.post("/deposits/{request_id}/reject", response_model=DepositRequestOut)
+async def reject_deposit(
+    request_id: str,
+    body: WithdrawalDecisionIn,
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> DepositRequestOut:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    mark_unscoped(session)
+    row = (await session.execute(
+        select(models.DepositRequest).where(models.DepositRequest.id == request_id)
+        .with_for_update()
+    )).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown deposit request")
+    if row.status == "REJECTED":
+        return _deposit_out(row)
+    if row.status != "PENDING":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail=f"cannot reject a {row.status.lower()} deposit")
+    row.status = "REJECTED"
+    row.decision_by = user.id
+    row.decision_reason = body.reason
+    row.updated_at_ns = LiveClock().now_ns()
+    await session.flush()
+    return _deposit_out(row)

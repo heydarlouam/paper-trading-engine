@@ -25,7 +25,7 @@ superuser credentials.
 ## Tenant enforcement
 
 PostgreSQL row-level security is enabled and forced for users, accounts, orders, fills,
-positions, balances, ledger_entries, and admin_adjustments, withdrawal_requests, and user_status_events. The application sets
+positions, balances, ledger_entries, and admin_adjustments, withdrawal_requests, deposit_requests, and user_status_events. The application sets
 transaction-local tenant context from TenantContext on ORM execution and before flush.
 Internal projection/recovery sessions explicitly use the unscoped context; request
 sessions are bound to a tenant before accessing account-scoped data.
