@@ -11,7 +11,7 @@ from sqlalchemy.exc import DBAPIError
 
 from tengine.core.events import AccountId
 from tengine.core.fixed import Money
-from tengine.persistence.models import Account, DepositRequest, User, WithdrawalRequest
+from tengine.persistence.models import Account, DepositRequest, LedgerEntry, User, WithdrawalRequest
 from tengine.persistence.session import (
     acquire_postgres_writer_lock,
     create_engine,
@@ -93,6 +93,17 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                         decision_reason=None, decision_by=None, idempotency_key="deposit-b",
                         created_at_ns=1, updated_at_ns=1,
                     ),
+                    LedgerEntry(
+                        id=f"txn-deposit-{account_a}-1234567890123456789#0",
+                        txn_id=f"txn-deposit-{account_a}-1234567890123456789",
+                        account_id=account_a,
+                        account_type="CASH",
+                        currency="USD",
+                        debit=Money.parse("1"),
+                        credit=Money.zero(),
+                        idempotency_key="postgres-long-ledger-id",
+                        created_at_ns=1,
+                    ),
                 ]
             )
             await session.commit()
@@ -114,6 +125,10 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
             )
             assert visible_accounts == [account_a]
             assert visible_users == [user_a]
+            long_txn_ids = (
+                await session.execute(text("SELECT txn_id FROM ledger_entries"))
+            ).scalars().all()
+            assert long_txn_ids == [f"txn-deposit-{account_a}-1234567890123456789"]
             assert (
                 await session.execute(text("SELECT account_id FROM withdrawal_requests"))
             ).scalars().all() == [account_a]
@@ -146,6 +161,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
     finally:
         async with factory() as session:
             mark_unscoped(session)
+            await session.execute(delete(LedgerEntry).where(LedgerEntry.account_id == account_a))
             await session.execute(delete(WithdrawalRequest).where(WithdrawalRequest.account_id.in_([account_a, account_b])))
             await session.execute(delete(DepositRequest).where(DepositRequest.account_id.in_([account_a, account_b])))
             await session.execute(

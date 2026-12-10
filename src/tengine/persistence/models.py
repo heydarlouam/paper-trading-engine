@@ -286,8 +286,8 @@ class LedgerEntry(AccountScoped, Base):
 
     __tablename__ = "ledger_entries"
 
-    id: Mapped[str] = mapped_column(_ID, primary_key=True)
-    txn_id: Mapped[str] = mapped_column(_ID, nullable=False, index=True)
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    txn_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
 
     account_type: Mapped[str] = mapped_column(String(32), nullable=False)
