@@ -11,6 +11,12 @@ Two stores, doing genuinely different jobs, which is the whole reason there are 
 Neither is a server. Both are a file, which is what makes the whole deployment two files
 on a volume (ADR-0001).
 
+Volume units
+------------
+Quote bid/ask sizes and trade sizes are stored in standard lots. The runtime feed
+normalizes provider underlying-unit sizes before the pump records them, so a market
+history read is already in the same unit as orders, fills, and replay.
+
 Money stays exact here too
 --------------------------
 Prices are stored as ``BIGINT`` -- the scale-9 raw integer -- not as ``DOUBLE``. DuckDB

@@ -191,7 +191,11 @@ def event_class_for(event_type: str) -> type[Event]:
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MarketQuote(Event):
-    """Top-of-book bid/ask. Market orders fill against these, never against last price."""
+    """Top-of-book bid/ask with displayed sizes in standard lots.
+
+    Provider sizes in underlying units are normalized before this event reaches the
+    engine. Market orders fill against these quotes, never against the last price.
+    """
 
     EVENT_TYPE: ClassVar[str] = "market.quote"
 
@@ -205,7 +209,11 @@ class MarketQuote(Event):
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MarketTrade(Event):
-    """A print that actually happened. Limit fills require the market to trade through."""
+    """A trade print whose size is expressed in standard lots.
+
+    Provider underlying-unit quantities are normalized before this event reaches the
+    engine. Limit fills require the market to trade through the print price.
+    """
 
     EVENT_TYPE: ClassVar[str] = "market.trade"
 

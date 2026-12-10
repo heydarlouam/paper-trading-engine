@@ -1,9 +1,9 @@
 """The one internal market-data schema.
 
-Every provider -- synthetic, replayed, Alpaca, Binance, Finnhub -- is normalised into
-these types by its adapter. The engine never sees a vendor payload, so adding a venue
-in Phase 5 cannot reach into the fill logic, and a vendor changing its JSON breaks
-exactly one file.
+Every provider -- synthetic, Alpaca, Binance, or another venue -- is decoded by its
+adapter and then passed through the runtime feed boundary. That boundary converts
+provider underlying-unit sizes into standard lots. The engine never sees a vendor
+payload or provider-specific size convention.
 
 ``MarketQuote`` and ``MarketTrade`` live in ``tengine.core.events`` rather than here,
 because they are *events*: they flow through the journal, get sequence numbers, and are
