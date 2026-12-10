@@ -3,6 +3,7 @@
 Revision ID: a17c9e6d2b40
 Revises: 9a31d7c4e6f2
 """
+
 from collections.abc import Sequence
 
 from alembic import op

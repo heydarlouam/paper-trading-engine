@@ -115,6 +115,7 @@ async def verify_schema(engine: AsyncEngine) -> None:
             f"expected {_POSTGRES_SCHEMA_REVISION!r}. Run alembic upgrade head."
         )
 
+
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """Session factory. ``expire_on_commit=False`` so objects stay usable after commit.
 

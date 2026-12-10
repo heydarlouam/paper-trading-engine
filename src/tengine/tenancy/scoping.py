@@ -117,8 +117,10 @@ def _set_postgres_rls_context(session: Session) -> None:
     elif isinstance(tenant, TenantContext):
         unrestricted = tenant.unrestricted
         user_id = tenant.user_id
-        account_ids = "" if unrestricted else ",".join(
-            sorted(str(account_id) for account_id in tenant.account_ids)
+        account_ids = (
+            ""
+            if unrestricted
+            else ",".join(sorted(str(account_id) for account_id in tenant.account_ids))
         )
     else:  # pragma: no cover - defensive
         raise TenantScopeMissing
@@ -139,9 +141,7 @@ def _set_postgres_rls_context(session: Session) -> None:
 
 
 @event.listens_for(Session, "before_flush")
-def _apply_rls_before_flush(
-    session: Session, _flush_context: object, _instances: object
-) -> None:
+def _apply_rls_before_flush(session: Session, _flush_context: object, _instances: object) -> None:
     _set_postgres_rls_context(session)
 
 

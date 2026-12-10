@@ -151,10 +151,15 @@ class Settings:
                 f'Generate one with: python -c "import secrets; '
                 f'print(secrets.token_urlsafe(48))"'
             )
-        if self.database_url is not None and not self.database_url.startswith((
-            "postgresql://", "postgresql+asyncpg://", "postgres://",
-            "sqlite://", "sqlite+aiosqlite://",
-        )):
+        if self.database_url is not None and not self.database_url.startswith(
+            (
+                "postgresql://",
+                "postgresql+asyncpg://",
+                "postgres://",
+                "sqlite://",
+                "sqlite+aiosqlite://",
+            )
+        ):
             raise ValueError("TENGINE_DATABASE_URL must be a PostgreSQL or SQLite async URL")
         if self.access_token_minutes < 1 or self.refresh_token_days < 1:
             raise ValueError("token lifetimes must be at least one unit")
