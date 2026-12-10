@@ -60,7 +60,7 @@ __all__ = [
     "verify_schema",
 ]
 
-_POSTGRES_SCHEMA_REVISION = "a17c9e6d2b40"
+_POSTGRES_SCHEMA_REVISION = "e3f4a5b6c7d8"
 
 _PRAGMAS: tuple[tuple[str, str], ...] = (
     ("journal_mode", "WAL"),
