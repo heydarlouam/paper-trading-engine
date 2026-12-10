@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Sequence
+from typing import TypedDict
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,8 +28,15 @@ _READ_MODEL: Sequence[type[models.Base]] = (
     models.Order,
 )
 
+class _InstrumentSpec(TypedDict):
+    display_name: str
+    kind: str
+    contract_size: int
+    price_precision: int
+
+
 # contract_size is underlying asset units represented by one standard lot.
-_INSTRUMENTS: dict[str, dict[str, object]] = {
+_INSTRUMENTS: dict[str, _InstrumentSpec] = {
     "BTCUSD": {
         "display_name": "Bitcoin",
         "kind": "crypto",
@@ -87,7 +95,7 @@ async def seed_instruments(session: AsyncSession, symbols: Iterable[str]) -> int
     by_symbol = {row.symbol: row for row in rows}
     added = 0
     for symbol, spec in _INSTRUMENTS.items():
-        contract_size = int(spec["contract_size"])
+        contract_size = spec["contract_size"]
         specs = json.dumps(
             {
                 "display_name": spec["display_name"],
@@ -95,7 +103,7 @@ async def seed_instruments(session: AsyncSession, symbols: Iterable[str]) -> int
                 "min_size": "0.01",
                 "max_size": "1.00",
                 "step_size": "0.01",
-                "price_precision": int(spec["price_precision"]),
+                "price_precision": spec["price_precision"],
                 "contract_size": str(contract_size),
             },
             sort_keys=True,
@@ -107,7 +115,7 @@ async def seed_instruments(session: AsyncSession, symbols: Iterable[str]) -> int
                 models.Instrument(
                     id=symbol,
                     symbol=symbol,
-                    asset_class=str(spec["kind"]),
+                    asset_class=spec["kind"],
                     contract_specs=specs,
                     multiplier=contract_size,
                     is_active=True,
@@ -115,7 +123,7 @@ async def seed_instruments(session: AsyncSession, symbols: Iterable[str]) -> int
             )
             added += 1
         else:
-            row.asset_class = str(spec["kind"])
+            row.asset_class = spec["kind"]
             row.contract_specs = specs
             row.multiplier = contract_size
             row.is_active = True
@@ -150,12 +158,19 @@ async def load_instrument_multipliers(session: AsyncSession) -> dict[InstrumentI
     for key, multiplier, raw_specs in rows:
         try:
             specs = json.loads(raw_specs)
-            contract_size = int(specs["contract_size"])
+            raw_contract_size = specs["contract_size"]
+            if isinstance(raw_contract_size, bool) or not isinstance(
+                raw_contract_size, str | int
+            ):
+                raise TypeError("contract_size must be decimal text or an integer")
+            contract_size = int(raw_contract_size)
         except (TypeError, ValueError, KeyError) as error:
             raise ValueError(
                 f"instrument {key} has invalid contract_size reference data"
             ) from error
-        if contract_size < 1 or contract_size != int(multiplier):
+        if isinstance(multiplier, bool) or not isinstance(multiplier, int):
+            raise ValueError(f"instrument {key} has invalid stored multiplier {multiplier!r}")
+        if contract_size < 1 or contract_size != multiplier:
             raise ValueError(
                 f"instrument {key} contract_size {contract_size} does not match "
                 f"stored multiplier {multiplier}"

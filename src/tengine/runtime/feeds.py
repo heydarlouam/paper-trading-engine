@@ -131,13 +131,13 @@ def build_feed(
             for index, symbol in enumerate(symbols)
         ]
 
-        async def events() -> AsyncIterator[MarketEvent]:
+        async def synthetic_stream() -> AsyncIterator[MarketEvent]:
             while True:
                 for source in sources:
                     async for event in paced(source, interval_seconds=interval_seconds):
                         yield event
 
-        stamped = _stamped_now(events(), clock if clock is not None else LiveClock())
+        stamped = _stamped_now(synthetic_stream(), clock if clock is not None else LiveClock())
         return FeedSelection(name, standard_lot_events(stamped, contract_sizes), symbols)
 
     if name == "binance":
