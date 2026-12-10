@@ -149,7 +149,8 @@ class LedgerState:
         """``(assets, liabilities + equity)``. The two must be equal.
 
         Concretely: ``CASH + SECURITIES`` against
-        ``SECURITIES_SOLD_SHORT + OPENING_BALANCE + ADMIN_ADJUSTMENTS + REALIZED_PNL - FEES``.
+        ``SECURITIES_SOLD_SHORT + OPENING_BALANCE + ADMIN_ADJUSTMENTS + REALIZED_PNL
+        - FEES - WITHDRAWALS``.
         Returning both sides rather than a bool makes a failure legible -- the amount
         by which they differ is usually enough to identify which posting was wrong.
         """

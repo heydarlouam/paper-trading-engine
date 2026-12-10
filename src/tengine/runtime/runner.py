@@ -39,6 +39,7 @@ from tengine.core.bus import Bus
 from tengine.core.events import (
     AdminBalanceAdjusted,
     Event,
+    FundsWithdrawn,
     MarketQuote,
     MarketTrade,
     OrderFilled,
@@ -178,6 +179,8 @@ class EngineRunner:
     async def _step(self, event: Event) -> list[Event]:
         if isinstance(event, AdminBalanceAdjusted):
             self.books.validate_admin_adjustment(event)
+        if isinstance(event, FundsWithdrawn):
+            self.books.validate_withdrawal(event)
 
         # 0. Pre-trade risk, *before* anything is journalled. A refused order is
         #    recorded as a single self-contained OrderRiskRejected and the submission is

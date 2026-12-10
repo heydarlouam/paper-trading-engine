@@ -76,6 +76,22 @@ class Bookkeeper:
             return self._post(post_admin_adjustment(event))
         return []
 
+    def validate_withdrawal(self, event: FundsWithdrawn) -> None:
+        """Reject conflicting withdrawal-key reuse before journalling the event."""
+        key = f"withdrawal:{event.idempotency_key}"
+        existing = self.ledger.transaction_for_key(key)
+        if existing is None:
+            return
+        candidate = post_withdrawal(event)
+        if (
+            existing.txn_id != candidate.txn_id
+            or existing.account_id != candidate.account_id
+            or existing.idempotency_key != candidate.idempotency_key
+            or existing.memo != candidate.memo
+            or existing.entries != candidate.entries
+        ):
+            raise ValueError("idempotency key reused with different withdrawal data")
+
     def validate_admin_adjustment(self, event: AdminBalanceAdjusted) -> None:
         """Reject conflicting reuse before the event is written to the journal."""
         key = f"admin-adjustment:{event.idempotency_key}"

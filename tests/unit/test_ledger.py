@@ -48,6 +48,7 @@ class TestChartOfAccounts:
             (LedgerAccount.SECURITIES_SOLD_SHORT, NormalSide.CREDIT),
             (LedgerAccount.REALIZED_PNL, NormalSide.CREDIT),
             (LedgerAccount.OPENING_BALANCE, NormalSide.CREDIT),
+            (LedgerAccount.WITHDRAWALS, NormalSide.DEBIT),
         ],
     )
     def test_normal_sides(self, account: LedgerAccount, side: NormalSide) -> None:
@@ -323,6 +324,23 @@ class TestLedgerState:
             )
         )
         assert ledger.balances(ALICE) == ledger.recomputed_balances(ALICE)
+
+    def test_withdrawals_reduce_cash_and_equity_in_the_accounting_equation(self) -> None:
+        ledger = LedgerState()
+        ledger.post(post_deposit(deposit("100")))
+        withdrawal = FundsWithdrawn(
+            ts_ns=10,
+            withdrawal_id="wd-1",
+            idempotency_key="wd-key-1",
+            account_id=ALICE,
+            actor_user_id="admin-1",
+            amount=Money.parse("40"),
+            reason="approved",
+        )
+        ledger.post(post_withdrawal(withdrawal))
+        assets, claims = ledger.accounting_equation(ALICE)
+        assert ledger.cash(ALICE) == Money.parse("60")
+        assert assets == claims == Money.parse("60")
 
     def test_the_accounting_equation_holds(self) -> None:
         ledger = LedgerState()
