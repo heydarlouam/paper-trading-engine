@@ -146,7 +146,6 @@ class TestBuyingPowerIsEnforced:
         response = await alice.place(side="SELL", quantity="100")
         assert response.status_code == 201
 
-
     async def test_pending_limit_order_reserves_and_cancel_releases_margin(
         self, client: httpx.AsyncClient
     ) -> None:
@@ -177,7 +176,6 @@ class TestBuyingPowerIsEnforced:
         ).json()
         assert Decimal(released["pending_margin"]) == 0
         assert released["overnight_buying_power"] == before["overnight_buying_power"]
-
 
     async def test_partial_fill_moves_reservation_into_open_exposure(
         self, client: httpx.AsyncClient
