@@ -81,6 +81,7 @@ async def test_rebuild_preserves_fees_and_contract_multipliers(
     assert len(before[0]) == 1
     assert Money.parse(before[0][0]["fees"]) == Money.parse("0.40")
     assert before[2][0]["average_cost"] == "2000.01"
+    assert before[2][0]["cost_basis"] == "2000.01"
 
     async with session_scope(app.state.session_factory) as session:
         multipliers = await load_instrument_multipliers(session)
