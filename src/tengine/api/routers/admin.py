@@ -277,7 +277,11 @@ async def approve_withdrawal(
     try:
         await runner.submit(event)
     except ValueError as error:
-        if "insufficient available cash" in str(error):
+        if (
+            "insufficient available cash" in str(error)
+            or "would breach maintenance" in str(error)
+            or "consume cash reserved" in str(error)
+        ):
             row.status = "REJECTED"
             row.decision_reason = f"Rejected: {error}"
             row.updated_at_ns = LiveClock().now_ns()

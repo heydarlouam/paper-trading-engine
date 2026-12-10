@@ -138,3 +138,37 @@ async def test_concurrent_withdrawals_cannot_overdraw_account(app, client, alice
     assert len(approved.json()) == 1
     assert len(rejected.json()) == 1
     assert Decimal(str(app.state.books.cash(AccountId(alice.account_id)))) == Decimal("40000")
+
+
+
+@pytest.mark.asyncio
+async def test_withdrawal_cannot_consume_reserved_pending_margin(client, app) -> None:
+    from tests.integration.conftest import Trader
+
+    trader = await Trader(client, "withdrawal-margin@example.com").register(mode="MARGIN")
+    await trader.quote(
+        symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1"
+    )
+    order = await trader.place(
+        symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="0.10"
+    )
+    assert order.status_code == 201, order.text
+
+    request = await client.post(
+        f"/accounts/{trader.account_id}/withdrawals",
+        headers={**trader.headers, "Idempotency-Key": "withdrawal-reserve-001"},
+        json={"amount": "99999.50", "reason": "try to drain reserved funds"},
+    )
+    assert request.status_code == 201
+    approval = await client.post(
+        f"/admin/withdrawals/{request.json()['request_id']}/approve",
+        headers=trader.headers,
+        json={"reason": "must preserve pending margin"},
+    )
+    assert approval.status_code == 409
+    listed = await client.get(
+        f"/accounts/{trader.account_id}/withdrawals", headers=trader.headers
+    )
+    assert listed.status_code == 200
+    assert listed.json()[0]["status"] == "REJECTED"
+    assert Decimal(str(app.state.books.cash(AccountId(trader.account_id)))) == Decimal("100000")

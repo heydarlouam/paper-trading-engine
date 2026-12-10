@@ -51,6 +51,7 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.ledger.entries import Transaction
 from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
+from tengine.risk.margin import maintenance_requirement
 from tengine.persistence.session import session_scope
 from tengine.runtime.risk_gate import RiskGate
 
@@ -182,6 +183,19 @@ class EngineRunner:
             self.books.validate_admin_adjustment(event)
         if isinstance(event, FundsWithdrawn):
             self.books.validate_withdrawal(event)
+            if self.risk is not None:
+                snapshot = self.risk.snapshot(event.account_id, event.ts_ns)
+                if snapshot.is_margin_account:
+                    reserved = (
+                        maintenance_requirement(snapshot, self.risk.policy).total
+                        + snapshot.pending_margin
+                    )
+                    if snapshot.equity - event.amount < reserved:
+                        raise ValueError(
+                            "withdrawal would breach maintenance or pending margin reserves"
+                        )
+                elif snapshot.cash - event.amount < snapshot.pending_cash:
+                    raise ValueError("withdrawal would consume cash reserved for pending orders")
         if isinstance(event, FundsDeposited):
             self.books.validate_deposit(event)
 

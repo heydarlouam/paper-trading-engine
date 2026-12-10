@@ -88,7 +88,9 @@ class Bookkeeper:
         return []
 
     def validate_deposit(self, event: FundsDeposited) -> None:
-        """Reject conflicting reuse of a durable deposit request identity."""
+        """Reject invalid amounts and conflicting reuse of a durable deposit identity."""
+        if not event.amount.is_positive:
+            raise ValueError(f"a deposit must be positive, got {event.amount}")
         if event.request_id is None:
             return
         existing = self.ledger.transaction_for_key(f"deposit-request:{event.request_id}")
