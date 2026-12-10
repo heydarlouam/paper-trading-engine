@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 
-from fastapi import HTTPException
 import pytest
+from fastapi import HTTPException
 
 from tengine.api.routers.orders import _validate_lot_size
 from tengine.core.fixed import Quantity
