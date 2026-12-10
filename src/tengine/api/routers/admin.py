@@ -15,7 +15,7 @@ from tengine.api.schemas import (
     AdminAdjustmentRecordOut,
 )
 from tengine.core.clock import LiveClock
-from tengine.core.events import AccountId, AdminBalanceAdjusted
+from tengine.core.events import AccountId, AdminBalanceAdjusted, FinancialDirection
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence import models
 from tengine.runtime.runner import EngineRunner
@@ -140,7 +140,7 @@ async def list_account_adjustments(
             adjustment_id=row.id,
             account_id=row.account_id,
             actor_user_id=row.actor_user_id,
-            direction=row.direction,
+            direction=FinancialDirection(row.direction),
             amount=str(row.amount),
             reason=row.reason,
             idempotency_key=row.idempotency_key,
