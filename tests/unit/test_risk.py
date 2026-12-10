@@ -1,4 +1,4 @@
-"""Buying power, Reg-T requirements, the margin machine, and the pre-trade gate.
+"""Buying power, 1:300 demo margin requirements, the margin machine, and the pre-trade gate.
 
 Every function under test is pure, so a scenario is a snapshot rather than a session.
 That is the whole reason the risk package takes an ``AccountSnapshot``: a margin call at
@@ -102,20 +102,19 @@ class TestSnapshotArithmetic:
 
 
 class TestBuyingPower:
-    def test_a_flat_margin_account_gets_two_to_one(self) -> None:
-        """The 2x falls out of the 50% initial requirement: put up half, borrow half."""
-        assert overnight_buying_power(account("10000"), POLICY) == Money.parse("20000")
+    def test_a_flat_margin_account_gets_three_hundred_to_one_capacity(self) -> None:
+        """At 1:300, $10,000 of equity supports $3,000,000 of additional notional."""
+        assert overnight_buying_power(account("10000"), POLICY) == Money.parse("3000000")
 
-    def test_leverage_is_consumed_by_holding_not_by_spending(self) -> None:
-        """Spend $20k of a $20k allowance and equity is unchanged at $10k -- but the
-        position now requires $10k of initial margin, so nothing is left."""
+    def test_existing_exposure_consumes_one_three_hundredth_of_its_notional(self) -> None:
+        """Existing $20,000 exposure reserves $66.6666667 at 1:300 leverage."""
         invested = account("-10000", longs="20000", positions=(holding(200, "20000"),))
         assert invested.equity == Money.parse("10000")
-        assert overnight_buying_power(invested, POLICY).is_zero
+        assert overnight_buying_power(invested, POLICY) == Money.parse("2979999.9999998")
 
-    def test_half_invested_leaves_half_the_allowance(self) -> None:
+    def test_existing_ten_thousand_exposure_reduces_capacity_by_its_margin(self) -> None:
         held = account("0", longs="10000", positions=(holding(100, "10000"),))
-        assert overnight_buying_power(held, POLICY) == Money.parse("10000")
+        assert overnight_buying_power(held, POLICY) == Money.parse("2989999.9999998")
 
     def test_a_cash_account_has_no_leverage(self) -> None:
         assert cash_buying_power(account("10000", margin=False)) == Money.parse("10000")
@@ -179,22 +178,22 @@ class TestDayTradingRegimes:
 
 
 class TestMarginRequirements:
-    def test_longs_require_twenty_five_percent(self) -> None:
+    def test_longs_require_the_configured_seventeen_basis_points(self) -> None:
         held = account("-10000", longs="20000")
-        assert maintenance_requirement(held, POLICY).total == Money.parse("5000")
+        assert maintenance_requirement(held, POLICY).total == Money.parse("34")
 
-    def test_shorts_require_thirty_percent(self) -> None:
-        """Higher than longs on purpose: a long can only fall to zero, a short cannot."""
+    def test_shorts_require_the_configured_twenty_basis_points(self) -> None:
+        """Short maintenance remains higher than long maintenance."""
         held = account("30000", shorts="20000")
-        assert maintenance_requirement(held, POLICY).total == Money.parse("6000")
+        assert maintenance_requirement(held, POLICY).total == Money.parse("40")
 
     def test_a_cash_account_has_no_maintenance_requirement(self) -> None:
         """It borrowed nothing, so there is nothing to call."""
         held = account("0", longs="20000", margin=False)
         assert maintenance_requirement(held, POLICY).is_zero
 
-    def test_initial_margin_is_half(self) -> None:
-        assert initial_requirement(Money.parse("20000"), POLICY) == Money.parse("10000")
+    def test_initial_margin_is_exactly_one_over_three_hundred(self) -> None:
+        assert initial_requirement(Money.parse("20000"), POLICY) == Money.parse("66.666666667")
 
     def test_requirements_round_up(self) -> None:
         """Rounded down, the broker could not actually meet the requirement."""
@@ -203,7 +202,7 @@ class TestMarginRequirements:
 
     def test_excess_is_equity_less_requirement(self) -> None:
         held = account("-10000", longs="20000")
-        assert maintenance_excess(held, POLICY) == Money.parse("5000")
+        assert maintenance_excess(held, POLICY) == Money.parse("9966")
 
     def test_a_policy_with_maintenance_above_initial_is_refused(self) -> None:
         """Every new position would be an instant margin call."""
@@ -212,30 +211,32 @@ class TestMarginRequirements:
 
 
 class TestTheMarginMachine:
-    """A $10k account holding 200 shares bought at $100, as the price falls."""
+    """A $10k-equity account near the 1:300 maintenance boundary as price falls."""
 
     @staticmethod
-    def at(price: int) -> AccountSnapshot:
-        value = str(200 * price)
+    def at(price: str | int) -> AccountSnapshot:
+        from decimal import Decimal
+
+        value = str(Decimal(str(price)) * 200)
         return account("-10000", longs=value, positions=(holding(200, value),))
 
     @pytest.mark.parametrize(
         ("price", "expected"),
         [
-            (100, MarginState.HEALTHY),
-            (80, MarginState.HEALTHY),
-            (72, MarginState.AT_RISK),
-            (65, MarginState.MARGIN_CALL),
-            (55, MarginState.LIQUIDATING),
+            ("100", MarginState.HEALTHY),
+            ("50.11", MarginState.HEALTHY),
+            ("50.09", MarginState.AT_RISK),
+            ("50.05", MarginState.MARGIN_CALL),
+            ("50.00", MarginState.LIQUIDATING),
         ],
     )
-    def test_the_state_tracks_the_price(self, price: int, expected: MarginState) -> None:
+    def test_the_state_tracks_the_price(self, price: str, expected: MarginState) -> None:
         assert assess(self.at(price), POLICY).state is expected
 
     def test_recovery_is_symmetric(self) -> None:
         """An account whose equity comes back is no longer called."""
-        assert assess(self.at(55), POLICY).state is MarginState.LIQUIDATING
-        assert assess(self.at(100), POLICY).state is MarginState.HEALTHY
+        assert assess(self.at("50.00"), POLICY).state is MarginState.LIQUIDATING
+        assert assess(self.at("100"), POLICY).state is MarginState.HEALTHY
 
     def test_a_flat_account_is_healthy(self) -> None:
         assert assess(account("10000"), POLICY).state is MarginState.HEALTHY
@@ -245,21 +246,21 @@ class TestTheMarginMachine:
         assert assess(account("-500"), POLICY).state is MarginState.MARGIN_CALL
 
     def test_the_assessment_explains_itself(self) -> None:
-        described = assess(self.at(65), POLICY).describe()
+        described = assess(self.at("50.05"), POLICY).describe()
         assert "MARGIN_CALL" in described
         assert "short by" in described
 
     def test_the_deficiency_is_the_call_amount(self) -> None:
-        called = assess(self.at(65), POLICY)
-        assert called.deficiency == Money.parse("250")  # 3250 required, 3000 equity
+        called = assess(self.at("50.05"), POLICY)
+        assert called.deficiency == Money.parse("7.017")  # 17.017 required, 10 equity
 
     def test_a_healthy_account_has_no_deficiency(self) -> None:
-        assert assess(self.at(100), POLICY).deficiency.is_zero
+        assert assess(self.at("100"), POLICY).deficiency.is_zero
 
     def test_the_ratio_is_reported_but_not_decided_on(self) -> None:
         """Equity over exposure is the number a trader recognises; the decision uses the
         maintenance requirement, which knows about direction."""
-        assert assess(self.at(100), POLICY).margin_ratio_bps == 5_000  # 50%
+        assert assess(self.at("100"), POLICY).margin_ratio_bps == 5_000  # 50%
 
     def test_a_flat_account_has_no_ratio(self) -> None:
         assert assess(account("10000"), POLICY).margin_ratio_bps == 0
@@ -290,32 +291,32 @@ class TestPreTradeGate:
     def test_an_unaffordable_order_is_refused_with_the_numbers(self) -> None:
         held = account("10000")
         decision = evaluate(
-            order(Side.BUY, 1000),
+            order(Side.BUY, 31000),
             held,
             POLICY,
             assess(held, POLICY),
             reference_price=Price.parse("100"),
         )
         assert not decision.allowed
-        assert decision.required == Money.parse("100000")
-        assert decision.available == Money.parse("20000")
+        assert decision.required == Money.parse("3100000")
+        assert decision.available == Money.parse("3000000")
         assert "insufficient buying power" in decision.reason
 
     def test_a_called_account_cannot_add_risk(self) -> None:
-        held = account("-10000", longs="13000", positions=(holding(200, "13000"),))
+        held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
             order(Side.BUY, 10),
             held,
             POLICY,
             assess(held, POLICY),
-            reference_price=Price.parse("65"),
+            reference_price=Price.parse("50.05"),
         )
         assert not decision.allowed
         assert "may only reduce risk" in decision.reason
 
     def test_a_called_account_may_still_close(self) -> None:
         """Refusing this would trap a trader in the position they are escaping."""
-        held = account("-10000", longs="13000", positions=(holding(200, "13000"),))
+        held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
             order(Side.SELL, 200),
             held,
@@ -326,7 +327,7 @@ class TestPreTradeGate:
         assert decision.allowed
 
     def test_a_called_account_may_partially_close(self) -> None:
-        held = account("-10000", longs="13000", positions=(holding(200, "13000"),))
+        held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
             order(Side.SELL, 50),
             held,
@@ -339,7 +340,7 @@ class TestPreTradeGate:
     def test_selling_more_than_you_hold_is_not_reducing(self) -> None:
         """It flips to a short, and the far side is new exposure the account may not
         be able to carry."""
-        held = account("-10000", longs="13000", positions=(holding(200, "13000"),))
+        held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
             order(Side.SELL, 500),
             held,
@@ -403,8 +404,8 @@ class TestPreTradeGate:
         instrument it does not hold, because that opens exposure rather than closing it."""
         held = account(
             "-10000",
-            longs="13000",
-            positions=(holding(200, "13000"),),
+            longs="10010",
+            positions=(holding(200, "10010"),),
         )
         called = assess(held, POLICY)
         assert called.state.blocks_risk_increasing_orders
@@ -426,7 +427,7 @@ class TestLiquidation:
         assert liquidation_orders(held, assess(held, POLICY)) == ()
 
     def test_a_liquidating_account_closes_its_position(self) -> None:
-        held = account("-10000", longs="11000", positions=(holding(200, "11000"),))
+        held = account("-10000", longs="10000", positions=(holding(200, "10000"),))
         closing = liquidation_orders(held, assess(held, POLICY))
         assert closing == ((AAPL, Side.SELL, Quantity.from_int(200)),)
 
@@ -453,7 +454,7 @@ class TestLiquidation:
     def test_the_largest_position_is_closed_first(self) -> None:
         """Fewest fills to reach the target, and each fill pays the spread."""
         held = account(
-            "-20000",
+            "-21000",
             longs="21000",
             positions=(holding(100, "6000"), holding(100, "15000", instrument=MSFT)),
         )
@@ -461,7 +462,7 @@ class TestLiquidation:
         assert closing[0][0] == MSFT
 
     def test_the_shortfall_is_reported(self) -> None:
-        held = account("-10000", longs="11000", positions=(holding(200, "11000"),))
+        held = account("-10000", longs="10000", positions=(holding(200, "10000"),))
         assert liquidation_shortfall(assess(held, POLICY), POLICY).is_positive
 
     def test_a_healthy_account_has_no_shortfall(self) -> None:
