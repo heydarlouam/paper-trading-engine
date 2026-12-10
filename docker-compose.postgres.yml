@@ -20,17 +20,23 @@ services:
       retries: 20
     restart: unless-stopped
 
-  api:
+  migrate:
+    build: .
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      TENGINE_DATABASE_URL: postgresql+asyncpg://tengine_app:${TENGINE_POSTGRES_APP_PASSWORD}@postgres:5432/tengine
       TENGINE_MIGRATION_DATABASE_URL: postgresql+asyncpg://postgres:${TENGINE_POSTGRES_ADMIN_PASSWORD}@postgres:5432/tengine
-    command:
-      - /bin/sh
-      - -c
-      - alembic upgrade head && exec uvicorn tengine.api.app:app --host 0.0.0.0 --port 8000 --workers 1
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
 
+  api:
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      TENGINE_DATABASE_URL: postgresql+asyncpg://tengine_app:${TENGINE_POSTGRES_APP_PASSWORD}@postgres:5432/tengine
 volumes:
   postgres_data:
