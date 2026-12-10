@@ -138,7 +138,7 @@ class LedgerState:
         """``(assets, liabilities + equity)``. The two must be equal.
 
         Concretely: ``CASH + SECURITIES`` against
-        ``SECURITIES_SOLD_SHORT + OPENING_BALANCE + REALIZED_PNL - FEES``.
+        ``SECURITIES_SOLD_SHORT + OPENING_BALANCE + ADMIN_ADJUSTMENTS + REALIZED_PNL - FEES``.
         Returning both sides rather than a bool makes a failure legible -- the amount
         by which they differ is usually enough to identify which posting was wrong.
         """
@@ -147,6 +147,7 @@ class LedgerState:
         claims = (
             held[LedgerAccount.SECURITIES_SOLD_SHORT]
             + held[LedgerAccount.OPENING_BALANCE]
+            + held[LedgerAccount.ADMIN_ADJUSTMENTS]
             + held[LedgerAccount.REALIZED_PNL]
             - held[LedgerAccount.FEES]
         )

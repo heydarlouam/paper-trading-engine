@@ -15,8 +15,9 @@ years: record movements, never balances, and require every movement to conserve 
 
 ## Decision
 
-**Double-entry bookkeeping over six accounts** — `CASH`, `SECURITIES`,
-`SECURITIES_SOLD_SHORT`, `REALIZED_PNL`, `FEES`, `OPENING_BALANCE` — with these
+**Double-entry bookkeeping over seven accounts** — `CASH`, `SECURITIES`,
+`SECURITIES_SOLD_SHORT`, `REALIZED_PNL`, `FEES`, `OPENING_BALANCE`,
+`ADMIN_ADJUSTMENTS` — with these
 properties:
 
 1. **Transactions balance by construction.** `Transaction.__post_init__` rejects a
@@ -24,8 +25,9 @@ properties:
    validation pass can be forgotten at a call site; a constructor cannot be bypassed.
 2. **Entries are append-only.** Balances are a *cache* derived from them, and
    `recomputed_balances` exists so the cache can be proven right rather than trusted.
-3. **Every posting carries an idempotency key** derived from the fill that caused it, so
-   a retry after a crash is a no-op rather than a doubling.
+3. **Every posting carries an idempotency key** derived from its originating event, so
+   a retry after a crash is a no-op rather than a doubling. Administrator credits and
+   debits also retain actor, reason, direction, and request key in an append-only audit projection.
 4. **Shorts are a liability, not a negative asset.** `SECURITIES_SOLD_SHORT` records an
    obligation to return borrowed stock. Netting it against `SECURITIES` would make a
    flat book and a fully-hedged one indistinguishable.
@@ -46,7 +48,7 @@ subtraction, so the residue cannot accumulate and cannot arise at all on a full 
 - **Several numbers are checked by two independent derivations.** Realised PnL from
   postings against realised PnL from cost basis; cash from the ledger against cash
   recomputed from the fills; equity as `cash + market value` against
-  `deposits + realised − fees + unrealised`. Agreement between two routes is much
+  `deposits + admin adjustments + realised − fees + unrealised`. Agreement between two routes is much
   stronger evidence than either number alone.
 - **Exact equality, not tolerance.** Because positions store totals, ledger exposure
   (`SECURITIES − SECURITIES_SOLD_SHORT`) equals the portfolio's signed basis to the

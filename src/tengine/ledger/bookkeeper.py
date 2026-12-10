@@ -116,7 +116,7 @@ class Bookkeeper:
 
         Shorts contribute negatively, because their market value is what it would cost
         to close them. Equivalently -- and asserted as a property --
-        ``equity == deposits + realised - fees + unrealised``.
+        ``equity == deposits + admin adjustments + realised - fees + unrealised``.
         """
         return self.cash(account_id) + self.portfolio.market_value(account_id, marks)
 

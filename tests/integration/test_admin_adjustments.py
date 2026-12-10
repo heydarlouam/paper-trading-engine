@@ -45,6 +45,8 @@ async def test_admin_adjustments_are_ledger_backed_and_idempotent(app, client, a
     )
     assert credit.status_code == 201, credit.text
     assert Decimal(credit.json()["cash_balance"]) == initial + Decimal("25.50")
+    credited_balance = (await client.get(f"/accounts/{bob.account_id}/balances", headers=bob.headers)).json()
+    assert Decimal(credited_balance["admin_adjustments"]) == Decimal("25.50")
 
     replay = await client.post(
         f"/admin/accounts/{bob.account_id}/adjustments",
@@ -62,6 +64,8 @@ async def test_admin_adjustments_are_ledger_backed_and_idempotent(app, client, a
     )
     assert debit.status_code == 201, debit.text
     assert Decimal(debit.json()["cash_balance"]) == initial + Decimal("20.25")
+    final_balance = (await client.get(f"/accounts/{bob.account_id}/balances", headers=bob.headers)).json()
+    assert Decimal(final_balance["admin_adjustments"]) == Decimal("20.25")
 
     conflict = await client.post(
         f"/admin/accounts/{bob.account_id}/adjustments",

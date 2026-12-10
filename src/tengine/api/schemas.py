@@ -145,6 +145,7 @@ class BalancesOut(Base):
     realized_pnl: str
     fees: str
     opening_balance: str
+    admin_adjustments: str
     equity: str
     unrealized_pnl: str
 
@@ -165,6 +166,7 @@ class BalancesOut(Base):
             realized_pnl=str(balances["REALIZED_PNL"]),
             fees=str(balances["FEES"]),
             opening_balance=str(balances["OPENING_BALANCE"]),
+            admin_adjustments=str(balances["ADMIN_ADJUSTMENTS"]),
             equity=str(equity),
             unrealized_pnl=str(unrealized),
         )
