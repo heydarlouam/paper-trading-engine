@@ -55,6 +55,7 @@ __all__ = ["router"]
 router = APIRouter(tags=["stream"])
 
 _QUEUE_SIZE: Final = 256
+_AUTH_RECHECK_INTERVAL_SECONDS: Final = 10.0
 
 
 def _is_public(event: Event) -> bool:
@@ -90,7 +91,7 @@ async def _authenticate(websocket: WebSocket, token: str) -> TenantContext | Non
     async with factory() as session:
         auth = AuthRepository(session)
         user = await auth.user_by_id(claims.user_id)
-        if user is None:
+        if user is None or not user.is_active:
             return None
         return await auth.tenant_for(user)
 
@@ -123,8 +124,24 @@ async def stream(websocket: WebSocket, token: str = Query(...)) -> None:
 
     try:
         await websocket.send_json({"type": "ready", "accounts": sorted(tenant.account_ids)})
+        loop = asyncio.get_running_loop()
+        last_auth_check = loop.time()
         while True:
-            event = await queue.get()
+            if loop.time() - last_auth_check >= _AUTH_RECHECK_INTERVAL_SECONDS:
+                async with websocket.app.state.session_factory() as session:
+                    user = await AuthRepository(session).user_by_id(tenant.user_id)
+                if user is None or not user.is_active:
+                    await websocket.close(
+                        code=status.WS_1008_POLICY_VIOLATION, reason="account suspended"
+                    )
+                    return
+                last_auth_check = loop.time()
+            try:
+                event = await asyncio.wait_for(
+                    queue.get(), timeout=_AUTH_RECHECK_INTERVAL_SECONDS
+                )
+            except TimeoutError:
+                continue
             await websocket.send_text(dumps_canonical(encode_event(event)))
     except WebSocketDisconnect:
         pass

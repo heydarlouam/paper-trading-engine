@@ -9,6 +9,7 @@ drives the ASGI socket directly and runs the app's lifespan for us.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -85,6 +86,45 @@ class TestAuthentication:
             client.websocket_connect(f"/ws?token={token}") as socket,
         ):
             socket.receive_json()
+
+    def test_a_suspended_user_cannot_open_a_socket(self, client: TestClient, tmp_path: Path) -> None:
+        from starlette.websockets import WebSocketDisconnect
+
+        with client:
+            token, _ = register(client, "suspended@example.com")
+            user_id = client.get(
+                "/auth/me", headers={"Authorization": f"Bearer {token}"}
+            ).json()["id"]
+            with sqlite3.connect(tmp_path / "ws.db") as connection:
+                connection.execute(
+                    "UPDATE users SET is_active = 0 WHERE id = ?", (user_id,)
+                )
+                connection.commit()
+            with pytest.raises(WebSocketDisconnect):
+                with client.websocket_connect(f"/ws?token={token}") as socket:
+                    socket.receive_json()
+
+    def test_an_open_socket_is_closed_after_suspension(
+        self, client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from starlette.websockets import WebSocketDisconnect
+        from tengine.api import ws as websocket_module
+
+        monkeypatch.setattr(websocket_module, "_AUTH_RECHECK_INTERVAL_SECONDS", 0.05)
+        with client:
+            token, _ = register(client, "active-then-suspended@example.com")
+            user_id = client.get(
+                "/auth/me", headers={"Authorization": f"Bearer {token}"}
+            ).json()["id"]
+            with client.websocket_connect(f"/ws?token={token}") as socket:
+                assert socket.receive_json()["type"] == "ready"
+                with sqlite3.connect(tmp_path / "ws.db") as connection:
+                    connection.execute(
+                        "UPDATE users SET is_active = 0 WHERE id = ?", (user_id,)
+                    )
+                    connection.commit()
+                with pytest.raises(WebSocketDisconnect):
+                    socket.receive_text()
 
     def test_a_refresh_token_is_not_an_access_token(self, client: TestClient) -> None:
         from starlette.websockets import WebSocketDisconnect
