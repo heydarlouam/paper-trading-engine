@@ -254,7 +254,7 @@ calculated as exact notional divided by configured leverage and rounded upward.
 Maintenance is configured separately at 0.17% of long market value and 0.20% of
 short market value. These are simulator risk settings, not a representation of
 regulatory margin rules. Long and short exposure are never netted — a book long
-\\$50k and short \\$50k
+\$50k and short \$50k
 has zero net exposure and a very real margin requirement.
 
 The margin machine runs `HEALTHY → AT_RISK → MARGIN_CALL → LIQUIDATING` on a 500 ms
