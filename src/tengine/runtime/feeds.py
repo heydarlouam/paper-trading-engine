@@ -15,7 +15,11 @@ from dataclasses import replace
 from tengine.core.clock import Clock, LiveClock
 from tengine.core.events import InstrumentId, MarketQuote, MarketTrade
 from tengine.core.volume import InstrumentVolumeSpec
-from tengine.marketdata.adapters.alpaca import ALPACA_IEX_URL, AlpacaFeed, subscription_messages
+from tengine.marketdata.adapters.alpaca import (
+    ALPACA_IEX_URL,
+    AlpacaFeed,
+    subscription_messages,
+)
 from tengine.marketdata.adapters.binance import BinanceFeed, binance_stream_url
 from tengine.marketdata.adapters.synthetic import SyntheticFeed
 from tengine.marketdata.canonical import MarketEvent
@@ -148,7 +152,8 @@ def build_feed(
             binance.stream(), contract_sizes, aliases=aliases
         )
         logger.info("binance feed for %s", ", ".join(wanted))
-        return FeedSelection(name, events, tuple(aliases.values()), stats)
+        canonical_symbols = [symbol for symbol in _BINANCE_SYMBOLS if symbol in symbols]
+        return FeedSelection(name, events, canonical_symbols, stats)
 
     if name == "alpaca":
         wanted = [symbol for symbol in symbols if symbol not in _NON_EQUITY_SYMBOLS]
