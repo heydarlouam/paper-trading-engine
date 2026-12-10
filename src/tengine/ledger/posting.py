@@ -43,7 +43,13 @@ broken as one that fails by a million.
 
 from __future__ import annotations
 
-from tengine.core.events import AdminBalanceAdjusted, FillId, FinancialDirection, FundsDeposited, OrderFilled
+from tengine.core.events import (
+    AdminBalanceAdjusted,
+    FillId,
+    FinancialDirection,
+    FundsDeposited,
+    OrderFilled,
+)
 from tengine.core.fixed import Money
 from tengine.ledger.accounts import LedgerAccount
 from tengine.ledger.entries import Entry, Transaction, fill_idempotency_key

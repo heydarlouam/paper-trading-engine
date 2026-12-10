@@ -23,8 +23,8 @@ from collections.abc import Iterable, Mapping
 
 from tengine.core.events import (
     AccountId,
-    Event,
     AdminBalanceAdjusted,
+    Event,
     FundsDeposited,
     InstrumentId,
     OrderFilled,
