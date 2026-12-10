@@ -62,8 +62,9 @@ class Bookkeeper:
             return self._post(post_deposit(event))
         if isinstance(event, AdminBalanceAdjusted):
             key = f"admin-adjustment:{event.idempotency_key}"
-            if self.ledger.was_posted(key):
-                return []
+            existing = self.ledger.transaction_for_key(key)
+            if existing is not None:
+                return [existing]
             return self._post(post_admin_adjustment(event))
         return []
 

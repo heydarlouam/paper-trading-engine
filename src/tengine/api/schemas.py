@@ -59,6 +59,14 @@ class AdminAdjustmentIn(Base):
     direction: FinancialDirection
     reason: Annotated[str, Field(min_length=3, max_length=500)]
 
+    @field_validator("reason")
+    @classmethod
+    def _non_blank_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("reason must contain at least three non-whitespace characters")
+        return normalized
+
     @field_validator("amount")
     @classmethod
     def _positive_amount(cls, value: str) -> str:

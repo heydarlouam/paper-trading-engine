@@ -108,7 +108,7 @@ class ProjectionWriter:
                 await self._set_status(event.order_id, OrderStatus.CANCELED, event.ts_ns)
 
         for transaction in batch.transactions:
-            self._insert_entries(transaction)
+            await self._insert_entries(transaction)
             touched.add(transaction.account_id)
 
         for account_id in sorted(touched):
@@ -202,13 +202,24 @@ class ProjectionWriter:
 
     # ---- ledger -------------------------------------------------------------
 
-    def _insert_entries(self, transaction: Transaction) -> None:
+    async def _insert_entries(self, transaction: Transaction) -> None:
         for index, entry in enumerate(transaction.entries):
+            entry_id = f"{transaction.txn_id}#{index}"
+            existing = await self._session.get(models.LedgerEntry, entry_id)
+            if existing is not None:
+                if (
+                    existing.txn_id != transaction.txn_id
+                    or existing.account_id != str(transaction.account_id)
+                    or existing.account_type != entry.account.value
+                    or existing.debit != entry.debit
+                    or existing.credit != entry.credit
+                    or existing.idempotency_key != f"{transaction.idempotency_key}#{index}"
+                ):
+                    raise ValueError("ledger projection conflicts with an existing posting")
+                continue
             self._session.add(
                 models.LedgerEntry(
-                    # Derived from the transaction, never generated: a random id would
-                    # make replay produce different rows for the same journal.
-                    id=f"{transaction.txn_id}#{index}",
+                    id=entry_id,
                     txn_id=transaction.txn_id,
                     account_id=str(transaction.account_id),
                     account_type=entry.account.value,

@@ -68,6 +68,14 @@ class LedgerState:
     def was_posted(self, idempotency_key: str) -> bool:
         return idempotency_key in self._keys
 
+    def transaction_for_key(self, idempotency_key: str) -> Transaction | None:
+        """Return the original posting so a retried event can repair its SQL projection."""
+        return next(
+            (transaction for transaction in self._transactions
+             if transaction.idempotency_key == idempotency_key),
+            None,
+        )
+
     # ---- reading ------------------------------------------------------------
 
     def balance(self, account_id: AccountId, account: LedgerAccount) -> Money:
