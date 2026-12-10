@@ -31,24 +31,29 @@ from tengine.core.fixed import Money, Quantity
 from tengine.ledger.accounts import LedgerAccount, balance_of
 from tengine.persistence.models import (
     Account,
+    AdminAdjustment,
     Balance,
+    DepositRequest,
     Fill,
     Instrument,
     LedgerEntry,
     Order,
     Position,
     User,
+    WithdrawalRequest,
 )
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import bind_tenant, mark_unscoped, tenant_criteria, tenant_of
 
 __all__ = [
     "AccountRepository",
+    "AdminRepository",
     "AuthRepository",
     "InstrumentRepository",
     "LedgerRepository",
     "OrderRepository",
     "PortfolioRepository",
+    "RequestRepository",
     "ScopedRepository",
     "UserRepository",
 ]
@@ -81,7 +86,7 @@ class ScopedRepository:
     def tenant(self) -> TenantContext:
         return self._tenant
 
-    def _scoped[S: Select[Any]](self, statement: S) -> S:
+    def _scoped[S: Select[*tuple[Any, ...]]](self, statement: S) -> S:
         """Narrow a statement to the tenant, on top of what the hook already did."""
         return statement.options(*tenant_criteria(self._tenant))
 
@@ -248,6 +253,108 @@ class LedgerRepository(ScopedRepository):
                 credits=Money.zero() if credits is None else credits,
             )
         return totals
+
+
+class RequestRepository(ScopedRepository):
+    """A trader's own deposit and withdrawal requests.
+
+    Separate from ``AdminRepository`` on purpose: the same two tables are read under two
+    very different predicates, and keeping them in one class would put an unscoped
+    session and a tenant-scoped one one attribute away from each other.
+    """
+
+    __slots__ = ()
+
+    async def withdrawals(
+        self, account_id: AccountId, *, limit: int = 100
+    ) -> Sequence[WithdrawalRequest]:
+        statement = self._scoped(
+            select(WithdrawalRequest)
+            .where(WithdrawalRequest.account_id == str(self._tenant.require(account_id)))
+            .order_by(WithdrawalRequest.created_at_ns.desc())
+            .limit(limit)
+        )
+        return (await self._session.execute(statement)).scalars().all()
+
+    async def deposits(
+        self, account_id: AccountId, *, limit: int = 100
+    ) -> Sequence[DepositRequest]:
+        statement = self._scoped(
+            select(DepositRequest)
+            .where(DepositRequest.account_id == str(self._tenant.require(account_id)))
+            .order_by(DepositRequest.created_at_ns.desc())
+            .limit(limit)
+        )
+        return (await self._session.execute(statement)).scalars().all()
+
+
+class AdminRepository:
+    """Cross-tenant reads and writes performed by an administrator.
+
+    Every method here serves an operator acting on accounts they do not own, so the
+    session is marked unscoped when the repository is built. That is a deliberate hole
+    and it is confined to this class: the architecture guard bans session statements in
+    routers, so the privileged queries live in exactly one place where they can be
+    read and reviewed as a whole.
+
+    The caller must have checked ``user.is_admin`` first. This class is a query surface,
+    not an authorisation boundary, and it does not pretend otherwise.
+    """
+
+    __slots__ = ("_session",)
+
+    def __init__(self, session: AsyncSession) -> None:
+        mark_unscoped(session)
+        self._session = session
+
+    async def adjustments(self, account_id: str, *, limit: int = 100) -> Sequence[AdminAdjustment]:
+        statement = (
+            select(AdminAdjustment)
+            .where(AdminAdjustment.account_id == account_id)
+            .order_by(AdminAdjustment.created_at_ns.desc(), AdminAdjustment.id)
+            .limit(limit)
+        )
+        return (await self._session.execute(statement)).scalars().all()
+
+    async def withdrawals(
+        self, *, status: str | None = None, limit: int = 100
+    ) -> Sequence[WithdrawalRequest]:
+        statement = (
+            select(WithdrawalRequest).order_by(WithdrawalRequest.created_at_ns.desc()).limit(limit)
+        )
+        if status is not None:
+            statement = statement.where(WithdrawalRequest.status == status)
+        return (await self._session.execute(statement)).scalars().all()
+
+    async def deposits(
+        self, *, status: str | None = None, limit: int = 100
+    ) -> Sequence[DepositRequest]:
+        statement = (
+            select(DepositRequest).order_by(DepositRequest.created_at_ns.desc()).limit(limit)
+        )
+        if status is not None:
+            statement = statement.where(DepositRequest.status == status)
+        return (await self._session.execute(statement)).scalars().all()
+
+    async def withdrawal(
+        self, request_id: str, *, for_update: bool = False
+    ) -> WithdrawalRequest | None:
+        """One request, optionally locked for the duration of the transaction.
+
+        The row lock is what stops two administrators approving the same withdrawal at
+        the same time; on SQLite it is a no-op and the status transitions carry the
+        weight, which is why they are written as a state machine rather than a flag.
+        """
+        statement = select(WithdrawalRequest).where(WithdrawalRequest.id == request_id)
+        if for_update:
+            statement = statement.with_for_update()
+        return (await self._session.execute(statement)).scalar_one_or_none()
+
+    async def deposit(self, request_id: str, *, for_update: bool = False) -> DepositRequest | None:
+        statement = select(DepositRequest).where(DepositRequest.id == request_id)
+        if for_update:
+            statement = statement.with_for_update()
+        return (await self._session.execute(statement)).scalar_one_or_none()
 
 
 class InstrumentRepository:
