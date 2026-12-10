@@ -38,10 +38,16 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["requester_user_id"], ["users.id"]),
         sa.ForeignKeyConstraint(["decision_by"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("requester_user_id", "idempotency_key", name="uq_withdrawal_requester_key"),
+        sa.UniqueConstraint(
+            "requester_user_id", "idempotency_key", name="uq_withdrawal_requester_key"
+        ),
     )
-    op.create_index("ix_withdrawal_account_created", "withdrawal_requests", ["account_id", "created_at_ns"])
-    op.create_index("ix_withdrawal_status_created", "withdrawal_requests", ["status", "created_at_ns"])
+    op.create_index(
+        "ix_withdrawal_account_created", "withdrawal_requests", ["account_id", "created_at_ns"]
+    )
+    op.create_index(
+        "ix_withdrawal_status_created", "withdrawal_requests", ["status", "created_at_ns"]
+    )
 
     if op.get_bind().dialect.name == "postgresql":
         op.execute("ALTER TABLE withdrawal_requests ENABLE ROW LEVEL SECURITY")

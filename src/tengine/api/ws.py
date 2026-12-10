@@ -137,9 +137,7 @@ async def stream(websocket: WebSocket, token: str = Query(...)) -> None:
                     return
                 last_auth_check = loop.time()
             try:
-                event = await asyncio.wait_for(
-                    queue.get(), timeout=_AUTH_RECHECK_INTERVAL_SECONDS
-                )
+                event = await asyncio.wait_for(queue.get(), timeout=_AUTH_RECHECK_INTERVAL_SECONDS)
             except TimeoutError:
                 continue
             await websocket.send_text(dumps_canonical(encode_event(event)))

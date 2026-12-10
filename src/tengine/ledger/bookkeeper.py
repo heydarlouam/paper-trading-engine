@@ -66,7 +66,8 @@ class Bookkeeper:
             return self._on_fill(event)
         if isinstance(event, FundsDeposited):
             existing = self.ledger.transaction_for_key(
-                f"deposit-request:{event.request_id}" if event.request_id is not None
+                f"deposit-request:{event.request_id}"
+                if event.request_id is not None
                 else f"deposit:{event.account_id}:{event.ts_ns}:{event.reference}"
             )
             if existing is not None:

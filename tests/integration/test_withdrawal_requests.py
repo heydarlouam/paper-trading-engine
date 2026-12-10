@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from tengine.core.events import AccountId
-from tengine.persistence.models import User
+from tengine.persistence.models import User, WithdrawalRequest
 from tengine.tenancy.scoping import mark_unscoped
 
 
@@ -23,9 +23,13 @@ async def _promote(app, trader) -> None:
 
 
 @pytest.mark.asyncio
-async def test_withdrawal_request_is_idempotent_and_admin_approval_posts_once(app, client, alice) -> None:
+async def test_withdrawal_request_is_idempotent_and_admin_approval_posts_once(
+    app, client, alice
+) -> None:
     await _promote(app, alice)
-    before = (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()
+    before = (
+        await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)
+    ).json()
     initial_cash = Decimal(before["cash"])
     request = await client.post(
         f"/accounts/{alice.account_id}/withdrawals",
@@ -49,7 +53,9 @@ async def test_withdrawal_request_is_idempotent_and_admin_approval_posts_once(ap
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "APPROVED"
-    after = (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()
+    after = (
+        await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)
+    ).json()
     assert Decimal(after["cash"]) == initial_cash - Decimal("125.50")
     assert Decimal(after["withdrawals"]) == Decimal("125.50")
     assets, claims = app.state.books.ledger.accounting_equation(AccountId(alice.account_id))
@@ -63,7 +69,9 @@ async def test_withdrawal_request_is_idempotent_and_admin_approval_posts_once(ap
     )
     assert repeated.status_code == 200
     assert Decimal(
-        (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()["cash"]
+        (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()[
+            "cash"
+        ]
     ) == initial_cash - Decimal("125.50")
 
 
@@ -71,7 +79,9 @@ async def test_withdrawal_request_is_idempotent_and_admin_approval_posts_once(ap
 async def test_rejected_withdrawal_does_not_change_cash(client, app, alice) -> None:
     await _promote(app, alice)
     initial = Decimal(
-        (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()["cash"]
+        (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()[
+            "cash"
+        ]
     )
     request = await client.post(
         f"/accounts/{alice.account_id}/withdrawals",
@@ -87,7 +97,9 @@ async def test_rejected_withdrawal_does_not_change_cash(client, app, alice) -> N
     assert rejected.status_code == 200
     assert rejected.json()["status"] == "REJECTED"
     current = Decimal(
-        (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()["cash"]
+        (await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)).json()[
+            "cash"
+        ]
     )
     assert current == initial
 
@@ -110,9 +122,10 @@ async def test_withdrawal_cannot_make_cash_negative(client, app, alice) -> None:
     assert app.state.books.cash(AccountId(alice.account_id)).is_positive
 
 
-
 @pytest.mark.asyncio
-async def test_concurrent_retries_with_same_idempotency_key_create_one_request(client, alice) -> None:
+async def test_concurrent_retries_with_same_idempotency_key_create_one_request(
+    client, alice
+) -> None:
     async def create() -> httpx.Response:
         return await client.post(
             f"/accounts/{alice.account_id}/withdrawals",
@@ -123,9 +136,7 @@ async def test_concurrent_retries_with_same_idempotency_key_create_one_request(c
     first, second = await asyncio.gather(create(), create())
     assert first.status_code == second.status_code == 201
     assert first.json()["request_id"] == second.json()["request_id"]
-    rows = await client.get(
-        f"/accounts/{alice.account_id}/withdrawals", headers=alice.headers
-    )
+    rows = await client.get(f"/accounts/{alice.account_id}/withdrawals", headers=alice.headers)
     assert rows.status_code == 200
     assert len(rows.json()) == 1
 
@@ -143,14 +154,16 @@ async def test_concurrent_withdrawals_cannot_overdraw_account(app, client, alice
         assert response.status_code == 201, response.text
         request_ids.append(response.json()["request_id"])
 
-    responses = await asyncio.gather(*[
-        client.post(
-            f"/admin/withdrawals/{request_id}/approve",
-            headers=alice.headers,
-            json={"reason": "concurrent approval"},
-        )
-        for request_id in request_ids
-    ])
+    responses = await asyncio.gather(
+        *[
+            client.post(
+                f"/admin/withdrawals/{request_id}/approve",
+                headers=alice.headers,
+                json={"reason": "concurrent approval"},
+            )
+            for request_id in request_ids
+        ]
+    )
     assert sorted(response.status_code for response in responses) == [200, 409]
     approved = await client.get("/admin/withdrawals?status=APPROVED", headers=alice.headers)
     rejected = await client.get("/admin/withdrawals?status=REJECTED", headers=alice.headers)
@@ -160,15 +173,12 @@ async def test_concurrent_withdrawals_cannot_overdraw_account(app, client, alice
     assert Decimal(str(app.state.books.cash(AccountId(alice.account_id)))) == Decimal("40000")
 
 
-
 @pytest.mark.asyncio
 async def test_withdrawal_cannot_consume_reserved_pending_margin(client, app) -> None:
     from tests.integration.conftest import Trader
 
     trader = await Trader(client, "withdrawal-margin@example.com").register(mode="MARGIN")
-    await trader.quote(
-        symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1"
-    )
+    await trader.quote(symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1")
     order = await trader.place(
         symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="0.10"
     )
@@ -186,9 +196,43 @@ async def test_withdrawal_cannot_consume_reserved_pending_margin(client, app) ->
         json={"reason": "must preserve pending margin"},
     )
     assert approval.status_code == 409
-    listed = await client.get(
-        f"/accounts/{trader.account_id}/withdrawals", headers=trader.headers
-    )
+    listed = await client.get(f"/accounts/{trader.account_id}/withdrawals", headers=trader.headers)
     assert listed.status_code == 200
     assert listed.json()[0]["status"] == "REJECTED"
     assert Decimal(str(app.state.books.cash(AccountId(trader.account_id)))) == Decimal("100000")
+
+
+@pytest.mark.asyncio
+async def test_processing_withdrawal_can_be_resumed_by_another_admin(
+    app, client, alice, bob
+) -> None:
+    request = await client.post(
+        f"/accounts/{alice.account_id}/withdrawals",
+        headers={**alice.headers, "Idempotency-Key": "withdrawal-recovery-001"},
+        json={"amount": "25", "reason": "recovery test"},
+    )
+    assert request.status_code == 201, request.text
+
+    await _promote(app, alice)
+    await _promote(app, bob)
+    original_admin_id = (await client.get("/auth/me", headers=alice.headers)).json()["id"]
+    request_id = request.json()["request_id"]
+
+    async with app.state.session_factory() as session:
+        mark_unscoped(session)
+        row = await session.get(WithdrawalRequest, request_id)
+        assert row is not None
+        row.status = "PROCESSING"
+        row.decision_by = original_admin_id
+        row.decision_reason = "original approval decision"
+        await session.commit()
+
+    resumed = await client.post(
+        f"/admin/withdrawals/{request_id}/approve",
+        headers=bob.headers,
+        json={"reason": "retry after interrupted worker"},
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["status"] == "APPROVED"
+    assert resumed.json()["decision_by"] == original_admin_id
+    assert resumed.json()["decision_reason"] == "original approval decision"

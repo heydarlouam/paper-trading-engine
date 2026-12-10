@@ -80,28 +80,56 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                         created_at_ns=1,
                     ),
                     WithdrawalRequest(
-                        id=str(uuid4()), account_id=account_a, requester_user_id=user_a,
-                        amount=Money.parse("10"), reason="tenant A", status="PENDING",
-                        decision_reason=None, decision_by=None, idempotency_key="withdrawal-a",
-                        created_at_ns=1, updated_at_ns=1,
+                        id=str(uuid4()),
+                        account_id=account_a,
+                        requester_user_id=user_a,
+                        amount=Money.parse("10"),
+                        reason="tenant A",
+                        status="PENDING",
+                        decision_reason=None,
+                        decision_by=None,
+                        idempotency_key="withdrawal-a",
+                        created_at_ns=1,
+                        updated_at_ns=1,
                     ),
                     WithdrawalRequest(
-                        id=str(uuid4()), account_id=account_b, requester_user_id=user_b,
-                        amount=Money.parse("20"), reason="tenant B", status="PENDING",
-                        decision_reason=None, decision_by=None, idempotency_key="withdrawal-b",
-                        created_at_ns=1, updated_at_ns=1,
+                        id=str(uuid4()),
+                        account_id=account_b,
+                        requester_user_id=user_b,
+                        amount=Money.parse("20"),
+                        reason="tenant B",
+                        status="PENDING",
+                        decision_reason=None,
+                        decision_by=None,
+                        idempotency_key="withdrawal-b",
+                        created_at_ns=1,
+                        updated_at_ns=1,
                     ),
                     DepositRequest(
-                        id=str(uuid4()), account_id=account_a, requester_user_id=user_a,
-                        amount=Money.parse("30"), reason="tenant A", status="PENDING",
-                        decision_reason=None, decision_by=None, idempotency_key="deposit-a",
-                        created_at_ns=1, updated_at_ns=1,
+                        id=str(uuid4()),
+                        account_id=account_a,
+                        requester_user_id=user_a,
+                        amount=Money.parse("30"),
+                        reason="tenant A",
+                        status="PENDING",
+                        decision_reason=None,
+                        decision_by=None,
+                        idempotency_key="deposit-a",
+                        created_at_ns=1,
+                        updated_at_ns=1,
                     ),
                     DepositRequest(
-                        id=str(uuid4()), account_id=account_b, requester_user_id=user_b,
-                        amount=Money.parse("40"), reason="tenant B", status="PENDING",
-                        decision_reason=None, decision_by=None, idempotency_key="deposit-b",
-                        created_at_ns=1, updated_at_ns=1,
+                        id=str(uuid4()),
+                        account_id=account_b,
+                        requester_user_id=user_b,
+                        amount=Money.parse("40"),
+                        reason="tenant B",
+                        status="PENDING",
+                        decision_reason=None,
+                        decision_by=None,
+                        idempotency_key="deposit-b",
+                        created_at_ns=1,
+                        updated_at_ns=1,
                     ),
                     LedgerEntry(
                         id=f"txn-deposit-{account_a}-1234567890123456789#0",
@@ -115,13 +143,21 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                         created_at_ns=1,
                     ),
                     UserStatusEvent(
-                        id=str(uuid4()), target_user_id=user_a, actor_user_id=user_b,
-                        is_active=False, reason="RLS test", idempotency_key="user-status-a",
+                        id=str(uuid4()),
+                        target_user_id=user_a,
+                        actor_user_id=user_b,
+                        is_active=False,
+                        reason="RLS test",
+                        idempotency_key="user-status-a",
                         created_at_ns=1,
                     ),
                     UserStatusEvent(
-                        id=str(uuid4()), target_user_id=user_b, actor_user_id=user_a,
-                        is_active=False, reason="RLS test", idempotency_key="user-status-b",
+                        id=str(uuid4()),
+                        target_user_id=user_b,
+                        actor_user_id=user_a,
+                        is_active=False,
+                        reason="RLS test",
+                        idempotency_key="user-status-b",
                         created_at_ns=1,
                     ),
                 ]
@@ -146,12 +182,14 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
             assert visible_accounts == [account_a]
             assert visible_users == [user_a]
             long_txn_ids = (
-                await session.execute(text("SELECT txn_id FROM ledger_entries"))
-            ).scalars().all()
+                (await session.execute(text("SELECT txn_id FROM ledger_entries"))).scalars().all()
+            )
             assert long_txn_ids == [f"txn-deposit-{account_a}-1234567890123456789"]
             visible_status_targets = (
-                await session.execute(text("SELECT target_user_id FROM user_status_events"))
-            ).scalars().all()
+                (await session.execute(text("SELECT target_user_id FROM user_status_events")))
+                .scalars()
+                .all()
+            )
             assert visible_status_targets == [user_a]
             assert (
                 await session.execute(text("SELECT account_id FROM withdrawal_requests"))
@@ -186,9 +224,17 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
         async with factory() as session:
             mark_unscoped(session)
             await session.execute(delete(LedgerEntry).where(LedgerEntry.account_id == account_a))
-            await session.execute(delete(UserStatusEvent).where(UserStatusEvent.target_user_id.in_([user_a, user_b])))
-            await session.execute(delete(WithdrawalRequest).where(WithdrawalRequest.account_id.in_([account_a, account_b])))
-            await session.execute(delete(DepositRequest).where(DepositRequest.account_id.in_([account_a, account_b])))
+            await session.execute(
+                delete(UserStatusEvent).where(UserStatusEvent.target_user_id.in_([user_a, user_b]))
+            )
+            await session.execute(
+                delete(WithdrawalRequest).where(
+                    WithdrawalRequest.account_id.in_([account_a, account_b])
+                )
+            )
+            await session.execute(
+                delete(DepositRequest).where(DepositRequest.account_id.in_([account_a, account_b]))
+            )
             await session.execute(
                 delete(Account).where(Account.id.in_([account_a, account_b, unauthorized_account]))
             )
@@ -218,7 +264,6 @@ async def test_postgres_advisory_lock_rejects_a_second_engine_writer() -> None:
     await engine.dispose()
 
 
-
 @pytest.mark.asyncio
 async def test_postgres_withdrawal_decision_row_lock_serializes_admins() -> None:
     url = os.environ.get("TENGINE_TEST_POSTGRES_URL")
@@ -236,18 +281,32 @@ async def test_postgres_withdrawal_decision_row_lock_serializes_admins() -> None
         async with factory() as session:
             mark_unscoped(session)
             user = User(
-                id=user_id, email=f"{user_id}@lock.test", password_hash="not-a-real-hash",
-                is_admin=False, created_at_ns=1,
+                id=user_id,
+                email=f"{user_id}@lock.test",
+                password_hash="not-a-real-hash",
+                is_admin=False,
+                created_at_ns=1,
             )
             account = Account(
-                id=account_id, user_id=user_id, name="Default", base_currency="USD",
-                mode="MARGIN", created_at_ns=1,
+                id=account_id,
+                user_id=user_id,
+                name="Default",
+                base_currency="USD",
+                mode="MARGIN",
+                created_at_ns=1,
             )
             request = WithdrawalRequest(
-                id=request_id, account_id=account_id, requester_user_id=user_id,
-                amount=Money.parse("10"), reason="row lock test", status="PENDING",
-                decision_reason=None, decision_by=None, idempotency_key="row-lock-key",
-                created_at_ns=1, updated_at_ns=1,
+                id=request_id,
+                account_id=account_id,
+                requester_user_id=user_id,
+                amount=Money.parse("10"),
+                reason="row lock test",
+                status="PENDING",
+                decision_reason=None,
+                decision_by=None,
+                idempotency_key="row-lock-key",
+                created_at_ns=1,
+                updated_at_ns=1,
             )
             session.add_all([user, account, request])
             await session.commit()
@@ -256,11 +315,13 @@ async def test_postgres_withdrawal_decision_row_lock_serializes_admins() -> None
             async with factory() as session:
                 mark_unscoped(session)
                 async with session.begin():
-                    row = (await session.execute(
-                        select(WithdrawalRequest)
-                        .where(WithdrawalRequest.id == request_id)
-                        .with_for_update()
-                    )).scalar_one()
+                    row = (
+                        await session.execute(
+                            select(WithdrawalRequest)
+                            .where(WithdrawalRequest.id == request_id)
+                            .with_for_update()
+                        )
+                    ).scalar_one()
                     row.status = "PROCESSING"
                     first_has_lock.set()
                     await release_first.wait()
@@ -270,11 +331,13 @@ async def test_postgres_withdrawal_decision_row_lock_serializes_admins() -> None
             async with factory() as session:
                 mark_unscoped(session)
                 async with session.begin():
-                    row = (await session.execute(
-                        select(WithdrawalRequest)
-                        .where(WithdrawalRequest.id == request_id)
-                        .with_for_update()
-                    )).scalar_one()
+                    row = (
+                        await session.execute(
+                            select(WithdrawalRequest)
+                            .where(WithdrawalRequest.id == request_id)
+                            .with_for_update()
+                        )
+                    ).scalar_one()
                     observed_status.append(row.status)
                     row.status = "APPROVED"
 

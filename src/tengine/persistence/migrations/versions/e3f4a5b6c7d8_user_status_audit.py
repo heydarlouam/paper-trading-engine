@@ -17,7 +17,9 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     with op.batch_alter_table("users") as batch:
-        batch.add_column(sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()))
+        batch.add_column(
+            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true())
+        )
 
     op.create_table(
         "user_status_events",
@@ -34,8 +36,10 @@ def upgrade() -> None:
         sa.UniqueConstraint("idempotency_key"),
     )
     op.create_index(
-        "ix_user_status_target_created", "user_status_events",
-        ["target_user_id", "created_at_ns"], unique=False,
+        "ix_user_status_target_created",
+        "user_status_events",
+        ["target_user_id", "created_at_ns"],
+        unique=False,
     )
     if op.get_bind().dialect.name == "postgresql":
         op.execute("ALTER TABLE user_status_events ENABLE ROW LEVEL SECURITY")

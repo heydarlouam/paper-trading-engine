@@ -167,19 +167,27 @@ async def list_account_adjustments(
     ]
 
 
-
 def _withdrawal_out(row: models.WithdrawalRequest) -> WithdrawalRequestOut:
     return WithdrawalRequestOut(
-        request_id=row.id, account_id=row.account_id, requester_user_id=row.requester_user_id,
-        amount=str(row.amount), reason=row.reason, status=row.status,
-        decision_reason=row.decision_reason, decision_by=row.decision_by,
-        idempotency_key=row.idempotency_key, created_at_ns=row.created_at_ns,
+        request_id=row.id,
+        account_id=row.account_id,
+        requester_user_id=row.requester_user_id,
+        amount=str(row.amount),
+        reason=row.reason,
+        status=row.status,
+        decision_reason=row.decision_reason,
+        decision_by=row.decision_by,
+        idempotency_key=row.idempotency_key,
+        created_at_ns=row.created_at_ns,
         updated_at_ns=row.updated_at_ns,
     )
 
 
-@user_router.post("/accounts/{account_id}/withdrawals", response_model=WithdrawalRequestOut,
-             status_code=status.HTTP_201_CREATED)
+@user_router.post(
+    "/accounts/{account_id}/withdrawals",
+    response_model=WithdrawalRequestOut,
+    status_code=status.HTTP_201_CREATED,
+)
 async def request_withdrawal(
     account_id: str,
     body: WithdrawalRequestIn,
@@ -192,19 +200,33 @@ async def request_withdrawal(
     if not tenant.owns(account):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
     key = hashlib.sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
-    request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:withdrawal:{user.id}:{idempotency_key}"))
+    request_id = str(
+        uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:withdrawal:{user.id}:{idempotency_key}")
+    )
     existing = await session.get(models.WithdrawalRequest, request_id)
     if existing is not None:
-        if (existing.account_id != account_id or existing.amount != body.parsed_amount()
-                or existing.reason != body.reason or existing.idempotency_key != key):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                detail="Idempotency-Key was already used for a different request")
+        if (
+            existing.account_id != account_id
+            or existing.amount != body.parsed_amount()
+            or existing.reason != body.reason
+            or existing.idempotency_key != key
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency-Key was already used for a different request",
+            )
         return _withdrawal_out(existing)
     now = LiveClock().now_ns()
     row = models.WithdrawalRequest(
-        id=request_id, account_id=account_id, requester_user_id=user.id,
-        amount=body.parsed_amount(), reason=body.reason, status="PENDING",
-        idempotency_key=key, created_at_ns=now, updated_at_ns=now,
+        id=request_id,
+        account_id=account_id,
+        requester_user_id=user.id,
+        amount=body.parsed_amount(),
+        reason=body.reason,
+        status="PENDING",
+        idempotency_key=key,
+        created_at_ns=now,
+        updated_at_ns=now,
     )
     session.add(row)
     try:
@@ -236,26 +258,40 @@ async def list_my_withdrawals(
 ) -> list[WithdrawalRequestOut]:
     if not tenant.owns(AccountId(account_id)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
-    rows = (await session.execute(
-        select(models.WithdrawalRequest).where(models.WithdrawalRequest.account_id == account_id)
-        .order_by(models.WithdrawalRequest.created_at_ns.desc()).limit(limit)
-    )).scalars().all()
+    rows = (
+        (
+            await session.execute(
+                select(models.WithdrawalRequest)
+                .where(models.WithdrawalRequest.account_id == account_id)
+                .order_by(models.WithdrawalRequest.created_at_ns.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return [_withdrawal_out(row) for row in rows]
 
 
 @router.get("/withdrawals", response_model=list[WithdrawalRequestOut])
 async def list_withdrawals_for_admin(
-    request_status: str | None = Query(default=None, alias="status",
-        pattern="^(PENDING|PROCESSING|APPROVED|REJECTED)$"),
+    request_status: str | None = Query(
+        default=None, alias="status", pattern="^(PENDING|PROCESSING|APPROVED|REJECTED)$"
+    ),
     limit: int = Query(default=100, ge=1, le=500),
     user: models.User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[WithdrawalRequestOut]:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     mark_unscoped(session)
-    statement = select(models.WithdrawalRequest).order_by(
-        models.WithdrawalRequest.created_at_ns.desc()).limit(limit)
+    statement = (
+        select(models.WithdrawalRequest)
+        .order_by(models.WithdrawalRequest.created_at_ns.desc())
+        .limit(limit)
+    )
     if request_status is not None:
         statement = statement.where(models.WithdrawalRequest.status == request_status)
     rows = (await session.execute(statement)).scalars().all()
@@ -271,14 +307,21 @@ async def approve_withdrawal(
     runner: EngineRunner = Depends(get_runner),
 ) -> WithdrawalRequestOut:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     mark_unscoped(session)
-    row = (await session.execute(
-        select(models.WithdrawalRequest).where(models.WithdrawalRequest.id == request_id)
-        .with_for_update()
-    )).scalar_one_or_none()
+    row = (
+        await session.execute(
+            select(models.WithdrawalRequest)
+            .where(models.WithdrawalRequest.id == request_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown withdrawal request")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="unknown withdrawal request"
+        )
     if row.status == "APPROVED":
         return _withdrawal_out(row)
     if row.status == "REJECTED":
@@ -289,9 +332,15 @@ async def approve_withdrawal(
         row.decision_reason = body.reason
         row.updated_at_ns = LiveClock().now_ns()
         await session.commit()
-    elif row.status == "PROCESSING" and row.decision_by != user.id:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="withdrawal is being processed by another administrator")
+    elif row.status == "PROCESSING":
+        # A prior administrator may have stopped after committing PROCESSING but
+        # before the journal projection completed. The stable request key makes retry
+        # safe; retain the original decision actor and reason.
+        if row.decision_by is None or row.decision_reason is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="processing withdrawal is missing its original decision",
+            )
     event = FundsWithdrawn(
         ts_ns=LiveClock().now_ns(), withdrawal_id=row.id, idempotency_key=row.idempotency_key,
         account_id=AccountId(row.account_id), actor_user_id=row.decision_by or user.id,
@@ -323,26 +372,34 @@ async def reject_withdrawal(
     session: AsyncSession = Depends(get_session),
 ) -> WithdrawalRequestOut:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     mark_unscoped(session)
-    row = (await session.execute(
-        select(models.WithdrawalRequest).where(models.WithdrawalRequest.id == request_id)
-        .with_for_update()
-    )).scalar_one_or_none()
+    row = (
+        await session.execute(
+            select(models.WithdrawalRequest)
+            .where(models.WithdrawalRequest.id == request_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown withdrawal request")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="unknown withdrawal request"
+        )
     if row.status == "REJECTED":
         return _withdrawal_out(row)
     if row.status != "PENDING":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail=f"cannot reject a {row.status.lower()} withdrawal")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"cannot reject a {row.status.lower()} withdrawal",
+        )
     row.status = "REJECTED"
     row.decision_by = user.id
     row.decision_reason = body.reason
     row.updated_at_ns = LiveClock().now_ns()
     await session.flush()
     return _withdrawal_out(row)
-
 
 
 @router.patch("/users/{user_id}/status", response_model=UserStatusEventOut)
@@ -354,9 +411,14 @@ async def change_user_status(
     session: AsyncSession = Depends(get_session),
 ) -> UserStatusEventOut:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     if user_id == user.id:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="administrators cannot change their own access")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="administrators cannot change their own access",
+        )
     mark_unscoped(session)
     target = await session.get(models.User, user_id)
     if target is None:
@@ -381,10 +443,40 @@ async def change_user_status(
         is_active=body.is_active, reason=body.reason, idempotency_key=key, created_at_ns=now,
     )
     session.add(event)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        # Concurrent retries can race between the initial lookup and INSERT. Resolve
+        # the winner as an idempotent replay instead of leaking a 500 to the caller.
+        await session.rollback()
+        mark_unscoped(session)
+        existing = await session.get(models.UserStatusEvent, event_id)
+        if (
+            existing is not None
+            and existing.is_active == body.is_active
+            and existing.reason == body.reason
+            and existing.actor_user_id == user.id
+        ):
+            return UserStatusEventOut(
+                event_id=existing.id,
+                user_id=existing.target_user_id,
+                is_active=existing.is_active,
+                actor_user_id=existing.actor_user_id,
+                reason=existing.reason,
+                idempotency_key=idempotency_key,
+                created_at_ns=existing.created_at_ns,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key conflicts with an existing user status change",
+        ) from error
     return UserStatusEventOut(
-        event_id=event_id, user_id=user_id, is_active=body.is_active,
-        actor_user_id=user.id, reason=body.reason, idempotency_key=idempotency_key,
+        event_id=event_id,
+        user_id=user_id,
+        is_active=body.is_active,
+        actor_user_id=user.id,
+        reason=body.reason,
+        idempotency_key=idempotency_key,
         created_at_ns=now,
     )
 
@@ -416,16 +508,28 @@ async def request_deposit(
     request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:deposit:{user.id}:{idempotency_key}"))
     existing = await session.get(models.DepositRequest, request_id)
     if existing is not None:
-        if (existing.account_id != account_id or existing.amount != body.parsed_amount()
-                or existing.reason != body.reason or existing.idempotency_key != key):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                detail="Idempotency-Key was already used for a different request")
+        if (
+            existing.account_id != account_id
+            or existing.amount != body.parsed_amount()
+            or existing.reason != body.reason
+            or existing.idempotency_key != key
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency-Key was already used for a different request",
+            )
         return _deposit_out(existing)
     now = LiveClock().now_ns()
     row = models.DepositRequest(
-        id=request_id, account_id=account_id, requester_user_id=user.id,
-        amount=body.parsed_amount(), reason=body.reason, status="PENDING",
-        idempotency_key=key, created_at_ns=now, updated_at_ns=now,
+        id=request_id,
+        account_id=account_id,
+        requester_user_id=user.id,
+        amount=body.parsed_amount(),
+        reason=body.reason,
+        status="PENDING",
+        idempotency_key=key,
+        created_at_ns=now,
+        updated_at_ns=now,
     )
     session.add(row)
     try:
@@ -457,26 +561,40 @@ async def list_my_deposits(
 ) -> list[DepositRequestOut]:
     if not tenant.owns(AccountId(account_id)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
-    rows = (await session.execute(
-        select(models.DepositRequest).where(models.DepositRequest.account_id == account_id)
-        .order_by(models.DepositRequest.created_at_ns.desc()).limit(limit)
-    )).scalars().all()
+    rows = (
+        (
+            await session.execute(
+                select(models.DepositRequest)
+                .where(models.DepositRequest.account_id == account_id)
+                .order_by(models.DepositRequest.created_at_ns.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
     return [_deposit_out(row) for row in rows]
 
 
 @router.get("/deposits", response_model=list[DepositRequestOut])
 async def list_deposits_for_admin(
-    request_status: str | None = Query(default=None, alias="status",
-        pattern="^(PENDING|PROCESSING|APPROVED|REJECTED)$"),
+    request_status: str | None = Query(
+        default=None, alias="status", pattern="^(PENDING|PROCESSING|APPROVED|REJECTED)$"
+    ),
     limit: int = Query(default=100, ge=1, le=500),
     user: models.User = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> list[DepositRequestOut]:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     mark_unscoped(session)
-    statement = select(models.DepositRequest).order_by(
-        models.DepositRequest.created_at_ns.desc()).limit(limit)
+    statement = (
+        select(models.DepositRequest)
+        .order_by(models.DepositRequest.created_at_ns.desc())
+        .limit(limit)
+    )
     if request_status is not None:
         statement = statement.where(models.DepositRequest.status == request_status)
     rows = (await session.execute(statement)).scalars().all()
@@ -492,12 +610,17 @@ async def approve_deposit(
     runner: EngineRunner = Depends(get_runner),
 ) -> DepositRequestOut:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     mark_unscoped(session)
-    row = (await session.execute(
-        select(models.DepositRequest).where(models.DepositRequest.id == request_id)
-        .with_for_update()
-    )).scalar_one_or_none()
+    row = (
+        await session.execute(
+            select(models.DepositRequest)
+            .where(models.DepositRequest.id == request_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown deposit request")
     if row.status == "APPROVED":
@@ -510,9 +633,14 @@ async def approve_deposit(
         row.decision_reason = body.reason
         row.updated_at_ns = LiveClock().now_ns()
         await session.commit()
-    elif row.status == "PROCESSING" and row.decision_by != user.id:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="deposit is being processed by another administrator")
+    elif row.status == "PROCESSING":
+        # Resume the durable approval using its original actor/reason. Projection and
+        # ledger idempotency make replay safe after a process interruption.
+        if row.decision_by is None or row.decision_reason is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="processing deposit is missing its original decision",
+            )
     event = FundsDeposited(
         ts_ns=LiveClock().now_ns(), account_id=AccountId(row.account_id),
         amount=row.amount, reference=f"approved deposit request {row.id}",
@@ -532,19 +660,26 @@ async def reject_deposit(
     session: AsyncSession = Depends(get_session),
 ) -> DepositRequestOut:
     if not user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required"
+        )
     mark_unscoped(session)
-    row = (await session.execute(
-        select(models.DepositRequest).where(models.DepositRequest.id == request_id)
-        .with_for_update()
-    )).scalar_one_or_none()
+    row = (
+        await session.execute(
+            select(models.DepositRequest)
+            .where(models.DepositRequest.id == request_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown deposit request")
     if row.status == "REJECTED":
         return _deposit_out(row)
     if row.status != "PENDING":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail=f"cannot reject a {row.status.lower()} deposit")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"cannot reject a {row.status.lower()} deposit",
+        )
     row.status = "REJECTED"
     row.decision_by = user.id
     row.decision_reason = body.reason

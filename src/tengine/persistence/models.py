@@ -145,9 +145,7 @@ class UserStatusEvent(Base):
     target: Mapped[User] = relationship(foreign_keys=[target_user_id], lazy="raise")
     actor: Mapped[User] = relationship(foreign_keys=[actor_user_id], lazy="raise")
 
-    __table_args__ = (
-        Index("ix_user_status_target_created", "target_user_id", "created_at_ns"),
-    )
+    __table_args__ = (Index("ix_user_status_target_created", "target_user_id", "created_at_ns"),)
 
 
 class Account(Base):
@@ -363,7 +361,9 @@ class WithdrawalRequest(AccountScoped, Base):
     __table_args__ = (
         Index("ix_withdrawal_account_created", "account_id", "created_at_ns"),
         Index("ix_withdrawal_status_created", "status", "created_at_ns"),
-        UniqueConstraint("requester_user_id", "idempotency_key", name="uq_withdrawal_requester_key"),
+        UniqueConstraint(
+            "requester_user_id", "idempotency_key", name="uq_withdrawal_requester_key"
+        ),
         CheckConstraint("amount > 0", name="ck_withdrawal_amount_positive"),
         CheckConstraint(
             "status IN ('PENDING', 'PROCESSING', 'APPROVED', 'REJECTED')",

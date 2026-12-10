@@ -190,26 +190,31 @@ class ProjectionWriter:
         row = await self._session.get(models.DepositRequest, event.request_id)
         if row is None:
             return
-        if row.account_id != str(event.account_id) or row.amount != event.amount or row.id != event.request_id:
+        if (
+            row.account_id != str(event.account_id)
+            or row.amount != event.amount
+            or row.id != event.request_id
+        ):
             raise ValueError("deposit event does not match its durable request")
         row.status = "APPROVED"
         row.decision_by = event.actor_user_id
         row.decision_reason = event.approval_reason
         row.updated_at_ns = event.ts_ns
 
-
     async def _approve_withdrawal_request(self, event: FundsWithdrawn) -> None:
         row = await self._session.get(models.WithdrawalRequest, event.withdrawal_id)
         if row is None:
             return
-        if (row.account_id != str(event.account_id) or row.amount != event.amount
-                or row.idempotency_key != event.idempotency_key):
+        if (
+            row.account_id != str(event.account_id)
+            or row.amount != event.amount
+            or row.idempotency_key != event.idempotency_key
+        ):
             raise ValueError("withdrawal event does not match its durable request")
         row.status = "APPROVED"
         row.decision_by = event.actor_user_id
         row.decision_reason = event.reason
         row.updated_at_ns = event.ts_ns
-
 
     async def _insert_admin_adjustment(self, event: AdminBalanceAdjusted) -> None:
         existing = await self._session.get(models.AdminAdjustment, event.adjustment_id)

@@ -38,9 +38,13 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["requester_user_id"], ["users.id"]),
         sa.ForeignKeyConstraint(["decision_by"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("requester_user_id", "idempotency_key", name="uq_deposit_requester_key"),
+        sa.UniqueConstraint(
+            "requester_user_id", "idempotency_key", name="uq_deposit_requester_key"
+        ),
     )
-    op.create_index("ix_deposit_account_created", "deposit_requests", ["account_id", "created_at_ns"])
+    op.create_index(
+        "ix_deposit_account_created", "deposit_requests", ["account_id", "created_at_ns"]
+    )
     op.create_index("ix_deposit_status_created", "deposit_requests", ["status", "created_at_ns"])
     if op.get_bind().dialect.name == "postgresql":
         op.execute("ALTER TABLE deposit_requests ENABLE ROW LEVEL SECURITY")

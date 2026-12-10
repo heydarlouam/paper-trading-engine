@@ -47,10 +47,31 @@ Record CPU, memory, database connections, database I/O, and event-loop saturatio
 the run. Repeat for at least 15 minutes after the five-minute smoke test. A passing run
 is evidence only for this read-heavy profile and the exact tested deployment size.
 
-## Not covered by this profile
+## Order-write profile
 
-This script does not yet establish 1,000-user order-write throughput, market-data fanout,
-or failover capacity. The current architecture intentionally permits one API process and
+Use a separate disposable deployment for order-write testing. Set
+`TENGINE_SEED_DEPOSIT=100000`, `TENGINE_FEED=none`, and
+`TENGINE_INTERNAL_MATCHING=0` before provisioning users. This funds only the isolated
+load-test accounts and keeps their low-priced limit orders resting until the script
+cancels them. Never use this profile against production.
+
+Run the authenticated submit/cancel loop:
+
+```sh
+k6 run -e TENGINE_LOAD_TEST_ACK=YES -e BASE_URL="$BASE_URL" \
+  -e VUS=1000 -e DURATION=5m tests/load/k6_orders.js
+```
+
+The write profile uses a small valid XAUUSD limit order, waits for the API's durable
+acceptance, and then cancels it. Its initial thresholds are a request error rate below
+1%, p95 latency below 1.5 seconds, and p99 below 3 seconds. Tune think time only when
+recording the workload profile; record the actual order/cancel rate and database
+resource use alongside latency.
+
+## Not covered by these profiles
+
+The read and order-write profiles do not establish market-data fanout, feed recovery,
+process restart during an in-flight financial event, or failover capacity. The current architecture intentionally permits one API process and
 one EngineRunner writer; horizontal replicas are not safe. Those write, feed, recovery,
 and restart scenarios need separate controlled runs before declaring 1,000-user production
 capacity.
