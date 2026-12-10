@@ -1,33 +1,107 @@
-"""Standard-lot and underlying-market-unit conversion contract."""
+"""Standard-lot conversion and seven-instrument trading economics."""
 
 from __future__ import annotations
 
 import pytest
 
-from tengine.core.fixed import Quantity
+from tengine.core.events import InstrumentId, MarketQuote, MarketTrade, Side
+from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.core.volume import InstrumentVolumeSpec
+from tengine.engine.fees import PerLotFees
+from tengine.risk.margin import initial_requirement
+from tengine.risk.policy import RiskPolicy
+from tengine.runtime.feeds import standard_lot_events
+
+
+INSTRUMENTS = (
+    ("BTCUSD", 1, "0.01", "1"),
+    ("ETHUSD", 1, "0.01", "1"),
+    ("UKOIL", 1000, "10", "1000"),
+    ("US30", 1, "0.01", "1"),
+    ("USOIL", 1000, "10", "1000"),
+    ("XAGUSD", 100, "1", "100"),
+    ("XAUUSD", 100, "1", "100"),
+)
 
 
 @pytest.mark.parametrize(
-    ("symbol", "contract_size", "expected_market_units"),
-    [
-        ("BTCUSD", 1, "0.01"),
-        ("ETHUSD", 1, "0.01"),
-        ("UKOIL", 1000, "10"),
-        ("US30", 1, "0.01"),
-        ("USOIL", 1000, "10"),
-        ("XAGUSD", 100, "1"),
-        ("XAUUSD", 100, "1"),
-    ],
+    ("symbol", "contract_size", "expected_market_units", "expected_notional"),
+    INSTRUMENTS,
 )
-def test_standard_lot_maps_to_instrument_market_units(
-    symbol: str, contract_size: int, expected_market_units: str
+def test_standard_lot_maps_to_underlying_units_and_financial_values(
+    symbol: str,
+    contract_size: int,
+    expected_market_units: str,
+    expected_notional: str,
 ) -> None:
     spec = InstrumentVolumeSpec(contract_size=contract_size)
     lots = Quantity.parse("0.01")
+    price = Price.parse("100")
 
-    assert spec.lots_to_market_units(lots) == Quantity.parse(expected_market_units)
-    assert spec.market_units_to_lots(Quantity.parse(expected_market_units)) == lots
+    market_units = spec.lots_to_market_units(lots)
+    assert market_units == Quantity.parse(expected_market_units)
+    assert spec.market_units_to_lots(market_units) == lots
+
+    notional = price.notional(lots, Rounding.UP, contract_size)
+    assert notional == Money.parse(expected_notional)
+
+    margin = initial_requirement(notional, RiskPolicy())
+    expected_margin = {
+        "1": "0.003333334",
+        "100": "0.333333334",
+        "1000": "3.333333334",
+    }[expected_notional]
+    assert margin == Money.parse(expected_margin)
+
+    fee = PerLotFees().compute(
+        side=Side.BUY,
+        price=price,
+        quantity=lots,
+    )
+    assert fee == Money.parse("0.40")
+
+
+@pytest.mark.parametrize(
+    ("symbol", "contract_size", "expected_market_units", "expected_notional"),
+    INSTRUMENTS,
+)
+async def test_feed_boundary_normalizes_quote_and_trade_sizes_to_lots(
+    symbol: str,
+    contract_size: int,
+    expected_market_units: str,
+    expected_notional: str,
+) -> None:
+    instrument = InstrumentId(symbol)
+    raw_size = Quantity.parse(expected_market_units)
+
+    async def source():
+        yield MarketQuote(
+            ts_ns=1,
+            instrument_id=instrument,
+            bid=Price.parse("99"),
+            ask=Price.parse("100"),
+            bid_size=raw_size,
+            ask_size=raw_size,
+        )
+        yield MarketTrade(
+            ts_ns=2,
+            instrument_id=instrument,
+            price=Price.parse("100"),
+            size=raw_size,
+        )
+
+    normalized = [
+        event
+        async for event in standard_lot_events(
+            source(), {instrument: contract_size}
+        )
+    ]
+
+    assert isinstance(normalized[0], MarketQuote)
+    assert normalized[0].bid_size == Quantity.parse("0.01")
+    assert normalized[0].ask_size == Quantity.parse("0.01")
+    assert isinstance(normalized[1], MarketTrade)
+    assert normalized[1].size == Quantity.parse("0.01")
 
 
 @pytest.mark.parametrize("contract_size", [1, 100, 1000])
@@ -69,3 +143,47 @@ def test_lots_reject_negative_values() -> None:
 
     with pytest.raises(ValueError, match="cannot be negative"):
         spec.lots_to_market_units(Quantity.parse("-0.01"))
+
+
+async def test_provider_symbol_alias_is_normalized_before_contract_lookup() -> None:
+    provider_symbol = InstrumentId("BTCUSDT")
+    canonical_symbol = InstrumentId("BTCUSD")
+
+    async def source():
+        yield MarketTrade(
+            ts_ns=1,
+            instrument_id=provider_symbol,
+            price=Price.parse("100"),
+            size=Quantity.parse("0.01"),
+        )
+
+    normalized = [
+        event
+        async for event in standard_lot_events(
+            source(),
+            {canonical_symbol: 1},
+            aliases={provider_symbol: canonical_symbol},
+        )
+    ]
+
+    assert normalized[0].instrument_id == canonical_symbol
+    assert isinstance(normalized[0], MarketTrade)
+    assert normalized[0].size == Quantity.parse("0.01")
+
+
+async def test_missing_contract_size_fails_closed() -> None:
+    instrument = InstrumentId("XAUUSD")
+
+    async def source():
+        yield MarketTrade(
+            ts_ns=1,
+            instrument_id=instrument,
+            price=Price.parse("100"),
+            size=Quantity.parse("100"),
+        )
+
+    with pytest.raises(ValueError, match="no active contract_size"):
+        _ = [
+            event
+            async for event in standard_lot_events(source(), {})
+        ]
