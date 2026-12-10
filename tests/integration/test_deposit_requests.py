@@ -97,9 +97,7 @@ async def test_rejected_deposit_does_not_change_cash(app, client, alice) -> None
 
 
 @pytest.mark.asyncio
-async def test_processing_deposit_can_be_resumed_by_another_admin(
-    app, client, alice, bob
-) -> None:
+async def test_processing_deposit_can_be_resumed_by_another_admin(app, client, alice, bob) -> None:
     request = await client.post(
         f"/accounts/{alice.account_id}/deposits",
         headers={**alice.headers, "Idempotency-Key": "deposit-recovery-001"},

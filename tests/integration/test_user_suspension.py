@@ -104,11 +104,15 @@ async def test_concurrent_retries_of_user_status_change_return_one_audit_event(
     async with app.state.session_factory() as session:
         mark_unscoped(session)
         rows = (
-            await session.execute(
-                select(UserStatusEvent).where(
-                    UserStatusEvent.target_user_id == bob_id,
-                    UserStatusEvent.idempotency_key.is_not(None),
+            (
+                await session.execute(
+                    select(UserStatusEvent).where(
+                        UserStatusEvent.target_user_id == bob_id,
+                        UserStatusEvent.idempotency_key.is_not(None),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         assert len(rows) == 1

@@ -342,9 +342,13 @@ async def approve_withdrawal(
                 detail="processing withdrawal is missing its original decision",
             )
     event = FundsWithdrawn(
-        ts_ns=LiveClock().now_ns(), withdrawal_id=row.id, idempotency_key=row.idempotency_key,
-        account_id=AccountId(row.account_id), actor_user_id=row.decision_by or user.id,
-        amount=row.amount, reason=row.decision_reason or body.reason,
+        ts_ns=LiveClock().now_ns(),
+        withdrawal_id=row.id,
+        idempotency_key=row.idempotency_key,
+        account_id=AccountId(row.account_id),
+        actor_user_id=row.decision_by or user.id,
+        amount=row.amount,
+        reason=row.decision_reason or body.reason,
     )
     try:
         await runner.submit(event)
@@ -424,23 +428,44 @@ async def change_user_status(
     if target is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown user")
     if target.is_admin:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="administrator accounts cannot be suspended through this endpoint")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="administrator accounts cannot be suspended through this endpoint",
+        )
     key = hashlib.sha256(f"{user_id}:{idempotency_key}".encode()).hexdigest()
-    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:user-status:{user_id}:{idempotency_key}"))
+    event_id = str(
+        uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:user-status:{user_id}:{idempotency_key}")
+    )
     existing = await session.get(models.UserStatusEvent, event_id)
     if existing is not None:
-        if existing.is_active != body.is_active or existing.reason != body.reason or existing.actor_user_id != user.id:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Idempotency-Key was already used for a different status change")
+        if (
+            existing.is_active != body.is_active
+            or existing.reason != body.reason
+            or existing.actor_user_id != user.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency-Key was already used for a different status change",
+            )
         return UserStatusEventOut(
-            event_id=existing.id, user_id=existing.target_user_id, is_active=existing.is_active,
-            actor_user_id=existing.actor_user_id, reason=existing.reason,
-            idempotency_key=idempotency_key, created_at_ns=existing.created_at_ns,
+            event_id=existing.id,
+            user_id=existing.target_user_id,
+            is_active=existing.is_active,
+            actor_user_id=existing.actor_user_id,
+            reason=existing.reason,
+            idempotency_key=idempotency_key,
+            created_at_ns=existing.created_at_ns,
         )
     now = LiveClock().now_ns()
     target.is_active = body.is_active
     event = models.UserStatusEvent(
-        id=event_id, target_user_id=user_id, actor_user_id=user.id,
-        is_active=body.is_active, reason=body.reason, idempotency_key=key, created_at_ns=now,
+        id=event_id,
+        target_user_id=user_id,
+        actor_user_id=user.id,
+        is_active=body.is_active,
+        reason=body.reason,
+        idempotency_key=key,
+        created_at_ns=now,
     )
     session.add(event)
     try:
@@ -481,19 +506,27 @@ async def change_user_status(
     )
 
 
-
 def _deposit_out(row: models.DepositRequest) -> DepositRequestOut:
     return DepositRequestOut(
-        request_id=row.id, account_id=row.account_id, requester_user_id=row.requester_user_id,
-        amount=str(row.amount), reason=row.reason, status=row.status,
-        decision_reason=row.decision_reason, decision_by=row.decision_by,
-        idempotency_key=row.idempotency_key, created_at_ns=row.created_at_ns,
+        request_id=row.id,
+        account_id=row.account_id,
+        requester_user_id=row.requester_user_id,
+        amount=str(row.amount),
+        reason=row.reason,
+        status=row.status,
+        decision_reason=row.decision_reason,
+        decision_by=row.decision_by,
+        idempotency_key=row.idempotency_key,
+        created_at_ns=row.created_at_ns,
         updated_at_ns=row.updated_at_ns,
     )
 
 
-@user_router.post("/accounts/{account_id}/deposits", response_model=DepositRequestOut,
-             status_code=status.HTTP_201_CREATED)
+@user_router.post(
+    "/accounts/{account_id}/deposits",
+    response_model=DepositRequestOut,
+    status_code=status.HTTP_201_CREATED,
+)
 async def request_deposit(
     account_id: str,
     body: DepositRequestIn,
@@ -642,9 +675,12 @@ async def approve_deposit(
                 detail="processing deposit is missing its original decision",
             )
     event = FundsDeposited(
-        ts_ns=LiveClock().now_ns(), account_id=AccountId(row.account_id),
-        amount=row.amount, reference=f"approved deposit request {row.id}",
-        request_id=row.id, actor_user_id=row.decision_by or user.id,
+        ts_ns=LiveClock().now_ns(),
+        account_id=AccountId(row.account_id),
+        amount=row.amount,
+        reference=f"approved deposit request {row.id}",
+        request_id=row.id,
+        actor_user_id=row.decision_by or user.id,
         approval_reason=row.decision_reason or body.reason,
     )
     await runner.submit(event)
