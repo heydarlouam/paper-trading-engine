@@ -159,9 +159,7 @@ async def load_instrument_multipliers(session: AsyncSession) -> dict[InstrumentI
         try:
             specs = json.loads(raw_specs)
             raw_contract_size = specs["contract_size"]
-            if isinstance(raw_contract_size, bool) or not isinstance(
-                raw_contract_size, str | int
-            ):
+            if isinstance(raw_contract_size, bool) or not isinstance(raw_contract_size, str | int):
                 raise TypeError("contract_size must be decimal text or an integer")
             contract_size = int(raw_contract_size)
         except (TypeError, ValueError, KeyError) as error:
