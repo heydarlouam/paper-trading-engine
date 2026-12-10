@@ -45,9 +45,10 @@ Environment limits, stated so nothing below is read as stronger than it is:
 | unit | 1353 passed / 3 failed | 1358 passed / 1 failed |
 | golden | 30 passed | 30 passed |
 | property | 41 passed | 41 passed |
-| integration | ≥61 failed of 187, run hangs | unchanged — see F-01 |
+| integration | ≥61 failed of 187, run hangs | 228 passed, 3 skipped (87.7 s) after the seven-instrument migration |
 
-The one remaining unit failure is a real finding (F-02), not a stale test.
+Both previous unit failures (F-02, F-06) are closed; `ruff check`, `ruff format --check`
+and `mypy src` are clean.
 
 ## Finding register
 
@@ -57,14 +58,14 @@ Severity: **critical** = wrong money or a security hole in normal operation;
 
 | ID | Area | Severity | Finding | Evidence | Status |
 |---|---|---|---|---|---|
-| F-01 | Tests | high | The integration corpus still trades a single US equity: `tests/support.py` defines `AAPL` and 85 test files use it (473 references), with quantities such as `"100"`. The shipped universe is the seven instruments in `persistence/bootstrap.py` with 0.01–1.00 standard-lot volume. `POST /orders` therefore answers **404 unknown instrument**, and the suite cannot gate a release. One integration test also hangs (no timeout guard). | `pytest tests/integration` → `404 != 201` in `test_api.py::test_a_market_order_fills_on_the_next_quote`; `seed_instruments` refuses any universe other than the seven | **OPEN** |
-| F-02 | Tenancy | high | `api/routers/admin.py` runs 9 statements through `session.execute(...)` directly, outside `persistence/`, which the architecture guard forbids because the tenant predicate is applied by the ORM hook. Admin paths are the ones most likely to read across accounts. | `tests/unit/test_architecture.py::test_no_raw_session_execution[admin.py]` fails, listing lines 154–704 | **OPEN** |
+| F-01 | Tests | high | The integration corpus traded a single US equity: `AAPL`, quantities such as `"100"`. The shipped universe is the seven instruments in `persistence/bootstrap.py` with 0.01–1.00 standard-lot volume, so `POST /orders` answered **404 unknown instrument** and the suite could not gate a release. | fixed by migrating `tests/integration` to `BTCUSD`/`XAUUSD` lots through `tests/integration/conftest.py`; `pytest tests/integration` → 228 passed, 3 skipped | **FIXED** |
+| F-02 | Tenancy | high | `api/routers/admin.py` ran 9 statements through `session.execute(...)` directly, outside `persistence/`. Admin paths are the ones most likely to read across accounts, so the bypass mattered. | queries moved to `AdminRepository` (cross-tenant, unscoped, one named class) and `RequestRepository` (tenant-scoped); `test_no_raw_session_execution[admin.py]` passes; `tests/integration/test_admin_security.py` adds 24 authorisation and isolation tests | **FIXED** |
 | F-03 | Config | high | `.env.example` shipped `TENGINE_ACCOUNT_MODE=CASH`, but `Settings.__post_init__` raises `ValueError: demo accounts use MARGIN mode with fixed 1:300 leverage`. Any deployment that copied the example file fails to boot. | reproduced with `TENGINE_ACCOUNT_MODE=CASH` → `ValueError` | **FIXED** |
 | F-04 | Build | medium | No `uv.lock`/`requirements.txt` and only lower bounds in `pyproject.toml`, so CI resolves whatever is newest. With pytest-asyncio 1.x, collection dies under `filterwarnings = ["error"]` because `asyncio_default_fixture_loop_scope` was unset. A green CI on master is therefore not reproducible. | `INTERNALERROR: PytestDeprecationWarning: ... asyncio_default_fixture_loop_scope is unset` | **PARTIALLY FIXED** (option pinned; lockfile still missing) |
 | F-05 | Tests | medium | `test_withdrawal_is_replay_idempotent` asserted cash is zero after a 125.50 withdrawal from a zero balance; the correct figure is −125.50. The sibling test in the same class already asserts −125.50, so the assertion was simply wrong. | `assert ledger.cash(ALICE).is_zero` → `Money('-125.5')` | **FIXED** |
 | F-06 | Tests | low | `scoped_models()` now returns `AdminAdjustment`, `DepositRequest` and `WithdrawalRequest` as well; the test listing expected only the five trading tables. More scoping is the safe direction, so the expectation was stale. | `test_every_model_with_an_account_id_is_scoped` | **FIXED** |
 | F-07 | Orders | high | **No stop-loss or take-profit exists anywhere.** `PlaceOrder` accepts `account_id, symbol, side, order_type, quantity, time_in_force, limit_price, stop_price` and nothing else; `Order` has no SL/TP fields; no code path references `stop_loss`/`take_profit`. | full-tree search returns no match outside docs | **NOT IMPLEMENTED** |
-| F-08 | Orders | high | No close-position or partial-close endpoint. `orders.py` and `portfolio.py` contain no close operation; closing is only possible by placing the opposite order yourself, which the risk layer does allow as risk-reducing. | no `close` route in either router | **NOT IMPLEMENTED** |
+| F-08 | Orders | high | **No close-position or partial-close endpoint.** Closing was only possible by placing the opposite order by hand, with no check against over-closing or a second close. | `POST /positions/{symbol}/close` added: the side is derived from the position, volume is validated against it as lots, an in-flight close is a 409, an `Idempotency-Key` makes a retry return the same order; `tests/integration/test_position_close.py` (22 tests) covers full close, partial close, PnL, commission, margin release, refusals and retries | **FIXED** |
 | F-09 | API | high | No rate limiting of any kind (no middleware, no dependency, no counter). Authentication and order placement are unbounded. | no `rate_limit`/`RateLimit` matches in `src/` | **NOT IMPLEMENTED** |
 | F-10 | Ops | medium | Only `/health` exists. It mixes liveness with feed stats and database dialect, and there is no readiness endpoint that answers "can this instance serve traffic now" (database reachable, journal writable, feed connected). | `api/app.py` defines `/health` only | **PARTIALLY IMPLEMENTED** |
 | F-11 | Market data | medium | The Alpaca feed can never select an instrument: every configured symbol is in `_NON_EQUITY_SYMBOLS`, so `build_feed("alpaca", ...)` always raises. The adapter is present, documented and dead for this universe. | `runtime/feeds.py`: `wanted = [s for s in symbols if s not in _NON_EQUITY_SYMBOLS]` | **NOT VERIFIED** (no live credentials) |
@@ -128,9 +129,9 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 
 | Phase | Work | Findings closed |
 |---|---|---|
-| 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01, F-04 |
-| 3 | Move admin queries into repositories | F-02 |
-| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-07, F-08, F-14 |
+| 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01, F-04 — **done** except the suite-wide timeout guard |
+| 3 | Move admin queries into repositories | F-02 — **done** |
+| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**; F-07 and F-14 **open** |
 | 5 | Make `PerLotFees` the only default and remove the zero-fee fallback | F-13 |
 | 6 | Data-driven instrument registry (tick size, sessions, provider mapping, Forex) | F-12, F-11 |
 | 7 | Readiness endpoint, rate limiting, structured request ids | F-09, F-10 |
@@ -143,16 +144,16 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 
 | Criterion | Status |
 |---|---|
-| Multi-user backend | `IMPLEMENTED`, `TESTED` in unit layer, `NOT VERIFIED` end-to-end (F-01) |
+| Multi-user backend | `IMPLEMENTED`, `TESTED` end-to-end (228 integration tests) |
 | Authentication / authorization | `IMPLEMENTED`, `TESTED` |
-| Tenant isolation | `IMPLEMENTED`, `TESTED`; one admin bypass `OPEN` (F-02) |
+| Tenant isolation | `IMPLEMENTED`, `TESTED` end-to-end, including admin routes (`test_admin_security.py`) |
 | Zero opening balance, USD | `IMPLEMENTED`, `TESTED` |
 | Leverage 1:300 | `IMPLEMENTED`, `TESTED` |
 | Market orders | `IMPLEMENTED`, `TESTED` (unit, golden) |
 | Pending orders (limit/stop) | `IMPLEMENTED`, `TESTED` (unit, golden) |
 | SL / TP | `NOT IMPLEMENTED` (F-07) |
 | Partial fills | `IMPLEMENTED`, `TESTED` |
-| Partial close | `NOT IMPLEMENTED` (F-08) |
+| Close and partial close | `IMPLEMENTED`, `TESTED` end-to-end |
 | Volume conversion | `IMPLEMENTED`, `TESTED` (unit) |
 | Instrument specifications | `PARTIALLY IMPLEMENTED` (F-12) |
 | Bid/ask execution sides | `IMPLEMENTED`, `TESTED` |
@@ -162,15 +163,15 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 | Margin level / free margin | `IMPLEMENTED` (cushion multiples, not a NULL margin-level field) |
 | Liquidation | `IMPLEMENTED`, `TESTED` (unit); `NOT VERIFIED` end-to-end |
 | Double-entry ledger | `IMPLEMENTED`, `TESTED` (property) |
-| Admin financial operations | `IMPLEMENTED`; tenant-path bypass `OPEN` (F-02) |
-| Idempotency | `IMPLEMENTED` for ledger/admin, `NOT IMPLEMENTED` for orders (F-14) |
+| Admin financial operations | `IMPLEMENTED`, `TESTED`; audited with the acting administrator |
+| Idempotency | `IMPLEMENTED` for ledger/admin and for position close; `NOT IMPLEMENTED` for `POST /orders` (F-14) |
 | Audit trail | `IMPLEMENTED`, `TESTED` |
 | PostgreSQL production support | `IMPLEMENTED`, `NOT VERIFIED` (F-17) |
-| Concurrent transaction safety | `PARTIALLY IMPLEMENTED`; single-writer design, no concurrency test executed |
+| Concurrent transaction safety | `PARTIALLY IMPLEMENTED`; single-writer design. Concurrent admin retries and concurrent withdrawal approvals are tested; concurrent close and close-versus-fill are **NOT IMPLEMENTED** as tests |
 | Restart recovery | `IMPLEMENTED`, `TESTED` (unit) |
 | Market data health | `IMPLEMENTED`; readiness endpoint missing (F-10) |
-| REST API | `IMPLEMENTED`; integration contract drift (F-01) |
-| WebSocket security | `IMPLEMENTED`; `NOT VERIFIED` by a passing run |
+| REST API | `IMPLEMENTED`, `TESTED` end-to-end against the seven-instrument universe |
+| WebSocket security | `IMPLEMENTED`, `TESTED` (12 tests, including the tape and per-account filtering) |
 | Docker build / Compose | `BLOCKED` (F-16) |
 | Health checks | `PARTIALLY IMPLEMENTED` (F-10) |
 | CI green | `CONFIRMED RED / HUNG` (F-18) |

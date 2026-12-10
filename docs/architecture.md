@@ -128,6 +128,60 @@ account, then the **maker's** `OrderFilled`, then the taker's. The tape is broad
 every socket; the fills go only to their owners. Reasoning in
 [ADR-0013](decisions/ADR-0013-matching-engine.md).
 
+## The demo universe and standard lots
+
+The seeded universe is fixed, and the seed refuses any other set:
+
+| Symbol | Asset class | Contract size | Price precision | Volume |
+|---|---|---|---|---|
+| `BTCUSD` | crypto | 1 | 2 | 0.01 – 1.00 lots, step 0.01 |
+| `ETHUSD` | crypto | 1 | 2 | same |
+| `XAUUSD` | metal | 100 | 2 | same |
+| `XAGUSD` | metal | 100 | 3 | same |
+| `UKOIL` | oil | 1000 | 3 | same |
+| `USOIL` | oil | 1000 | 3 | same |
+| `US30` | index | 1 | 2 | same |
+
+**Every quantity in the system is standard lots.** Provider sizes arrive in underlying
+units and are converted exactly once, at the feed boundary
+(`runtime/feeds.standard_lot_events`). `contract_size` is applied only when lots become
+notional, PnL or margin — never a second time to an order or a fill quantity. Commission
+is USD 40 per lot per side, so 0.01 lot costs USD 0.40 and a partial-fill fee equals the
+fee on the cumulative filled quantity.
+
+## Closing a position
+
+`POST /positions/{symbol}/close` closes all or part of one open position with a market
+order. Three rules make it a close rather than a trade:
+
+* the side is **derived** from the position (sell a long, buy a short), never supplied;
+* the volume is validated against the open quantity in lots, so over-closing is a 422
+  rather than a silent clamp, and a second close while one is working is a 409 — two
+  closes would flip the position and charge commission twice;
+* an optional `Idempotency-Key` maps to a deterministic order id, so a retry after a
+  timeout returns the original order instead of placing another.
+
+The execution itself is an ordinary opposite-side market order, which is what keeps the
+accounting honest: the far touch (bid for a long, ask for a short), the fee model on the
+closed volume, and the ledger's realized PnL, cost basis and released margin all come
+from that one fill through the normal path.
+
+## Admin access
+
+Admin routes read across accounts by design. Two rules keep that contained:
+
+* **Authorisation** is `user.is_admin` read from the database on every request, behind
+  `get_current_user`, which also refuses a suspended account. The role is never taken
+  from a token claim or from the request body.
+* **Queries** live in `persistence.repositories.AdminRepository`, which marks its session
+  unscoped in the constructor. That is the only place a cross-tenant statement may be
+  written; the architecture guard fails the build if a router runs a statement on a
+  session itself, and `RequestRepository` handles the tenant-scoped reads of the same
+  tables.
+
+Every admin financial operation records the acting administrator with a reason and an
+idempotency key, so a retry replays the decision instead of applying it twice.
+
 ## Recovery
 
 1. Load the newest snapshot (`SnapshotStore.load_latest`).
