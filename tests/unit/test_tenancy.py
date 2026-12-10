@@ -8,13 +8,16 @@ from tengine.core.events import AccountId
 from tengine.persistence.models import (
     Account,
     AccountScoped,
+    AdminAdjustment,
     Balance,
+    DepositRequest,
     Fill,
     Instrument,
     LedgerEntry,
     Order,
     Position,
     User,
+    WithdrawalRequest,
 )
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import owned_ids, scoped_models, tenant_criteria
@@ -64,9 +67,30 @@ class TestScopedModels:
     def test_every_model_with_an_account_id_is_scoped(self) -> None:
         """The list is derived from the mixin, so this is really asserting that nobody
         added a tenant table and forgot to inherit it."""
-        assert set(scoped_models()) == {Balance, Fill, LedgerEntry, Order, Position}
+        assert set(scoped_models()) == {
+            Balance,
+            Fill,
+            LedgerEntry,
+            Order,
+            Position,
+            AdminAdjustment,
+            DepositRequest,
+            WithdrawalRequest,
+        }
 
-    @pytest.mark.parametrize("model", [Order, Fill, LedgerEntry, Position, Balance])
+    @pytest.mark.parametrize(
+        "model",
+        [
+            Order,
+            Fill,
+            LedgerEntry,
+            Position,
+            Balance,
+            AdminAdjustment,
+            DepositRequest,
+            WithdrawalRequest,
+        ],
+    )
     def test_scoped_models_carry_the_mixin(self, model: type) -> None:
         assert issubclass(model, AccountScoped)
 

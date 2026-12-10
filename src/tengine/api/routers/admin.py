@@ -332,15 +332,14 @@ async def approve_withdrawal(
         row.decision_reason = body.reason
         row.updated_at_ns = LiveClock().now_ns()
         await session.commit()
-    elif row.status == "PROCESSING":
-        # A prior administrator may have stopped after committing PROCESSING but
-        # before the journal projection completed. The stable request key makes retry
-        # safe; retain the original decision actor and reason.
-        if row.decision_by is None or row.decision_reason is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="processing withdrawal is missing its original decision",
-            )
+    # A prior administrator may have stopped after committing PROCESSING but
+    # before the journal projection completed. The stable request key makes retry
+    # safe; retain the original decision actor and reason.
+    elif row.status == "PROCESSING" and (row.decision_by is None or row.decision_reason is None):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="processing withdrawal is missing its original decision",
+        )
     event = FundsWithdrawn(
         ts_ns=LiveClock().now_ns(),
         withdrawal_id=row.id,
@@ -666,14 +665,13 @@ async def approve_deposit(
         row.decision_reason = body.reason
         row.updated_at_ns = LiveClock().now_ns()
         await session.commit()
-    elif row.status == "PROCESSING":
-        # Resume the durable approval using its original actor/reason. Projection and
-        # ledger idempotency make replay safe after a process interruption.
-        if row.decision_by is None or row.decision_reason is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="processing deposit is missing its original decision",
-            )
+    # Resume the durable approval using its original actor/reason. Projection and
+    # ledger idempotency make replay safe after a process interruption.
+    elif row.status == "PROCESSING" and (row.decision_by is None or row.decision_reason is None):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="processing deposit is missing its original decision",
+        )
     event = FundsDeposited(
         ts_ns=LiveClock().now_ns(),
         account_id=AccountId(row.account_id),

@@ -18,7 +18,7 @@ from httpx import ASGITransport
 
 from tengine.api.app import create_app
 from tengine.api.config import Settings
-from tests.integration.conftest import PASSWORD, Trader
+from tests.integration.conftest import ASK, BID, LOT, MID, PASSWORD, SYMBOL, Trader
 
 
 class TestRegistrationAndAuth:
@@ -106,32 +106,32 @@ class TestTheFullPath:
     async def test_a_market_order_fills_on_the_next_quote(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        placed = await alice.place(quantity="100")
+        placed = await alice.place()
         assert placed.status_code == 201
         order = placed.json()
         assert order["status"] == "PENDING", "accepted and working, but nothing has traded"
 
-        await alice.quote(bid="149.98", ask="150.02", bid_size="500", ask_size="500")
+        await alice.quote(bid_size="1.00", ask_size="1.00")
 
         order = (await client.get(f"/orders/{order['id']}", headers=alice.headers)).json()
         assert order["status"] == "FILLED"
-        assert order["filled_quantity"] == "100"
+        assert order["filled_quantity"] == LOT
 
     async def test_the_fill_takes_the_ask_plus_slippage(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
         """A buy pays more than the ask, never less. See ADR-0007."""
-        await alice.place(quantity="100")
-        await alice.quote(bid="149.98", ask="150.02", bid_size="500", ask_size="500")
+        await alice.place()
+        await alice.quote(bid_size="1.00", ask_size="1.00")
 
         fills = (await client.get("/orders/fills", headers=alice.headers)).json()
         assert len(fills) == 1
-        assert float(fills[0]["price"]) > 150.02
+        assert float(fills[0]["price"]) > float(ASK)
 
     async def test_the_ledger_balances_after_the_fill(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.place(quantity="100")
+        await alice.place()
         await alice.quote()
 
         entries = (
@@ -147,23 +147,23 @@ class TestTheFullPath:
     async def test_the_position_appears_with_a_mark(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.place(quantity="100")
-        await alice.quote(bid="149.98", ask="150.02")
+        await alice.place()
+        await alice.quote()
 
         positions = (await client.get("/positions", headers=alice.headers)).json()
         assert len(positions) == 1
         held = positions[0]
-        assert held["symbol"] == "AAPL"
-        assert held["quantity"] == "100"
-        assert held["mark"] == "150", "the mid of 149.98/150.02"
+        assert held["symbol"] == SYMBOL
+        assert held["quantity"] == LOT
+        assert held["mark"] == MID, f"the mid of {BID}/{ASK}"
         assert held["unrealized_pnl"] is not None
 
     async def test_equity_reflects_the_cost_of_trading(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
         """Buying and marking to the mid loses the slippage. It should show."""
-        await alice.place(quantity="100")
-        await alice.quote(bid="149.98", ask="150.02")
+        await alice.place()
+        await alice.quote()
 
         balances = (
             await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)
@@ -174,10 +174,10 @@ class TestTheFullPath:
     async def test_a_round_trip_realizes_pnl(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.place(quantity="100")
-        await alice.quote(bid="149.98", ask="150.02", bid_size="500", ask_size="500")
-        await alice.place(quantity="100", side="SELL")
-        await alice.quote(bid="159.98", ask="160.02", bid_size="500", ask_size="500")
+        await alice.place()
+        await alice.quote(bid_size="1.00", ask_size="1.00")
+        await alice.place(side="SELL")
+        await alice.quote(bid="60390", ask="60410", bid_size="1.00", ask_size="1.00")
 
         balances = (
             await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)
@@ -190,7 +190,7 @@ class TestOrderLifecycle:
     async def test_a_resting_limit_order_can_be_cancelled(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        placed = await alice.place(order_type="LIMIT", limit_price="1.00", quantity="10")
+        placed = await alice.place(order_type="LIMIT", limit_price="59000")
         order_id = placed.json()["id"]
 
         cancelled = await client.delete(f"/orders/{order_id}", headers=alice.headers)
@@ -200,7 +200,7 @@ class TestOrderLifecycle:
     async def test_cancelling_twice_is_a_conflict(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        placed = await alice.place(order_type="LIMIT", limit_price="1.00", quantity="10")
+        placed = await alice.place(order_type="LIMIT", limit_price="59000")
         order_id = placed.json()["id"]
         await client.delete(f"/orders/{order_id}", headers=alice.headers)
 
@@ -212,7 +212,7 @@ class TestOrderLifecycle:
         [
             ({"order_type": "LIMIT"}, "requires a limit price"),
             ({"order_type": "STOP"}, "requires a stop price"),
-            ({"limit_price": "10"}, "must not carry a limit price"),
+            ({"limit_price": "59000"}, "must not carry a limit price"),
         ],
         ids=["limit-no-price", "stop-no-price", "market-with-price"],
     )
@@ -237,12 +237,12 @@ class TestOrderLifecycle:
     async def test_partial_fills_leave_the_order_working(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        placed = await alice.place(quantity="500")
-        await alice.quote(bid="149.98", ask="150.02", ask_size="100", bid_size="100")
+        placed = await alice.place(quantity="1.00")
+        await alice.quote(ask_size="0.40", bid_size="0.40")
 
         order = (await client.get(f"/orders/{placed.json()['id']}", headers=alice.headers)).json()
         assert order["status"] == "PARTIALLY_FILLED"
-        assert order["filled_quantity"] == "100"
+        assert order["filled_quantity"] == "0.4"
 
 
 class TestTenantIsolation:
@@ -251,14 +251,14 @@ class TestTenantIsolation:
     async def test_orders_do_not_leak(
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader
     ) -> None:
-        await alice.place(order_type="LIMIT", limit_price="1.00", quantity="10")
+        await alice.place(order_type="LIMIT", limit_price="59000")
         assert len((await client.get("/orders", headers=alice.headers)).json()) == 1
         assert (await client.get("/orders", headers=bob.headers)).json() == []
 
     async def test_positions_do_not_leak(
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader
     ) -> None:
-        await alice.place(quantity="100")
+        await alice.place()
         await alice.quote()
         assert len((await client.get("/positions", headers=alice.headers)).json()) == 1
         assert (await client.get("/positions", headers=bob.headers)).json() == []
@@ -267,7 +267,7 @@ class TestTenantIsolation:
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader
     ) -> None:
         """404 rather than 403: confirming it exists is itself a leak."""
-        placed = await alice.place(order_type="LIMIT", limit_price="1.00", quantity="10")
+        placed = await alice.place(order_type="LIMIT", limit_price="59000")
         response = await client.get(f"/orders/{placed.json()['id']}", headers=bob.headers)
         assert response.status_code == 404
 
@@ -292,7 +292,7 @@ class TestTenantIsolation:
     async def test_cancelling_another_users_order_is_refused(
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader
     ) -> None:
-        placed = await alice.place(order_type="LIMIT", limit_price="1.00", quantity="10")
+        placed = await alice.place(order_type="LIMIT", limit_price="59000")
         response = await client.delete(f"/orders/{placed.json()['id']}", headers=bob.headers)
         assert response.status_code == 404
 
@@ -306,28 +306,42 @@ class TestTenantIsolation:
 class TestMarketData:
     async def test_a_crossed_quote_is_refused(self, alice: Trader) -> None:
         """Bid above ask is not a market; accepting it would fill both sides at once."""
-        response = await alice.quote(bid="151.00", ask="150.00")
+        response = await alice.quote(bid="60020", ask="60000")
         assert response.status_code == 422
         assert "crossed" in response.json()["detail"]
 
     async def test_the_last_quote_is_readable(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.quote(bid="149.98", ask="150.02")
-        quote = (await client.get("/market/quote/AAPL", headers=alice.headers)).json()
-        assert quote["bid"] == "149.98"
-        assert quote["ask"] == "150.02"
+        await alice.quote()
+        quote = (await client.get(f"/market/quote/{SYMBOL}", headers=alice.headers)).json()
+        assert quote["bid"] == BID
+        assert quote["ask"] == ASK
 
     async def test_instruments_are_listed(self, client: httpx.AsyncClient) -> None:
-        symbols = {row["symbol"] for row in (await client.get("/instruments")).json()}
-        assert {"AAPL", "MSFT"} <= symbols
+        """Exactly the seven contract symbols the demo seeds, and no others."""
+        rows = (await client.get("/instruments")).json()
+        assert {row["symbol"] for row in rows} == {
+            "BTCUSD",
+            "ETHUSD",
+            "UKOIL",
+            "US30",
+            "USOIL",
+            "XAGUSD",
+            "XAUUSD",
+        }
+        by_symbol = {row["symbol"]: row for row in rows}
+        assert by_symbol["XAUUSD"]["contract_size"] == "100"
+        assert by_symbol["BTCUSD"]["contract_size"] == "1"
+        assert by_symbol["USOIL"]["step_size"] == "0.01"
+        assert by_symbol["USOIL"]["max_size"] == "1.00"
 
 
 class TestOperations:
     async def test_health_reports_engine_progress(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.place(order_type="LIMIT", limit_price="1.00", quantity="10")
+        await alice.place(order_type="LIMIT", limit_price="59000")
         health = (await client.get("/health")).json()
         assert health["status"] == "ok"
         assert health["events_processed"] > 0
@@ -337,7 +351,7 @@ class TestOperations:
     async def test_the_journal_records_every_event(self, app: FastAPI, alice: Trader) -> None:
         """The journal is the audit trail; the tables are projections of it."""
         before = app.state.journal.last_seq
-        await alice.place(quantity="100")
+        await alice.place()
         await alice.quote()
         assert app.state.journal.last_seq > before
 
@@ -362,7 +376,7 @@ class TestTheDashboardMount:
     ) -> None:
         assert (await client.get("/orders", headers=alice.headers)).status_code == 200
         assert (await client.get("/health")).status_code == 200
-        assert (await client.get("/market/book/AAPL")).status_code == 200
+        assert (await client.get(f"/market/book/{SYMBOL}")).status_code == 200
 
     async def test_an_absent_bundle_leaves_the_api_working(self, client: httpx.AsyncClient) -> None:
         """Development and CI both run with no build output, so this is the normal case

@@ -25,6 +25,16 @@ from tengine.api.config import Settings
 
 PASSWORD = "correct horse battery staple"
 
+# The seeded universe is fixed: seven contract instruments, and every volume is a
+# number of standard lots (0.01 to 1.00 in 0.01 steps). BTCUSD has contract_size 1,
+# so 0.10 lots is 0.10 bitcoin and its notional is price * 0.10. Prices below are
+# realistic for bitcoin, so the slippage and commission arithmetic are not toy-sized.
+SYMBOL = "BTCUSD"
+LOT = "0.1"
+BID = "59990"
+ASK = "60010"
+MID = "60000"  # the mid of BID/ASK, which is what a mark and a reference price resolve to
+
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
@@ -72,6 +82,7 @@ class Trader:
         self.access = ""
         self.refresh = ""
         self.account_id = ""
+        self.symbol = SYMBOL
 
     async def register(self, mode: str | None = None) -> Trader:
         payload: dict[str, object] = {"email": self.email, "password": PASSWORD}
@@ -94,16 +105,18 @@ class Trader:
     async def place(self, **fields: object) -> httpx.Response:
         payload: dict[str, object] = {
             "account_id": self.account_id,
-            "symbol": "AAPL",
+            "symbol": self.symbol,
             "side": "BUY",
             "order_type": "MARKET",
-            "quantity": "100",
+            "quantity": LOT,
         }
         payload.update(fields)
         return await self._client.post("/orders", headers=self.headers, json=payload)
 
-    async def quote(self, bid: str = "149.98", ask: str = "150.02", **sizes: str) -> httpx.Response:
-        payload = {"symbol": "AAPL", "bid": bid, "ask": ask, **sizes}
+    async def quote(
+        self, bid: str = BID, ask: str = ASK, symbol: str | None = None, **sizes: str
+    ) -> httpx.Response:
+        payload = {"symbol": symbol or self.symbol, "bid": bid, "ask": ask, **sizes}
         return await self._client.post("/market/quote", headers=self.headers, json=payload)
 
 

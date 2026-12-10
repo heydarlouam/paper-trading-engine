@@ -1,11 +1,30 @@
-# tengine
-
+# Paper Trading Engine (`tengine`)
 
 A multi-asset, multi-tenant paper-trading engine built around a deterministic,
 event-sourced fill core.
 
 Python 3.12 · FastAPI · SQLite + DuckDB · React + TypeScript · fully embedded, zero
 infrastructure.
+
+## Contents
+
+- [Status](#status)
+- [Quick start](#quick-start)
+- [Run it](#run-it)
+- [The one thing to know before reading the code](#the-one-thing-to-know-before-reading-the-code)
+- [Fills are deliberately pessimistic](#fills-are-deliberately-pessimistic)
+- [Users trade with each other, and the maker sets the price](#users-trade-with-each-other-and-the-maker-sets-the-price)
+- [The dashboard](#the-dashboard)
+- [The books balance, and that is tested rather than asserted](#the-books-balance-and-that-is-tested-rather-than-asserted)
+- [Productization work](#productization-work)
+- [Design decisions](#design-decisions)
+- [The same code path runs live and replay](#the-same-code-path-runs-live-and-replay)
+- [Risk is a pure function of a snapshot](#risk-is-a-pure-function-of-a-snapshot)
+- [Tenant isolation without row-level security](#tenant-isolation-without-row-level-security)
+- [Honest limitations](#honest-limitations)
+- [Demo trading contract](#demo-trading-contract)
+- [PostgreSQL in production](#postgresql-in-production)
+- [Licence](#licence)
 
 ## Status
 
@@ -211,8 +230,8 @@ append-only administrator status audit, PostgreSQL tenant isolation, and an opt-
 peer-matching mode. The shared demo keeps peer matching disabled by default.
 
 See [the load-test guide](docs/load-testing.md) for the 1,000-tenant acceptance profile.
-The repository currently has no license grant; see
-[licensing status](docs/legal/licensing-status.md) before commercial use or redistribution.
+The repository currently has no license grant and no `LICENSE` file, so all rights are
+reserved. Ask the author before commercial use or redistribution.
 
 ## Design decisions
 
@@ -231,6 +250,7 @@ The repository currently has no license grant; see
 | [0011](docs/decisions/ADR-0011-live-market-data.md) | One pump for live and replay; exact decoding at the wire; DuckDB for history |
 | [0012](docs/decisions/ADR-0012-options.md) | Floats are correct in `options/`, with exactly one sanctioned crossing back to money |
 | [0013](docs/decisions/ADR-0013-matching-engine.md) | A real order book *alongside* the quote-driven model, not instead of it |
+| [0014](docs/decisions/ADR-0014-postgresql-production-storage.md) | PostgreSQL for production, SQLite for development; RLS and one writer |
 
 ## The same code path runs live and replay
 
@@ -310,11 +330,6 @@ rather than regulatory compliance. All of this is documented in full in
 [docs/data-caveats.md](docs/data-caveats.md) — including one regulatory claim that is
 explicitly flagged as unverified.
 
-## Licence
-
-Personal portfolio project.
-
-
 ## Demo trading contract
 
 The active instrument universe is BTCUSD, ETHUSD, UKOIL, USOIL, US30, XAGUSD,
@@ -351,7 +366,24 @@ calculated by exact division by 300 and rounded upward. Maintenance requirements
 are 0.17% for long exposure and 0.20% for short exposure. The existing margin
 state machine and its recovery/liquidation transitions are preserved.
 
+## PostgreSQL in production
 
-## PostgreSQL
+SQLite stays the default for development and tests. For production, start the Compose
+overlay and set the three required secrets first:
 
-Production PostgreSQL setup, RLS policy, and operational constraints are documented in [docs/deployment/postgresql.md](docs/deployment/postgresql.md). SQLite remains the default for development and tests.
+```sh
+export TENGINE_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export TENGINE_POSTGRES_ADMIN_PASSWORD="<strong-url-safe-admin-password>"
+export TENGINE_POSTGRES_APP_PASSWORD="<strong-url-safe-app-password>"
+docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
+```
+
+Startup requires the current Alembic head, and a PostgreSQL advisory lock rejects a
+second API process. Keep one API worker and one replica: PostgreSQL does not make the
+in-process engine horizontally scalable. Full setup, RLS policy and operational
+constraints are in [docs/deployment/postgresql.md](docs/deployment/postgresql.md).
+
+## Licence
+
+Personal portfolio project. No `LICENSE` file is present, so there is no license grant:
+all rights are reserved. Ask the author before commercial use or redistribution.

@@ -32,6 +32,10 @@ def client(tmp_path: Path) -> TestClient:
         seed_deposit="100000",
         feed="none",
         quotes_require_admin=False,
+        # The tape tests stream a cross between two users, which needs the opt-in
+        # peer liquidity mode. Without it no print is ever published and the test
+        # waits on a socket that will never speak.
+        internal_matching=True,
         margin_watch=False,
     )
     return TestClient(create_app(settings))
@@ -52,12 +56,12 @@ def place(
     client: TestClient, token: str, account: str, side: str, price: str, quantity: str
 ) -> None:
     """Rest a good-till-cancelled limit order, which is what a maker does."""
-    client.post(
+    response = client.post(
         "/orders",
         headers={"Authorization": f"Bearer {token}"},
         json={
             "account_id": account,
-            "symbol": "AAPL",
+            "symbol": "BTCUSD",
             "side": side,
             "order_type": "LIMIT",
             "limit_price": price,
@@ -65,6 +69,9 @@ def place(
             "time_in_force": "GTC",
         },
     )
+    # A silent rejection here would leave the caller waiting on a socket forever, so
+    # the helper fails at the request instead of at the timeout.
+    assert response.status_code == 201, response.text
 
 
 class TestAuthentication:
@@ -156,10 +163,10 @@ class TestStreaming:
                     headers=headers,
                     json={
                         "account_id": account,
-                        "symbol": "AAPL",
+                        "symbol": "BTCUSD",
                         "side": "BUY",
                         "order_type": "MARKET",
-                        "quantity": "100",
+                        "quantity": "0.10",
                     },
                 )
                 accepted = json.loads(socket.receive_text())
@@ -169,11 +176,11 @@ class TestStreaming:
                     "/market/quote",
                     headers=headers,
                     json={
-                        "symbol": "AAPL",
-                        "bid": "149.98",
-                        "ask": "150.02",
-                        "bid_size": "500",
-                        "ask_size": "500",
+                        "symbol": "BTCUSD",
+                        "bid": "59990",
+                        "ask": "60010",
+                        "bid_size": "1.00",
+                        "ask_size": "1.00",
                     },
                 )
 
@@ -182,7 +189,7 @@ class TestStreaming:
                 assert quote["event_type"] == "market.quote"
                 fill = json.loads(socket.receive_text())
                 assert fill["event_type"] == "order.filled"
-                assert fill["payload"]["quantity"] == "100"
+                assert fill["payload"]["quantity"] == "0.1"
 
     def test_money_arrives_as_a_string_never_a_float(self, client: TestClient) -> None:
         """A JSON number would be a float in every browser, undoing the fixed point."""
@@ -195,11 +202,11 @@ class TestStreaming:
                 client.post(
                     "/market/quote",
                     headers=headers,
-                    json={"symbol": "AAPL", "bid": "149.98", "ask": "150.02"},
+                    json={"symbol": "BTCUSD", "bid": "59990", "ask": "60010"},
                 )
                 quote = json.loads(socket.receive_text())
 
-        assert quote["payload"]["bid"] == "149.98"
+        assert quote["payload"]["bid"] == "59990"
         assert isinstance(quote["payload"]["bid"], str)
 
     def test_another_users_fills_are_not_streamed(self, client: TestClient) -> None:
@@ -218,21 +225,21 @@ class TestStreaming:
                     headers=alice_headers,
                     json={
                         "account_id": alice_account,
-                        "symbol": "AAPL",
+                        "symbol": "BTCUSD",
                         "side": "BUY",
                         "order_type": "MARKET",
-                        "quantity": "100",
+                        "quantity": "0.10",
                     },
                 )
                 client.post(
                     "/market/quote",
                     headers=alice_headers,
                     json={
-                        "symbol": "AAPL",
-                        "bid": "149.98",
-                        "ask": "150.02",
-                        "bid_size": "500",
-                        "ask_size": "500",
+                        "symbol": "BTCUSD",
+                        "bid": "59990",
+                        "ask": "60010",
+                        "bid_size": "1.00",
+                        "ask_size": "1.00",
                     },
                 )
 
@@ -253,17 +260,17 @@ class TestTheTape:
             taker_token, taker_account = register(client, "taker@example.com", mode="MARGIN")
             watcher_token, _ = register(client, "watcher@example.com")
 
-            place(client, maker_token, maker_account, "SELL", "100.00", "50")
+            place(client, maker_token, maker_account, "SELL", "60100", "0.50")
 
             with client.websocket_connect(f"/ws?token={watcher_token}") as socket:
                 assert socket.receive_json()["type"] == "ready"
 
-                place(client, taker_token, taker_account, "BUY", "101.00", "50")
+                place(client, taker_token, taker_account, "BUY", "60200", "0.50")
 
                 printed = json.loads(socket.receive_text())
                 assert printed["event_type"] == "market.trade_executed"
-                assert printed["payload"]["price"] == "100"
-                assert printed["payload"]["quantity"] == "50"
+                assert printed["payload"]["price"] == "60100"
+                assert printed["payload"]["quantity"] == "0.5"
                 assert printed["payload"]["aggressor"] == "BUY"
 
     def test_the_print_names_nobody(self, client: TestClient) -> None:
@@ -274,11 +281,11 @@ class TestTheTape:
             taker_token, taker_account = register(client, "taker@example.com", mode="MARGIN")
             watcher_token, _ = register(client, "watcher@example.com")
 
-            place(client, maker_token, maker_account, "SELL", "100.00", "50")
+            place(client, maker_token, maker_account, "SELL", "60100", "0.50")
 
             with client.websocket_connect(f"/ws?token={watcher_token}") as socket:
                 socket.receive_json()
-                place(client, taker_token, taker_account, "BUY", "101.00", "50")
+                place(client, taker_token, taker_account, "BUY", "60200", "0.50")
                 raw = socket.receive_text()
 
         assert "account" not in raw
@@ -291,11 +298,11 @@ class TestTheTape:
             maker_token, maker_account = register(client, "maker@example.com", mode="MARGIN")
             taker_token, taker_account = register(client, "taker@example.com", mode="MARGIN")
 
-            place(client, maker_token, maker_account, "SELL", "100.00", "50")
+            place(client, maker_token, maker_account, "SELL", "60100", "0.50")
 
             with client.websocket_connect(f"/ws?token={maker_token}") as socket:
                 assert socket.receive_json()["type"] == "ready"
-                place(client, taker_token, taker_account, "BUY", "101.00", "50")
+                place(client, taker_token, taker_account, "BUY", "60200", "0.50")
 
                 # The public print, then the maker's own fill -- and nothing belonging
                 # to the taker, whose acceptance and fill were published to the bus in

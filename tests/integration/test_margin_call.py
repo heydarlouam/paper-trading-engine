@@ -2,8 +2,8 @@
 
 > Margin call triggers and liquidates in a scripted scenario.
 
-The scenario is a $10,000 margin account that buys 200 shares at $100 on two-to-one
-leverage, then watches the market fall. It runs through the whole stack -- the risk
+The scenario is a $10,000 margin account that buys 200 units at $100 on two-to-one
+leverage, then watches the market fall. The policy is supplied explicitly below. It runs through the whole stack -- the risk
 gate, the engine, the ledger, the margin heartbeat -- with a ``ManualClock`` and quotes
 driven by hand, so the crash happens exactly when the test says it does.
 
@@ -45,7 +45,7 @@ from tengine.core.fixed import Money, Price, Quantity
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
-from tengine.risk.policy import MarginState
+from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.runtime.margin_watch import MarginWatch
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
@@ -53,6 +53,22 @@ from tengine.runtime.runner import EngineRunner
 ACCOUNT = AccountId("acct-margin")
 AAPL = InstrumentId("AAPL")
 SECOND_NS = 1_000_000_000
+
+POLICY = RiskPolicy(
+    leverage=2,
+    initial_margin_bps=5_000,
+    maintenance_long_bps=2_500,
+    maintenance_short_bps=3_000,
+    day_trade_multiplier=2,
+)
+"""The 2:1 policy this scenario's arithmetic assumes, stated explicitly.
+
+The deployment default is 1:300 with a 0.17% maintenance rate. Under it the call and
+liquidation thresholds for this position sit a cent apart (equity 200p - 10,000 against
+0.34p of requirement), so they cannot be stepped across with distinct prices and the
+boundary test would prove nothing. Passing the policy in tests the state machine rather
+than the deployment constant, which is what ``RiskPolicy`` exists for.
+"""
 
 
 class Scenario:
@@ -115,7 +131,7 @@ class Scenario:
 async def scenario(tmp_path: Path) -> AsyncIterator[Scenario]:
     journal = EventJournal(tmp_path / "margin.jsonl")
     engine, books = EngineState(), Bookkeeper()
-    gate = RiskGate(engine=engine, books=books)
+    gate = RiskGate(engine=engine, books=books, policy=POLICY)
     gate.register_account(ACCOUNT, is_margin=True)
 
     runner = EngineRunner(

@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tests.integration.conftest import PASSWORD, Trader
+from tests.integration.conftest import LOT, PASSWORD, Trader
 
 
 async def margin_trader(client: httpx.AsyncClient, email: str) -> Trader:
@@ -26,14 +26,18 @@ async def margin_trader(client: httpx.AsyncClient, email: str) -> Trader:
 
 
 class TestAccountMode:
-    async def test_the_default_account_is_cash(
+    async def test_the_demo_account_is_a_margin_account(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """Cash cannot borrow, so it cannot be called. The safe default."""
+        """This deployment runs one 1:300 leverage policy for every account.
+
+        The bootstrap moves every account to MARGIN, so a registered account is a
+        margin account whether or not the caller asked for one.
+        """
         risk = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
-        assert risk["mode"] == "CASH"
+        assert risk["mode"] == "MARGIN"
 
     async def test_a_margin_account_can_be_requested(self, client: httpx.AsyncClient) -> None:
         trader = await margin_trader(client, "margin@example.com")
@@ -62,21 +66,20 @@ class TestRiskEndpoint:
         assert risk["maintenance_requirement"] == "0"
         assert risk["deficiency"] == "0"
 
-    async def test_a_cash_account_has_no_leverage(
+    async def test_the_1_to_300_policy_sets_the_three_buying_powers(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
+        """Cash is unchanged; overnight buys 300x the uncommitted equity.
+
+        A flat account has committed nothing, so its 100,000 of equity supports
+        30,000,000 of notional overnight. Intraday is four times maintenance excess,
+        which is 400,000 while the account holds nothing.
+        """
         risk = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
         assert risk["cash_buying_power"] == "100000"
-        assert risk["overnight_buying_power"] == "100000"
-
-    async def test_a_margin_account_gets_two_to_one(self, client: httpx.AsyncClient) -> None:
-        trader = await margin_trader(client, "margin@example.com")
-        risk = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        assert risk["overnight_buying_power"] == "200000"
+        assert risk["overnight_buying_power"] == "30000000"
         assert risk["day_trade_buying_power"] == "400000"
 
     async def test_the_regime_is_reported(self, client: httpx.AsyncClient, alice: Trader) -> None:
@@ -90,8 +93,8 @@ class TestRiskEndpoint:
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "margin@example.com")
-        await trader.place(quantity="100")
-        await trader.quote(bid="149.98", ask="150.02", bid_size="500", ask_size="500")
+        await trader.place()
+        await trader.quote(bid_size="1.00", ask_size="1.00")
 
         risk = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
@@ -107,43 +110,53 @@ class TestRiskEndpoint:
 
 
 class TestBuyingPowerIsEnforced:
-    async def test_an_unaffordable_order_is_refused(
+    async def test_the_volume_cap_binds_before_buying_power_does(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """$100,000 of cash cannot buy $150,000 of stock."""
-        await alice.quote(bid="149.98", ask="150.02", bid_size="5000", ask_size="5000")
-        response = await alice.place(order_type="LIMIT", limit_price="150", quantity="1000")
-        assert response.status_code == 422
-        assert "insufficient buying power" in response.json()["detail"]
+        """Under 1:300 the largest allowed order is still affordable, so the cap binds.
+
+        XAUUSD's contract size is 100: a full lot at 3,000 is 300,000 of notional,
+        which 30,000,000 of overnight buying power covers. What the API refuses is a
+        volume above the instrument's 1.00-lot maximum, and it refuses it as a 422.
+        """
+        await alice.quote(symbol="XAUUSD", bid="2999", ask="3001")
+        oversized = await alice.place(
+            symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="2.00"
+        )
+        assert oversized.status_code == 422
+        assert "between" in oversized.json()["detail"]
+
+        full_lot = await alice.place(
+            symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="1.00"
+        )
+        assert full_lot.status_code == 201, full_lot.text
 
     async def test_an_affordable_order_goes_through(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.quote(bid="149.98", ask="150.02", bid_size="5000", ask_size="5000")
-        response = await alice.place(order_type="LIMIT", limit_price="150", quantity="100")
+        await alice.quote()
+        response = await alice.place(order_type="LIMIT", limit_price="60000")
         assert response.status_code == 201
 
-    async def test_a_cash_account_cannot_short(
+    async def test_a_flat_margin_account_can_short(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.quote(bid="149.98", ask="150.02", bid_size="5000", ask_size="5000")
-        response = await alice.place(side="SELL", order_type="LIMIT", limit_price="150")
-        assert response.status_code == 422
-        assert "margin account" in response.json()["detail"]
+        """Every account on this deployment is a margin account, so a short is allowed.
 
-    async def test_a_margin_account_can_short(self, client: httpx.AsyncClient) -> None:
-        trader = await margin_trader(client, "margin@example.com")
-        await trader.quote(bid="149.98", ask="150.02", bid_size="5000", ask_size="5000")
-        response = await trader.place(side="SELL", order_type="LIMIT", limit_price="150")
-        assert response.status_code == 201
+        The cash-account refusal in ``risk.pretrade`` is covered by the unit tests; it
+        is unreachable over this API because the deployment forces MARGIN.
+        """
+        await alice.quote()
+        response = await alice.place(side="SELL", order_type="LIMIT", limit_price="60000")
+        assert response.status_code == 201, response.text
 
     async def test_closing_is_always_allowed(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
         """Refusing a close would trap a trader in the position they are escaping."""
-        await alice.place(quantity="100")
-        await alice.quote(bid="149.98", ask="150.02", bid_size="500", ask_size="500")
-        response = await alice.place(side="SELL", quantity="100")
+        await alice.place()
+        await alice.quote(bid_size="1.00", ask_size="1.00")
+        response = await alice.place(side="SELL", quantity=LOT)
         assert response.status_code == 201
 
     async def test_pending_limit_order_reserves_and_cancel_releases_margin(

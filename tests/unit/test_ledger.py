@@ -158,7 +158,9 @@ class TestWithdrawalPosting:
         transaction = post_withdrawal(event)
         assert ledger.post(transaction) is True
         assert ledger.post(post_withdrawal(event)) is False
-        assert ledger.cash(ALICE).is_zero
+        # One withdrawal of 125.50 from a zero balance: cash is -125.50, and the
+        # replayed post must not move it a second time.
+        assert ledger.cash(ALICE) == Money.parse("-125.50")
         assert ledger.balance(ALICE, LedgerAccount.WITHDRAWALS) == Money.parse("125.50")
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import httpx
 
-from tests.integration.conftest import Trader
+from tests.integration.conftest import ASK, BID, MID, Trader
 
 
 class TestTheChain:
@@ -19,28 +19,28 @@ class TestTheChain:
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
         """No quote yet, so there is nothing to price around. A refusal, not a guess."""
-        response = await client.get("/options/chain/AAPL", headers=alice.headers)
+        response = await client.get("/options/chain/BTCUSD", headers=alice.headers)
         assert response.status_code == 422
         assert "cannot be priced without a spot" in response.json()["detail"]
 
     async def test_it_prices_a_ladder_around_the_money(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.quote(bid="149.98", ask="150.02")
+        await alice.quote()
         response = await client.get(
-            "/options/chain/AAPL",
+            "/options/chain/BTCUSD",
             headers=alice.headers,
             params={"strikes": 2, "expiry_days": 30, "volatility": 0.25},
         )
         assert response.status_code == 200
         body = response.json()
 
-        assert body["spot"] == "150", "the mid of 149.98 / 150.02"
+        assert body["spot"] == MID, f"the mid of {BID} / {ASK}"
         assert body["model"] == "black-scholes"
         assert len(body["contracts"]) == 10, "5 strikes x 2 rights"
 
         strikes = sorted({c["strike"] for c in body["contracts"]}, key=float)
-        assert strikes == ["140", "145", "150", "155", "160"]
+        assert strikes == ["59990", "59995", "60000", "60005", "60010"]
 
     async def test_money_crosses_as_strings_and_greeks_as_numbers(
         self, client: httpx.AsyncClient, alice: Trader
@@ -48,7 +48,7 @@ class TestTheChain:
         """The split is deliberate: prices are exact decimals, Greeks are estimates."""
         await alice.quote()
         body = (
-            await client.get("/options/chain/AAPL", headers=alice.headers, params={"strikes": 1})
+            await client.get("/options/chain/BTCUSD", headers=alice.headers, params={"strikes": 1})
         ).json()
         contract = body["contracts"][0]
 
@@ -63,7 +63,7 @@ class TestTheChain:
     ) -> None:
         """So a value cannot be lifted out of this API without it."""
         await alice.quote()
-        body = (await client.get("/options/chain/AAPL", headers=alice.headers)).json()
+        body = (await client.get("/options/chain/BTCUSD", headers=alice.headers)).json()
         assert "no options feed" in body["caveat"]
 
     async def test_a_call_and_a_put_at_the_money_have_opposing_deltas(
@@ -71,12 +71,12 @@ class TestTheChain:
     ) -> None:
         await alice.quote()
         body = (
-            await client.get("/options/chain/AAPL", headers=alice.headers, params={"strikes": 1})
+            await client.get("/options/chain/BTCUSD", headers=alice.headers, params={"strikes": 1})
         ).json()
         by_key = {(c["strike"], c["right"]): c for c in body["contracts"]}
 
-        assert by_key[("150", "CALL")]["delta"] > 0
-        assert by_key[("150", "PUT")]["delta"] < 0
+        assert by_key[("60000", "CALL")]["delta"] > 0
+        assert by_key[("60000", "PUT")]["delta"] < 0
 
     async def test_the_lattice_can_be_requested_instead(
         self, client: httpx.AsyncClient, alice: Trader
@@ -84,7 +84,7 @@ class TestTheChain:
         await alice.quote()
         body = (
             await client.get(
-                "/options/chain/AAPL",
+                "/options/chain/BTCUSD",
                 headers=alice.headers,
                 params={"strikes": 1, "american": "true", "steps": 51},
             )
@@ -105,18 +105,18 @@ class TestTheChain:
         assert response.status_code == 404
 
     async def test_it_requires_authentication(self, client: httpx.AsyncClient) -> None:
-        assert (await client.get("/options/chain/AAPL")).status_code == 401
+        assert (await client.get("/options/chain/BTCUSD")).status_code == 401
 
 
 class TestASingleContract:
     async def test_it_prices_by_occ_symbol(self, client: httpx.AsyncClient, alice: Trader) -> None:
         await alice.quote()
-        response = await client.get("/options/quote/AAPL301220C00150000", headers=alice.headers)
+        response = await client.get("/options/quote/BTCUSD301220C60000000", headers=alice.headers)
         assert response.status_code == 200
         body = response.json()
 
-        assert body["symbol"] == "AAPL301220C00150000"
-        assert body["strike"] == "150"
+        assert body["symbol"] == "BTCUSD301220C60000000"
+        assert body["strike"] == "60000"
         assert body["right"] == "CALL"
         assert body["multiplier"] == 100
 
@@ -125,9 +125,9 @@ class TestASingleContract:
     ) -> None:
         await alice.quote()
         body = (
-            await client.get("/options/quote/AAPL301220C00120000", headers=alice.headers)
+            await client.get("/options/quote/BTCUSD301220C59000000", headers=alice.headers)
         ).json()
-        assert body["intrinsic"] == "30", "spot 150 less the 120 strike"
+        assert body["intrinsic"] == "1000", "spot 60000 less the 59000 strike"
 
     async def test_a_malformed_symbol_is_a_422(
         self, client: httpx.AsyncClient, alice: Trader
@@ -144,7 +144,7 @@ class TestImpliedVolatility:
         await alice.quote()
         quoted = (
             await client.get(
-                "/options/quote/AAPL301220C00150000",
+                "/options/quote/BTCUSD301220C60000000",
                 headers=alice.headers,
                 params={"volatility": 0.25},
             )
@@ -154,7 +154,7 @@ class TestImpliedVolatility:
             "/options/implied-volatility",
             headers=alice.headers,
             json={
-                "symbol": "AAPL301220C00150000",
+                "symbol": "BTCUSD301220C60000000",
                 "market_price": quoted["theoretical_price"],
             },
         )
@@ -171,7 +171,7 @@ class TestImpliedVolatility:
         response = await client.post(
             "/options/implied-volatility",
             headers=alice.headers,
-            json={"symbol": "AAPL301220C00150000", "market_price": "9999"},
+            json={"symbol": "BTCUSD301220C60000000", "market_price": "999999"},
         )
         assert response.status_code == 422
         assert "ceiling" in response.json()["detail"]
@@ -184,7 +184,7 @@ class TestImpliedVolatility:
         response = await client.post(
             "/options/implied-volatility",
             headers=alice.headers,
-            json={"symbol": "AAPL301220C00900000", "market_price": "0", "spot": "150"},
+            json={"symbol": "BTCUSD301220C89990000", "market_price": "0", "spot": "60000"},
         )
         assert response.status_code == 422
         assert "indeterminate" in response.json()["detail"]
@@ -196,13 +196,13 @@ class TestImpliedVolatility:
             "/options/implied-volatility",
             headers=alice.headers,
             json={
-                "symbol": "AAPL301220C00150000",
+                "symbol": "BTCUSD301220C60000000",
                 "market_price": "20",
-                "spot": "150",
+                "spot": "60000",
             },
         )
         assert response.status_code == 200
-        assert response.json()["spot"] == "150"
+        assert response.json()["spot"] == "60000"
 
     async def test_a_price_as_a_json_number_is_rejected(
         self, client: httpx.AsyncClient, alice: Trader
@@ -211,6 +211,6 @@ class TestImpliedVolatility:
         response = await client.post(
             "/options/implied-volatility",
             headers=alice.headers,
-            json={"symbol": "AAPL301220C00150000", "market_price": 12.34, "spot": "150"},
+            json={"symbol": "BTCUSD301220C60000000", "market_price": 12.34, "spot": "60000"},
         )
         assert response.status_code == 422

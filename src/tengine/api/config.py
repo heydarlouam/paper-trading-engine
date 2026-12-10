@@ -139,8 +139,9 @@ class Settings:
     """
 
     default_account_mode: str = field(default_factory=lambda: _env("ACCOUNT_MODE", "MARGIN"))
-    """CASH or MARGIN for newly registered accounts. Cash is the safe default: it cannot
-    borrow, so it cannot be called."""
+    """Account mode for newly registered accounts. Only ``MARGIN`` is supported: the demo
+    contract runs every account at fixed 1:300 leverage, and ``__post_init__`` refuses
+    any other value rather than letting a deployment start in an untested mode."""
 
     def __post_init__(self) -> None:
         # RFC 7518 §3.2 puts the floor for HS256 at the hash output size. PyJWT only

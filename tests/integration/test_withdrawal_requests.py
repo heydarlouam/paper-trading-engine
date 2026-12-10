@@ -178,6 +178,10 @@ async def test_withdrawal_cannot_consume_reserved_pending_margin(client, app) ->
     from tests.integration.conftest import Trader
 
     trader = await Trader(client, "withdrawal-margin@example.com").register(mode="MARGIN")
+    # Approval is an administrator action. Without the promotion the request is
+    # refused with 403 at the authorisation boundary and never reaches the reserve
+    # check this test is about.
+    await _promote(app, trader)
     await trader.quote(symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1")
     order = await trader.place(
         symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="0.10"

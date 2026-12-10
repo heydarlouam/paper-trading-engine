@@ -41,6 +41,10 @@ packages = ["src/tengine"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# pytest-asyncio 1.x warns (and the warnings-as-errors policy turns it into a hard
+# failure) when the fixture loop scope is left implicit. Pin it to the behaviour the
+# suite was written against.
+asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
 
 [tool.ruff]
