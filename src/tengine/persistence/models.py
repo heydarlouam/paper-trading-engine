@@ -295,6 +295,7 @@ class LedgerEntry(AccountScoped, Base):
 
 class AdminAdjustment(AccountScoped, Base):
     """Immutable audit projection of an administrator cash adjustment."""
+
     __tablename__ = "admin_adjustments"
     id: Mapped[str] = mapped_column(_ID, primary_key=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)

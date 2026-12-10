@@ -161,8 +161,10 @@ def post_admin_adjustment(event: AdminBalanceAdjusted) -> Transaction:
         account_id=event.account_id,
         idempotency_key=f"admin-adjustment:{event.idempotency_key}",
         ts_ns=event.ts_ns,
-        memo=(f"admin {event.direction.value.lower()} {event.amount} "
-              f"by {event.actor_user_id}: {event.reason}"),
+        memo=(
+            f"admin {event.direction.value.lower()} {event.amount} "
+            f"by {event.actor_user_id}: {event.reason}"
+        ),
         entries=entries,
     )
 

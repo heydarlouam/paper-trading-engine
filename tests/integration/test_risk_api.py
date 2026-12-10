@@ -151,9 +151,7 @@ class TestBuyingPowerIsEnforced:
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "pending-margin@example.com")
-        await trader.quote(
-            symbol="XAUUSD", bid="3001", ask="3002", bid_size="10", ask_size="10"
-        )
+        await trader.quote(symbol="XAUUSD", bid="3001", ask="3002", bid_size="10", ask_size="10")
         before = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
@@ -172,9 +170,7 @@ class TestBuyingPowerIsEnforced:
             before["overnight_buying_power"]
         )
 
-        cancelled = await client.delete(
-            f"/orders/{order.json()['id']}", headers=trader.headers
-        )
+        cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
         assert cancelled.status_code == 200, cancelled.text
         released = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
@@ -187,9 +183,7 @@ class TestBuyingPowerIsEnforced:
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "partial-pending@example.com")
-        await trader.quote(
-            symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1"
-        )
+        await trader.quote(symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1")
         order = await trader.place(
             symbol="XAUUSD",
             order_type="LIMIT",
@@ -211,9 +205,7 @@ class TestBuyingPowerIsEnforced:
         assert Decimal(after_fill["pending_margin"]) > 0
         assert Decimal(after_fill["pending_margin"]) < Decimal(before_fill["pending_margin"])
 
-        cancelled = await client.delete(
-            f"/orders/{order.json()['id']}", headers=trader.headers
-        )
+        cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
         assert cancelled.status_code == 200, cancelled.text
         after_cancel = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)

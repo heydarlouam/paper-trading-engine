@@ -1,4 +1,5 @@
 """Authorization, ledger posting and idempotency for admin adjustments."""
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -14,9 +15,7 @@ from tengine.tenancy.scoping import mark_unscoped
 async def _promote(app, trader) -> None:
     async with app.state.session_factory() as session:
         mark_unscoped(session)
-        user = (
-            await session.execute(select(User).where(User.email == trader.email))
-        ).scalar_one()
+        user = (await session.execute(select(User).where(User.email == trader.email))).scalar_one()
         user.is_admin = True
         await session.commit()
 
@@ -34,9 +33,7 @@ async def test_non_admin_cannot_adjust_any_account(client, alice, bob) -> None:
 @pytest.mark.asyncio
 async def test_admin_adjustments_are_ledger_backed_and_idempotent(app, client, alice, bob) -> None:
     await _promote(app, alice)
-    before = (
-        await client.get(f"/accounts/{bob.account_id}/balances", headers=bob.headers)
-    ).json()
+    before = (await client.get(f"/accounts/{bob.account_id}/balances", headers=bob.headers)).json()
     initial = Decimal(before["cash"])
 
     credit = await client.post(

@@ -437,6 +437,7 @@ class FinancialDirection(Enum):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AdminBalanceAdjusted(Event):
     """Auditable administrator credit/debit command."""
+
     EVENT_TYPE: ClassVar[str] = "funds.admin_adjusted"
     adjustment_id: str
     idempotency_key: str

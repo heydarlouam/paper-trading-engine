@@ -1,4 +1,5 @@
 """Privileged financial operations submitted through the durable engine boundary."""
+
 from __future__ import annotations
 
 import uuid

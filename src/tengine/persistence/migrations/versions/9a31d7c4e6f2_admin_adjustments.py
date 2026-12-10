@@ -3,6 +3,7 @@
 Revision ID: 9a31d7c4e6f2
 Revises: fe2be693cccb
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -25,7 +26,9 @@ def upgrade() -> None:
         sa.Column("reason", sa.Text(), nullable=False),
         sa.Column("idempotency_key", sa.String(length=96), nullable=False),
         sa.Column("created_at_ns", sa.Integer(), nullable=False),
-        sa.CheckConstraint("direction IN ('CREDIT', 'DEBIT')", name="ck_admin_adjustment_direction"),
+        sa.CheckConstraint(
+            "direction IN ('CREDIT', 'DEBIT')", name="ck_admin_adjustment_direction"
+        ),
         sa.CheckConstraint("amount > 0", name="ck_admin_adjustment_amount_positive"),
         sa.ForeignKeyConstraint(["account_id"], ["accounts.id"]),
         sa.ForeignKeyConstraint(["actor_user_id"], ["users.id"]),
