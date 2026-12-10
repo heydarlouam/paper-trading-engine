@@ -32,9 +32,12 @@ from tengine.core.events import (
     OrderRiskRejected,
     OrderSubmitted,
 )
+from tengine.core.fixed import Money, Price, Rounding
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.oms.order import Order
 from tengine.risk.daytrades import DayTradeCounter
+from tengine.risk.margin import initial_requirement
 from tengine.risk.monitor import MarginAssessment, assess
 from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.risk.pretrade import evaluate
@@ -72,13 +75,47 @@ class RiskGate:
     # ---- state --------------------------------------------------------------
 
     def snapshot(self, account_id: AccountId, now_ns: int) -> AccountSnapshot:
+        pending_margin = Money.zero()
+        pending_cash = Money.zero()
+        is_margin = self.is_margin(account_id)
+        for order in self.engine.working_orders():
+            if order.account_id != account_id:
+                continue
+            price = self._pending_order_price(order)
+            if price is None or not order.leaves_quantity.is_positive:
+                continue
+            notional = price.notional(
+                order.leaves_quantity,
+                Rounding.UP,
+                self.books.portfolio.multiplier(order.instrument_id),
+            )
+            if is_margin:
+                pending_margin = pending_margin + initial_requirement(notional, self.policy)
+            else:
+                pending_cash = pending_cash + notional
+
         return snapshot_of(
             self.books,
             account_id,
             marks_for(self.engine, self.books, account_id),
-            is_margin_account=self.is_margin(account_id),
+            is_margin_account=is_margin,
             day_trades_used=self.day_trades.count(account_id, now_ns),
+            pending_margin=pending_margin,
+            pending_cash=pending_cash,
         )
+
+    def _pending_order_price(self, order: Order) -> Price | None:
+        """Conservative price used to reserve buying power for an unfilled order."""
+        quote = self.engine.last_quote(order.instrument_id)
+        market_price = None
+        if quote is not None:
+            market_price = quote.ask if order.side.value == "BUY" else quote.bid
+        candidates = [
+            price
+            for price in (order.limit_price, order.stop_price, market_price)
+            if price is not None
+        ]
+        return max(candidates) if candidates else None
 
     def assess(self, account_id: AccountId, now_ns: int) -> MarginAssessment:
         return assess(self.snapshot(account_id, now_ns), self.policy)

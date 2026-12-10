@@ -109,6 +109,8 @@ async def account_risk(
         deficiency=str(assessment.deficiency),
         margin_ratio_bps=assessment.margin_ratio_bps,
         cash_buying_power=str(cash_buying_power(snapshot)),
+        pending_margin=str(snapshot.pending_margin),
+        pending_cash=str(snapshot.pending_cash),
         overnight_buying_power=str(overnight_buying_power(snapshot, gate.policy)),
         day_trade_buying_power=str(day_trade_buying_power(snapshot, gate.policy)),
         day_trades_used=snapshot.day_trades_used,

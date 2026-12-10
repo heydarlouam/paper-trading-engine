@@ -57,6 +57,12 @@ class AccountSnapshot:
     day_trades_used: int = 0
     """Day trades in the rolling five-day window, for the PDT rule."""
 
+    pending_margin: Money = field(default_factory=Money.zero)
+    """Initial margin reserved by working orders on a margin account."""
+
+    pending_cash: Money = field(default_factory=Money.zero)
+    """Full notional reserved by working orders on a cash account."""
+
     unmarked: tuple[InstrumentId, ...] = ()
     """Instruments valued at cost because no quote was available. Surfaced, not hidden."""
 
@@ -94,6 +100,8 @@ def snapshot_of(
     *,
     is_margin_account: bool = False,
     day_trades_used: int = 0,
+    pending_margin: Money | None = None,
+    pending_cash: Money | None = None,
 ) -> AccountSnapshot:
     """Value an account at the given marks.
 
@@ -140,6 +148,8 @@ def snapshot_of(
         short_market_value=shorts,
         is_margin_account=is_margin_account,
         day_trades_used=day_trades_used,
+        pending_margin=Money.zero() if pending_margin is None else pending_margin,
+        pending_cash=Money.zero() if pending_cash is None else pending_cash,
         unmarked=tuple(stale),
         positions=tuple(exposures),
     )

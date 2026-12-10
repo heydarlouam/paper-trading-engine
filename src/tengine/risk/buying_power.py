@@ -23,8 +23,8 @@ from __future__ import annotations
 
 from enum import Enum
 
-from tengine.core.fixed import Money, Rounding, div_round
-from tengine.risk.margin import maintenance_excess
+from tengine.core.fixed import Money
+from tengine.risk.margin import initial_requirement, maintenance_excess
 from tengine.risk.policy import DayTradingRegime, RiskPolicy
 from tengine.risk.snapshot import AccountSnapshot
 
@@ -50,7 +50,7 @@ def cash_buying_power(snapshot: AccountSnapshot) -> Money:
     age of every credit, and the effect on a paper account is a delay rather than a
     different answer. Noted rather than silently omitted.
     """
-    return _floor_at_zero(snapshot.cash)
+    return _floor_at_zero(snapshot.cash - snapshot.pending_cash)
 
 
 def overnight_buying_power(snapshot: AccountSnapshot, policy: RiskPolicy) -> Money:
@@ -65,7 +65,7 @@ def overnight_buying_power(snapshot: AccountSnapshot, policy: RiskPolicy) -> Mon
     if not snapshot.is_margin_account:
         return cash_buying_power(snapshot)
 
-    committed = Money(div_round(snapshot.gross_exposure.raw, policy.leverage, Rounding.UP))
+    committed = initial_requirement(snapshot.gross_exposure, policy) + snapshot.pending_margin
     excess = snapshot.equity - committed
     if not excess.is_positive:
         return Money.zero()
@@ -89,7 +89,7 @@ def day_trade_buying_power(snapshot: AccountSnapshot, policy: RiskPolicy) -> Mon
     if not _qualifies_for_day_trading(snapshot, policy):
         return overnight_buying_power(snapshot, policy)
 
-    excess = maintenance_excess(snapshot, policy)
+    excess = maintenance_excess(snapshot, policy) - snapshot.pending_margin
     if not excess.is_positive:
         return Money.zero()
     return excess.times_int(policy.day_trade_multiplier)

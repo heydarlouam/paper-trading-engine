@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -143,6 +145,42 @@ class TestBuyingPowerIsEnforced:
         await alice.quote(bid="149.98", ask="150.02", bid_size="500", ask_size="500")
         response = await alice.place(side="SELL", quantity="100")
         assert response.status_code == 201
+
+
+    async def test_pending_limit_order_reserves_and_cancel_releases_margin(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        trader = await margin_trader(client, "pending-margin@example.com")
+        await trader.quote(
+            symbol="XAUUSD", bid="3001", ask="3002", bid_size="10", ask_size="10"
+        )
+        before = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        order = await trader.place(
+            symbol="XAUUSD",
+            order_type="LIMIT",
+            limit_price="3000",
+            quantity="0.10",
+        )
+        assert order.status_code == 201, order.text
+        reserved = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(reserved["pending_margin"]) > 0
+        assert Decimal(reserved["overnight_buying_power"]) < Decimal(
+            before["overnight_buying_power"]
+        )
+
+        cancelled = await client.delete(
+            f"/orders/{order.json()['id']}", headers=trader.headers
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        released = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(released["pending_margin"]) == 0
+        assert released["overnight_buying_power"] == before["overnight_buying_power"]
 
 
 class TestMetricsEndpoint:

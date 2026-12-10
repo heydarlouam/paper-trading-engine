@@ -439,6 +439,8 @@ class AccountRiskOut(Base):
     deficiency: str
     margin_ratio_bps: int
     cash_buying_power: str
+    pending_margin: str
+    pending_cash: str
     overnight_buying_power: str
     day_trade_buying_power: str
     day_trades_used: int
