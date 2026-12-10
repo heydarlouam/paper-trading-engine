@@ -72,12 +72,37 @@ async def seed_instruments(session: AsyncSession, symbols: Iterable[str]) -> int
 
 
 async def load_instrument_multipliers(session: AsyncSession) -> dict[InstrumentId, int]:
-    """Load contract multipliers before recovery and engine startup."""
+    """Load and cross-check contract_size before recovery and engine startup.
+
+    The legacy database column is named multiplier; contract_specs exposes the same
+    value as contract_size. Both are written together by seed_instruments. Refuse to
+    start if they ever drift, rather than letting risk, API validation, and accounting
+    use different contract definitions.
+    """
     mark_unscoped(session)
     rows = await session.execute(
-        select(models.Instrument.id, models.Instrument.multiplier).where(models.Instrument.is_active.is_(True))
+        select(
+            models.Instrument.id,
+            models.Instrument.multiplier,
+            models.Instrument.contract_specs,
+        ).where(models.Instrument.is_active.is_(True))
     )
-    return {InstrumentId(key): int(value) for key, value in rows}
+    contract_sizes: dict[InstrumentId, int] = {}
+    for key, multiplier, raw_specs in rows:
+        try:
+            specs = json.loads(raw_specs)
+            contract_size = int(specs["contract_size"])
+        except (TypeError, ValueError, KeyError) as error:
+            raise ValueError(
+                f"instrument {key} has invalid contract_size reference data"
+            ) from error
+        if contract_size < 1 or contract_size != int(multiplier):
+            raise ValueError(
+                f"instrument {key} contract_size {contract_size} does not match "
+                f"stored multiplier {multiplier}"
+            )
+        contract_sizes[InstrumentId(key)] = contract_size
+    return contract_sizes
 
 
 async def clear_read_model(session: AsyncSession) -> None:
