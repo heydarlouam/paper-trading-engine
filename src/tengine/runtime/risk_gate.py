@@ -159,7 +159,9 @@ class RiskGate:
             snapshot,
             self.policy,
             assessment,
-            reference_price=order.limit_price or mark_of(self.engine, order.instrument_id),
+            reference_price=(
+                order.limit_price or order.stop_price or mark_of(self.engine, order.instrument_id)
+            ),
             multiplier=self.books.portfolio.multiplier(order.instrument_id),
         )
         if decision.allowed:

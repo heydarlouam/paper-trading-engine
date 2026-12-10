@@ -45,9 +45,9 @@ def _floor_at_zero(amount: Money) -> Money:
 
 
 def cash_buying_power(snapshot: AccountSnapshot) -> Money:
-    """Settled cash. A cash account cannot spend what it has not got.
+    """Settled cash less notional already committed to working orders.
 
-    Settlement timing (T+1) is deliberately not modelled: it would mean tracking the
+    A cash account cannot spend what it has not got. Settlement timing (T+1) is deliberately not modelled: it would mean tracking the
     age of every credit, and the effect on a paper account is a delay rather than a
     different answer. Noted rather than silently omitted.
     """
