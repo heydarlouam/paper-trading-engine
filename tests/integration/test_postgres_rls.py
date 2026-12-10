@@ -167,11 +167,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
         async with factory() as session:
             bind_tenant(
                 session,
-                TenantContext(
-                    user_id=user_a,
-                    account_ids=frozenset({AccountId(account_a)}),
-                    unrestricted=False,
-                ),
+                TenantContext.for_user(user_a, frozenset({AccountId(account_a)})),
             )
             visible_accounts = (
                 (await session.execute(text("SELECT id FROM accounts ORDER BY id"))).scalars().all()
@@ -201,11 +197,7 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
         async with factory() as session:
             bind_tenant(
                 session,
-                TenantContext(
-                    user_id=user_a,
-                    account_ids=frozenset({AccountId(account_a)}),
-                    unrestricted=False,
-                ),
+                TenantContext.for_user(user_a, frozenset({AccountId(account_a)})),
             )
             session.add(
                 Account(

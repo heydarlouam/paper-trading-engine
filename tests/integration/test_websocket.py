@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -104,7 +105,7 @@ class TestAuthentication:
             user_id = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"}).json()[
                 "id"
             ]
-            with sqlite3.connect(tmp_path / "ws.db") as connection:
+            with closing(sqlite3.connect(tmp_path / "ws.db")) as connection:
                 connection.execute("UPDATE users SET is_active = 0 WHERE id = ?", (user_id,))
                 connection.commit()
             with (
@@ -128,7 +129,7 @@ class TestAuthentication:
             ]
             with client.websocket_connect(f"/ws?token={token}") as socket:
                 assert socket.receive_json()["type"] == "ready"
-                with sqlite3.connect(tmp_path / "ws.db") as connection:
+                with closing(sqlite3.connect(tmp_path / "ws.db")) as connection:
                     connection.execute("UPDATE users SET is_active = 0 WHERE id = ?", (user_id,))
                     connection.commit()
                 with pytest.raises(WebSocketDisconnect):
