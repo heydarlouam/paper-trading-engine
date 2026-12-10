@@ -1,0 +1,53 @@
+name: License inventory
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "pyproject.toml"
+      - "uv.lock"
+      - "clients/web/package.json"
+      - "clients/web/package-lock.json"
+      - ".github/workflows/license-audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Inventory Python dependencies
+        run: |
+          uv sync --extra dev
+          uv run --with pip-licenses==5.0.0 pip-licenses \
+            --format=json --with-urls --with-license-file \
+            --output-file python-licenses.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+
+      - name: Inventory frontend dependencies
+        run: |
+          npm ci --prefix clients/web --no-audit --no-fund
+          npx --yes license-checker@25.0.1 --production --json \
+            --out npm-licenses.json --start clients/web
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-license-inventory
+          path: |
+            python-licenses.json
+            npm-licenses.json
+          if-no-files-found: error
+          retention-days: 30
