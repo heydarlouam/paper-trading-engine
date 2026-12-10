@@ -28,6 +28,7 @@ _READ_MODEL: Sequence[type[models.Base]] = (
     models.Order,
 )
 
+
 class _InstrumentSpec(TypedDict):
     display_name: str
     kind: str
