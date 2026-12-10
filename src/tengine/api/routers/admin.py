@@ -17,6 +17,8 @@ from tengine.api.schemas import (
     WithdrawalRequestIn,
     WithdrawalDecisionIn,
     WithdrawalRequestOut,
+    UserStatusChangeIn,
+    UserStatusEventOut,
 )
 from tengine.core.clock import LiveClock
 from tengine.core.events import AccountId, AdminBalanceAdjusted, FinancialDirection, FundsWithdrawn
@@ -310,3 +312,48 @@ async def reject_withdrawal(
     row.updated_at_ns = LiveClock().now_ns()
     await session.flush()
     return _withdrawal_out(row)
+
+
+
+@router.patch("/users/{user_id}/status", response_model=UserStatusEventOut)
+async def change_user_status(
+    user_id: str,
+    body: UserStatusChangeIn,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=96),
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> UserStatusEventOut:
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="administrator access required")
+    if user_id == user.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="administrators cannot change their own access")
+    mark_unscoped(session)
+    target = await session.get(models.User, user_id)
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown user")
+    if target.is_admin:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="administrator accounts cannot be suspended through this endpoint")
+    key = sha256(f"{user_id}:{idempotency_key}".encode()).hexdigest()
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:user-status:{user_id}:{idempotency_key}"))
+    existing = await session.get(models.UserStatusEvent, event_id)
+    if existing is not None:
+        if existing.is_active != body.is_active or existing.reason != body.reason or existing.actor_user_id != user.id:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Idempotency-Key was already used for a different status change")
+        return UserStatusEventOut(
+            event_id=existing.id, user_id=existing.target_user_id, is_active=existing.is_active,
+            actor_user_id=existing.actor_user_id, reason=existing.reason,
+            idempotency_key=idempotency_key, created_at_ns=existing.created_at_ns,
+        )
+    now = LiveClock().now_ns()
+    target.is_active = body.is_active
+    event = models.UserStatusEvent(
+        id=event_id, target_user_id=user_id, actor_user_id=user.id,
+        is_active=body.is_active, reason=body.reason, idempotency_key=key, created_at_ns=now,
+    )
+    session.add(event)
+    await session.flush()
+    return UserStatusEventOut(
+        event_id=event_id, user_id=user_id, is_active=body.is_active,
+        actor_user_id=user.id, reason=body.reason, idempotency_key=idempotency_key,
+        created_at_ns=now,
+    )

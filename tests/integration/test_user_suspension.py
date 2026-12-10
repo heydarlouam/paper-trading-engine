@@ -20,8 +20,9 @@ async def _promote(app, trader) -> None:
 @pytest.mark.asyncio
 async def test_admin_can_suspend_and_reactivate_user_with_audit(app, client, alice, bob) -> None:
     await _promote(app, alice)
+    bob_id = (await client.get("/auth/me", headers=bob.headers)).json()["id"]
     suspended = await client.patch(
-        f"/admin/users/{bob.account_id and (await client.get('/auth/me', headers=bob.headers)).json()['id']}/status",
+        f"/admin/users/{bob_id}/status",
         headers={**alice.headers, "Idempotency-Key": "suspend-user-001"},
         json={"is_active": False, "reason": "policy review"},
     )
@@ -43,7 +44,7 @@ async def test_admin_can_suspend_and_reactivate_user_with_audit(app, client, ali
     async with app.state.session_factory() as session:
         mark_unscoped(session)
         rows = (await session.execute(
-            select(UserStatusEvent).where(UserStatusEvent.target_user_id == user_id)
+            select(UserStatusEvent).where(UserStatusEvent.target_user_id == user_id).order_by(UserStatusEvent.created_at_ns)
         )).scalars().all()
         assert [row.is_active for row in rows] == [False, True]
 
