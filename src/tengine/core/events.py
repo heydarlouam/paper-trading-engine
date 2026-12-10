@@ -497,6 +497,15 @@ class FundsDeposited(Event):
     reference: str
     """Why the money arrived -- an opening grant, a top-up. Carried into the posting memo."""
 
+    request_id: str | None = None
+    """Stable request identity for idempotent administrator-approved deposits."""
+
+    actor_user_id: str | None = None
+    """Administrator who approved a requested deposit, if applicable."""
+
+    approval_reason: str | None = None
+    """Administrator decision reason for a requested deposit, if applicable."""
+
 
 # --------------------------------------------------------------------------------------
 # Option settlement

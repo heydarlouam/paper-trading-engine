@@ -65,6 +65,13 @@ class Bookkeeper:
         if isinstance(event, OrderFilled):
             return self._on_fill(event)
         if isinstance(event, FundsDeposited):
+            existing = self.ledger.transaction_for_key(
+                f"deposit-request:{event.request_id}" if event.request_id is not None
+                else f"deposit:{event.account_id}:{event.ts_ns}:{event.reference}"
+            )
+            if existing is not None:
+                self.validate_deposit(event)
+                return [existing]
             return self._post(post_deposit(event))
         if isinstance(event, FundsWithdrawn):
             existing = self.ledger.transaction_for_key(f"withdrawal:{event.idempotency_key}")
@@ -79,6 +86,23 @@ class Bookkeeper:
                 return [existing]
             return self._post(post_admin_adjustment(event))
         return []
+
+    def validate_deposit(self, event: FundsDeposited) -> None:
+        """Reject conflicting reuse of a durable deposit request identity."""
+        if event.request_id is None:
+            return
+        existing = self.ledger.transaction_for_key(f"deposit-request:{event.request_id}")
+        if existing is None:
+            return
+        candidate = post_deposit(event)
+        if (
+            existing.txn_id != candidate.txn_id
+            or existing.account_id != candidate.account_id
+            or existing.idempotency_key != candidate.idempotency_key
+            or existing.memo != candidate.memo
+            or existing.entries != candidate.entries
+        ):
+            raise ValueError("idempotency key reused with different deposit data")
 
     def validate_withdrawal(self, event: FundsWithdrawn) -> None:
         """Reject conflicting withdrawal-key reuse before journalling the event."""

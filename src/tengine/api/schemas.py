@@ -25,6 +25,8 @@ __all__ = [
     "AdminAdjustmentIn",
     "AdminAdjustmentOut",
     "AdminAdjustmentRecordOut",
+    "DepositRequestIn",
+    "DepositRequestOut",
     "WithdrawalRequestIn",
     "WithdrawalDecisionIn",
     "WithdrawalRequestOut",
@@ -82,6 +84,43 @@ class AdminAdjustmentIn(Base):
 
     def parsed_amount(self) -> Money:
         return Money.parse(self.amount)
+
+
+class DepositRequestIn(Base):
+    amount: Annotated[str, Field(pattern=r"^\d+(\.\d+)?$")]
+    reason: Annotated[str, Field(min_length=3, max_length=500)]
+
+    @field_validator("amount")
+    @classmethod
+    def _positive_amount(cls, value: str) -> str:
+        if not Money.parse(value).is_positive:
+            raise ValueError("amount must be positive")
+        return value
+
+    @field_validator("reason")
+    @classmethod
+    def _non_blank_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("reason must contain at least three non-whitespace characters")
+        return normalized
+
+    def parsed_amount(self) -> Money:
+        return Money.parse(self.amount)
+
+
+class DepositRequestOut(Base):
+    request_id: str
+    account_id: str
+    requester_user_id: str
+    amount: str
+    reason: str
+    status: str
+    decision_reason: str | None
+    decision_by: str | None
+    idempotency_key: str
+    created_at_ns: int
+    updated_at_ns: int
 
 
 class WithdrawalRequestIn(Base):

@@ -181,9 +181,17 @@ def post_deposit(event: FundsDeposited) -> Transaction:
         raise ValueError(f"a deposit must be positive, got {event.amount}")
 
     return Transaction(
-        txn_id=f"txn-deposit-{event.account_id}-{event.ts_ns}",
+        txn_id=(
+            f"txn-deposit-request-{event.request_id}"
+            if event.request_id is not None
+            else f"txn-deposit-{event.account_id}-{event.ts_ns}"
+        ),
         account_id=event.account_id,
-        idempotency_key=f"deposit:{event.account_id}:{event.ts_ns}:{event.reference}",
+        idempotency_key=(
+            f"deposit-request:{event.request_id}"
+            if event.request_id is not None
+            else f"deposit:{event.account_id}:{event.ts_ns}:{event.reference}"
+        ),
         ts_ns=event.ts_ns,
         memo=f"deposit {event.amount}: {event.reference}",
         entries=(

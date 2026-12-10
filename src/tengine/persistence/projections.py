@@ -31,6 +31,7 @@ from tengine.core.events import (
     AccountId,
     AdminBalanceAdjusted,
     Event,
+    FundsDeposited,
     FundsWithdrawn,
     OrderAccepted,
     OrderCanceled,
@@ -80,6 +81,10 @@ class ProjectionWriter:
 
         if isinstance(batch.source, FundsWithdrawn):
             await self._approve_withdrawal_request(batch.source)
+            touched.add(batch.source.account_id)
+
+        if isinstance(batch.source, FundsDeposited) and batch.source.request_id is not None:
+            await self._approve_deposit_request(batch.source)
             touched.add(batch.source.account_id)
 
         if isinstance(batch.source, OrderSubmitted):
@@ -178,6 +183,20 @@ class ProjectionWriter:
             return
         order.status = status
         order.updated_at_ns = ts_ns
+
+    async def _approve_deposit_request(self, event: FundsDeposited) -> None:
+        if event.request_id is None:
+            return
+        row = await self._session.get(models.DepositRequest, event.request_id)
+        if row is None:
+            return
+        if row.account_id != str(event.account_id) or row.amount != event.amount or row.id != event.request_id:
+            raise ValueError("deposit event does not match its durable request")
+        row.status = "APPROVED"
+        row.decision_by = event.actor_user_id
+        row.decision_reason = event.approval_reason
+        row.updated_at_ns = event.ts_ns
+
 
     async def _approve_withdrawal_request(self, event: FundsWithdrawn) -> None:
         row = await self._session.get(models.WithdrawalRequest, event.withdrawal_id)
