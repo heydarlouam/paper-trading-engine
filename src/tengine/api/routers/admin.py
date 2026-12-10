@@ -3,11 +3,16 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.deps import get_books, get_current_user, get_runner, get_session
-from tengine.api.schemas import AdminAdjustmentIn, AdminAdjustmentOut
+from tengine.api.schemas import (
+    AdminAdjustmentIn,
+    AdminAdjustmentOut,
+    AdminAdjustmentRecordOut,
+)
 from tengine.core.clock import LiveClock
 from tengine.core.events import AccountId, AdminBalanceAdjusted
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -93,3 +98,44 @@ async def adjust_account_balance(
         created_at_ns=event.ts_ns,
         cash_balance=str(books.cash(AccountId(account_id))),
     )
+
+
+@router.get(
+    "/accounts/{account_id}/adjustments",
+    response_model=list[AdminAdjustmentRecordOut],
+)
+async def list_account_adjustments(
+    account_id: str,
+    limit: int = Query(default=100, ge=1, le=500),
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[AdminAdjustmentRecordOut]:
+    if not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="administrator access required",
+        )
+    mark_unscoped(session)
+    account = await session.get(models.Account, account_id)
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+    statement = (
+        select(models.AdminAdjustment)
+        .where(models.AdminAdjustment.account_id == account_id)
+        .order_by(models.AdminAdjustment.created_at_ns.desc(), models.AdminAdjustment.id)
+        .limit(limit)
+    )
+    rows = (await session.execute(statement)).scalars().all()
+    return [
+        AdminAdjustmentRecordOut(
+            adjustment_id=row.id,
+            account_id=row.account_id,
+            actor_user_id=row.actor_user_id,
+            direction=row.direction,
+            amount=str(row.amount),
+            reason=row.reason,
+            idempotency_key=row.idempotency_key,
+            created_at_ns=row.created_at_ns,
+        )
+        for row in rows
+    ]

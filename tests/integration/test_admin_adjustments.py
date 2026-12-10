@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
+from tengine.core.events import AccountId
 from tengine.persistence.models import User
 from tengine.tenancy.scoping import mark_unscoped
 
@@ -70,6 +71,9 @@ async def test_admin_adjustments_are_ledger_backed_and_idempotent(app, client, a
         await client.get(f"/accounts/{bob.account_id}/balances", headers=bob.headers)
     ).json()
     assert Decimal(final_balance["admin_adjustments"]) == Decimal("20.25")
+    assets, claims = app.state.books.ledger.accounting_equation(AccountId(bob.account_id))
+    assert assets == claims
+    assert app.state.books.ledger.is_balanced
 
     conflict = await client.post(
         f"/admin/accounts/{bob.account_id}/adjustments",
@@ -77,3 +81,10 @@ async def test_admin_adjustments_are_ledger_backed_and_idempotent(app, client, a
         json={"direction": "CREDIT", "amount": "99.00", "reason": "different payload"},
     )
     assert conflict.status_code == 409
+
+    history = await client.get(
+        f"/admin/accounts/{bob.account_id}/adjustments", headers=alice.headers
+    )
+    assert history.status_code == 200, history.text
+    assert len(history.json()) == 2
+    assert {row["direction"] for row in history.json()} == {"CREDIT", "DEBIT"}

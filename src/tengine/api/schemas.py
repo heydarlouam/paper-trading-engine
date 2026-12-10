@@ -23,6 +23,7 @@ __all__ = [
     "AccountOut",
     "AdminAdjustmentIn",
     "AdminAdjustmentOut",
+    "AdminAdjustmentRecordOut",
     "AccountRiskOut",
     "BalancesOut",
     "BookOut",
@@ -76,6 +77,17 @@ class AdminAdjustmentIn(Base):
 
     def parsed_amount(self) -> Money:
         return Money.parse(self.amount)
+
+
+class AdminAdjustmentRecordOut(Base):
+    adjustment_id: str
+    account_id: str
+    actor_user_id: str
+    direction: FinancialDirection
+    amount: str
+    reason: str
+    idempotency_key: str
+    created_at_ns: int
 
 
 class AdminAdjustmentOut(Base):
