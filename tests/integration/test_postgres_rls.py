@@ -76,11 +76,11 @@ async def test_postgres_rls_restricts_raw_queries_and_writes() -> None:
                 ),
             )
             visible_accounts = (
-                await session.execute(text("SELECT id FROM accounts ORDER BY id"))
-            ).scalars().all()
+                (await session.execute(text("SELECT id FROM accounts ORDER BY id"))).scalars().all()
+            )
             visible_users = (
-                await session.execute(text("SELECT id FROM users ORDER BY id"))
-            ).scalars().all()
+                (await session.execute(text("SELECT id FROM users ORDER BY id"))).scalars().all()
+            )
             assert visible_accounts == [account_a]
             assert visible_users == [user_a]
 
