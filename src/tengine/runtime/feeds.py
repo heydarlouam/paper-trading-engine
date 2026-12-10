@@ -14,6 +14,7 @@ from dataclasses import replace
 
 from tengine.core.clock import Clock, LiveClock
 from tengine.core.events import InstrumentId, MarketQuote, MarketTrade
+from tengine.core.fixed import Quantity
 from tengine.core.volume import InstrumentVolumeSpec
 from tengine.marketdata.adapters.alpaca import (
     ALPACA_IEX_URL,
@@ -24,7 +25,7 @@ from tengine.marketdata.adapters.binance import BinanceFeed, binance_stream_url
 from tengine.marketdata.adapters.synthetic import SyntheticFeed
 from tengine.marketdata.canonical import MarketEvent
 from tengine.marketdata.connection import ConnectionStats, WebSocketTransport
-from tengine.runtime.feed import repeating
+from tengine.runtime.feed import paced
 
 __all__ = ["FeedSelection", "build_feed", "standard_lot_events"]
 
@@ -122,13 +123,29 @@ def build_feed(
     if name == "synthetic":
         if not symbols:
             raise ValueError("synthetic feed needs at least one configured instrument")
-        source = SyntheticFeed(instrument_id=InstrumentId(symbols[0]), steps=10_000)
+        sources = [
+            SyntheticFeed(
+                instrument_id=InstrumentId(symbol),
+                base_size=Quantity.from_int(contract_sizes[InstrumentId(symbol)]),
+                steps=10_000,
+                seed=index,
+            )
+            for index, symbol in enumerate(symbols)
+        ]
+
+        async def events() -> AsyncIterator[MarketEvent]:
+            while True:
+                for source in sources:
+                    async for event in paced(
+                        source, interval_seconds=interval_seconds
+                    ):
+                        yield event
+
         stamped = _stamped_now(
-            repeating(source, interval_seconds=interval_seconds),
-            clock if clock is not None else LiveClock(),
+            events(), clock if clock is not None else LiveClock()
         )
         return FeedSelection(
-            name, standard_lot_events(stamped, contract_sizes), symbols[:1]
+            name, standard_lot_events(stamped, contract_sizes), symbols
         )
 
     if name == "binance":
