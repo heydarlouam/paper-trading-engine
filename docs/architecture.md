@@ -158,8 +158,21 @@ order. Three rules make it a close rather than a trade:
 * the volume is validated against the open quantity in lots, so over-closing is a 422
   rather than a silent clamp, and a second close while one is working is a 409 — two
   closes would flip the position and charge commission twice;
-* an optional `Idempotency-Key` maps to a deterministic order id, so a retry after a
-  timeout returns the original order instead of placing another.
+* the volume check is **decided twice** and the second decision is the one that counts.
+  The handler's check only produces a clear error message. The real check runs inside
+  `EngineRunner.submit_checked`, in the same task that journals the order, so it sees
+  every earlier fill and every earlier close, and no other submission can run between the
+  decision and the action. Two concurrent closes, or a close racing a fill, therefore
+  cannot both pass, and the position can never be closed past zero. On SQLite — and in
+  any single engine process — this is the whole guarantee. With several API processes
+  against one PostgreSQL database, each would have its own writer, and a row-level lock
+  on the order rows would be needed; that path is `NOT VERIFIED` (F-17);
+* an optional `Idempotency-Key` is stored with a fingerprint of the request
+  (account, symbol, quantity, canonical JSON). The same key with the same fingerprint
+  returns the original order; the same key with a different one is a **409**, because a
+  retry must never silently become a different trade. Keys are unique per account, so a
+  key in one account reveals nothing about another. Requests that never became an order
+  record nothing, so a refused close does not poison its key.
 
 The execution itself is an ordinary opposite-side market order, which is what keeps the
 accounting honest: the far touch (bid for a long, ask for a short), the fee model on the

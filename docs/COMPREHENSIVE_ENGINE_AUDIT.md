@@ -37,18 +37,36 @@ Environment limits, stated so nothing below is read as stronger than it is:
 - **No GitHub credentials** → CI runs were not observed; push was not attempted.
 - The frontend (`clients/web`) is out of scope.
 
-## Test baseline after this phase's fixes
+## Test results
 
-| Suite | Before | After |
+Run on the final tree of this phase. Each row is a real run; every one exited 0.
+
+| Suite | Command | Result |
 |---|---|---|
-| collection | `INTERNALERROR` (pytest-asyncio 1.x + warnings-as-errors) | collects 1617 |
-| unit | 1353 passed / 3 failed | 1358 passed / 1 failed |
-| golden | 30 passed | 30 passed |
-| property | 41 passed | 41 passed |
-| integration | ≥61 failed of 187, run hangs | 228 passed, 3 skipped (87.7 s) after the seven-instrument migration |
+| unit | `pytest tests/unit -q` | 1371 passed |
+| golden | `pytest tests/golden -q` | 30 passed |
+| property | `pytest tests/property -q` | 41 passed |
+| integration | `pytest tests/integration -q` | 241 passed, 3 skipped (123.9 s) |
+| lint | `ruff check src tests` | clean |
+| format | `ruff format --check src tests` | clean |
+| types | `mypy src` | clean, 102 files |
 
-Both previous unit failures (F-02, F-06) are closed; `ruff check`, `ruff format --check`
-and `mypy src` are clean.
+The 3 skips are the PostgreSQL-only cases in `tests/integration/test_postgres_rls.py`:
+there is no server in this environment, so they stay `NOT VERIFIED` (F-17).
+
+The baseline these numbers replace, kept so the size of the change is visible:
+
+| Suite | At the start of this work |
+|---|---|
+| collection | `INTERNALERROR` (pytest-asyncio 1.x + warnings-as-errors) |
+| unit | 1353 passed / 3 failed |
+| golden | 30 passed |
+| property | 41 passed |
+| integration | >=61 failed of 187, and the run hangs |
+
+Closed since that baseline: F-01 (corpus migrated), F-02 (admin queries moved into
+repositories), F-04 (option pinned; lockfile still open), F-06, F-08 (close and partial
+close, with concurrency and close idempotency).
 
 ## Finding register
 
@@ -65,7 +83,7 @@ Severity: **critical** = wrong money or a security hole in normal operation;
 | F-05 | Tests | medium | `test_withdrawal_is_replay_idempotent` asserted cash is zero after a 125.50 withdrawal from a zero balance; the correct figure is −125.50. The sibling test in the same class already asserts −125.50, so the assertion was simply wrong. | `assert ledger.cash(ALICE).is_zero` → `Money('-125.5')` | **FIXED** |
 | F-06 | Tests | low | `scoped_models()` now returns `AdminAdjustment`, `DepositRequest` and `WithdrawalRequest` as well; the test listing expected only the five trading tables. More scoping is the safe direction, so the expectation was stale. | `test_every_model_with_an_account_id_is_scoped` | **FIXED** |
 | F-07 | Orders | high | **No stop-loss or take-profit exists anywhere.** `PlaceOrder` accepts `account_id, symbol, side, order_type, quantity, time_in_force, limit_price, stop_price` and nothing else; `Order` has no SL/TP fields; no code path references `stop_loss`/`take_profit`. | full-tree search returns no match outside docs | **NOT IMPLEMENTED** |
-| F-08 | Orders | high | **No close-position or partial-close endpoint.** Closing was only possible by placing the opposite order by hand, with no check against over-closing or a second close. | `POST /positions/{symbol}/close` added: the side is derived from the position, volume is validated against it as lots, an in-flight close is a 409, an `Idempotency-Key` makes a retry return the same order; `tests/integration/test_position_close.py` (22 tests) covers full close, partial close, PnL, commission, margin release, refusals and retries | **FIXED** |
+| F-08 | Orders | high | **No close-position or partial-close endpoint.** Closing was only possible by placing the opposite order by hand, with no check against over-closing or a second close. | `POST /positions/{symbol}/close` added: the side is derived from the position, volume is validated against it as lots, an in-flight close is a 409, an `Idempotency-Key` makes a retry return the same order and a different payload under the same key a 409; the size check is re-decided inside the writer (`runner.submit_checked`), in the same task that journals the order, so a concurrent close or fill cannot slip between the check and the action; `tests/integration/test_position_close.py` (22 tests) covers full close, partial close, PnL, commission, margin release, refusals and retries; `tests/integration/test_close_concurrency.py` (13 tests) covers two closes at once, close against a fill, close against a full close, a retry after a timeout, and the six idempotency cases. Limit: the guarantee is per engine process (single writer), not across several API processes sharing PostgreSQL | **FIXED** |
 | F-09 | API | high | No rate limiting of any kind (no middleware, no dependency, no counter). Authentication and order placement are unbounded. | no `rate_limit`/`RateLimit` matches in `src/` | **NOT IMPLEMENTED** |
 | F-10 | Ops | medium | Only `/health` exists. It mixes liveness with feed stats and database dialect, and there is no readiness endpoint that answers "can this instance serve traffic now" (database reachable, journal writable, feed connected). | `api/app.py` defines `/health` only | **PARTIALLY IMPLEMENTED** |
 | F-11 | Market data | medium | The Alpaca feed can never select an instrument: every configured symbol is in `_NON_EQUITY_SYMBOLS`, so `build_feed("alpaca", ...)` always raises. The adapter is present, documented and dead for this universe. | `runtime/feeds.py`: `wanted = [s for s in symbols if s not in _NON_EQUITY_SYMBOLS]` | **NOT VERIFIED** (no live credentials) |
@@ -115,12 +133,14 @@ These are the parts the audit found to be real, not aspirational:
 
 ## Blockers for a "production ready" claim
 
-1. F-01 — the release gate (integration suite) is red, so nothing can be certified.
-2. F-02 — an admin router bypasses the tenant-filtered access path.
-3. F-07, F-08 — stop-loss/take-profit and close-position are part of the product
-   contract and do not exist.
-4. F-16, F-17 — Docker and real PostgreSQL are unproven.
-5. F-19 — no licence grant.
+1. F-07 — stop-loss/take-profit is part of the product contract and does not exist.
+2. F-16, F-17 — Docker and real PostgreSQL are unproven.
+3. F-18 — no CI run has been observed green on this tree.
+4. F-19 — no licence grant.
+
+Closed since the baseline and therefore no longer blockers: F-01 (the integration suite
+is green on the shipped instruments), F-02 (admin queries go through repositories), F-08
+(close and partial close exist, with race and retry tests).
 
 ## Phase plan (revised by dependency)
 
@@ -129,9 +149,9 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 
 | Phase | Work | Findings closed |
 |---|---|---|
-| 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01, F-04 — **done** except the suite-wide timeout guard |
+| 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01 **done**; F-04 **partially done** (option pinned, no lockfile); timeout guard still open |
 | 3 | Move admin queries into repositories | F-02 — **done** |
-| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**; F-07 and F-14 **open** |
+| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**, including the race and retry guarantees; F-07 and F-14 **open** |
 | 5 | Make `PerLotFees` the only default and remove the zero-fee fallback | F-13 |
 | 6 | Data-driven instrument registry (tick size, sessions, provider mapping, Forex) | F-12, F-11 |
 | 7 | Readiness endpoint, rate limiting, structured request ids | F-09, F-10 |
@@ -140,43 +160,47 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 | 10 | Load test at the documented profile | F-20 |
 | 11 | CI verification and dependency/licence audit | F-18, F-19 |
 
-## Acceptance criteria status
+## Status: implemented, tested, verified
 
-| Criterion | Status |
-|---|---|
-| Multi-user backend | `IMPLEMENTED`, `TESTED` end-to-end (228 integration tests) |
-| Authentication / authorization | `IMPLEMENTED`, `TESTED` |
-| Tenant isolation | `IMPLEMENTED`, `TESTED` end-to-end, including admin routes (`test_admin_security.py`) |
-| Zero opening balance, USD | `IMPLEMENTED`, `TESTED` |
-| Leverage 1:300 | `IMPLEMENTED`, `TESTED` |
-| Market orders | `IMPLEMENTED`, `TESTED` (unit, golden) |
-| Pending orders (limit/stop) | `IMPLEMENTED`, `TESTED` (unit, golden) |
-| SL / TP | `NOT IMPLEMENTED` (F-07) |
-| Partial fills | `IMPLEMENTED`, `TESTED` |
-| Close and partial close | `IMPLEMENTED`, `TESTED` end-to-end |
-| Volume conversion | `IMPLEMENTED`, `TESTED` (unit) |
-| Instrument specifications | `PARTIALLY IMPLEMENTED` (F-12) |
-| Bid/ask execution sides | `IMPLEMENTED`, `TESTED` |
-| PnL | `IMPLEMENTED`, `TESTED` (property) |
-| Commission 40 USD/lot/side | `IMPLEMENTED`, `TESTED`; unsafe default `OPEN` (F-13) |
-| Pending margin reservation | `IMPLEMENTED`, `TESTED` (unit) |
-| Margin level / free margin | `IMPLEMENTED` (cushion multiples, not a NULL margin-level field) |
-| Liquidation | `IMPLEMENTED`, `TESTED` (unit); `NOT VERIFIED` end-to-end |
-| Double-entry ledger | `IMPLEMENTED`, `TESTED` (property) |
-| Admin financial operations | `IMPLEMENTED`, `TESTED`; audited with the acting administrator |
-| Idempotency | `IMPLEMENTED` for ledger/admin and for position close; `NOT IMPLEMENTED` for `POST /orders` (F-14) |
-| Audit trail | `IMPLEMENTED`, `TESTED` |
-| PostgreSQL production support | `IMPLEMENTED`, `NOT VERIFIED` (F-17) |
-| Concurrent transaction safety | `PARTIALLY IMPLEMENTED`; single-writer design. Concurrent admin retries and concurrent withdrawal approvals are tested; concurrent close and close-versus-fill are **NOT IMPLEMENTED** as tests |
-| Restart recovery | `IMPLEMENTED`, `TESTED` (unit) |
-| Market data health | `IMPLEMENTED`; readiness endpoint missing (F-10) |
-| REST API | `IMPLEMENTED`, `TESTED` end-to-end against the seven-instrument universe |
-| WebSocket security | `IMPLEMENTED`, `TESTED` (12 tests, including the tape and per-account filtering) |
-| Docker build / Compose | `BLOCKED` (F-16) |
-| Health checks | `PARTIALLY IMPLEMENTED` (F-10) |
-| CI green | `CONFIRMED RED / HUNG` (F-18) |
-| PostgreSQL real tests | `NOT VERIFIED` (F-17) |
-| Concurrency tests | `NOT IMPLEMENTED` as a distinct suite |
-| Load test | `NOT VERIFIED` (F-20) |
-| Licence audit | `BLOCKED` — no grant (F-19) |
-| Documentation matches code | `PARTIALLY`; this document plus the Phase 1 fixes |
+`implemented` means the code exists on `master`. `tested` means a real test exercises it
+on SQLite, in this environment. `verified` means it was also seen working where it has to
+run in production. Those three are not the same claim, so they are separate columns.
+
+| Capability | Implemented | Tested | Verified | Limits |
+|---|---|---|---|---|
+| Multi-user backend | yes | yes | yes | 241 integration tests against the seven instruments |
+| Authentication / authorization | yes | yes | yes | - |
+| Tenant isolation | yes | yes | yes | includes the admin routes (`test_admin_security.py`, 24 tests) |
+| Zero opening balance, USD | yes | yes | yes | - |
+| Leverage 1:300 | yes | yes | yes | - |
+| Market orders | yes | yes | yes | unit and golden |
+| Pending orders (limit/stop) | yes | yes | yes | unit and golden |
+| SL / TP | no | no | no | F-07; needs a new order event, not a schema change to `OrderSubmitted` |
+| Partial fills | yes | yes | yes | - |
+| Close and partial close | yes | yes | yes | `test_position_close.py` (22), `test_close_concurrency.py` (13) |
+| Concurrent close, close vs. fill | yes | yes | no | atomic inside the single writer; two API processes on one PostgreSQL database are not covered (F-17) |
+| Close idempotency (key + payload) | yes | yes | no | durable record in `close_requests`; replay for the same payload, 409 for a different one |
+| Order idempotency for `POST /orders` | no | no | no | F-14 |
+| Ledger/admin idempotency | yes | yes | yes | - |
+| Volume conversion | yes | yes | yes | unit |
+| Instrument specifications | partial | yes | yes | F-12: a hard-coded registry |
+| Bid/ask execution sides | yes | yes | yes | - |
+| PnL | yes | yes | yes | property |
+| Commission 40 USD/lot/side | yes | yes | yes | unsafe zero-fee default still open (F-13) |
+| Pending margin reservation | yes | yes | yes | unit |
+| Margin level / free margin | yes | yes | yes | cushion multiples, not a stored margin-level field |
+| Liquidation | yes | yes | no | unit only; no end-to-end path |
+| Double-entry ledger | yes | yes | yes | property |
+| Admin financial operations | yes | yes | yes | audited with the acting administrator |
+| Audit trail | yes | yes | yes | - |
+| PostgreSQL production support | yes | no | no | F-17: no server here; the 3 skips are PostgreSQL-only |
+| Restart recovery | yes | yes | yes | unit |
+| Market data health | partial | yes | no | F-10: no readiness endpoint |
+| REST API | yes | yes | yes | against the seven instruments |
+| WebSocket security | yes | yes | yes | 12 tests, including the tape and per-account filtering |
+| Docker build / Compose | no | no | no | F-16: Docker is not installed here |
+| CI green on this tree | n/a | no | no | F-18: no run observed for these commits |
+| Concurrency test suite | yes | yes | no | in-process races only; see the row above for the multi-process limit |
+| Load test | no | no | no | F-20: no tool, no environment |
+| Licence audit | no | no | no | F-19: no grant |
+| Documentation matches code | yes | n/a | n/a | this document and `docs/architecture.md` follow the code as of this phase |
