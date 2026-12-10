@@ -255,10 +255,7 @@ async def test_missing_contract_size_fails_closed() -> None:
         _ = [event async for event in standard_lot_events(source(), {})]
 
 
-
-def test_replay_preserves_normalized_lot_sizes_without_reconverting(
-    tmp_path: Path,
-) -> None:
+def test_replay_preserves_normalized_lot_sizes_without_reconverting(tmp_path: Path) -> None:
     quote = MarketQuote(
         ts_ns=1,
         instrument_id=InstrumentId("XAUUSD"),

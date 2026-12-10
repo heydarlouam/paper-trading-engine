@@ -37,9 +37,7 @@ async def test_rebuild_preserves_fees_and_contract_size_for_every_instrument(
     client: httpx.AsyncClient,
 ) -> None:
     """Every instrument keeps the per-lot fee and its own contract size on rebuild."""
-    trader = await Trader(
-        client, f"projection-rebuild-{symbol.lower()}@example.com"
-    ).register()
+    trader = await Trader(client, f"projection-rebuild-{symbol.lower()}@example.com").register()
 
     placed = await trader.place(
         symbol=symbol,
