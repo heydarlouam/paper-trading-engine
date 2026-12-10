@@ -1,4 +1,5 @@
 """PostgreSQL RLS tests use a restricted application role, not the table owner."""
+
 from __future__ import annotations
 
 import os

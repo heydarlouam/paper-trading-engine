@@ -166,6 +166,7 @@ def _apply_tenant_scope(state: ORMExecuteState) -> None:
         return
     state.statement = state.statement.options(*tenant_criteria(tenant))
 
+
 _SCOPED_MODELS: list[type[AccountScoped]] | None = None
 
 
