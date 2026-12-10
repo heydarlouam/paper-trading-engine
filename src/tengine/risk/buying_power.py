@@ -65,14 +65,14 @@ def overnight_buying_power(snapshot: AccountSnapshot, policy: RiskPolicy) -> Mon
     if not snapshot.is_margin_account:
         return cash_buying_power(snapshot)
 
-    committed = snapshot.gross_exposure.scale_bps(policy.initial_margin_bps, Rounding.UP)
+    committed = Money(div_round(snapshot.gross_exposure.raw, policy.leverage, Rounding.UP))
     excess = snapshot.equity - committed
     if not excess.is_positive:
         return Money.zero()
 
-    # excess / initial_margin_rate. At 50% that is 2x, but writing the division out
-    # keeps the relationship visible if the rate ever changes.
-    return Money(div_round(excess.raw * _BPS, policy.initial_margin_bps, Rounding.DOWN))
+    # Exact inverse of the initial-margin divisor: each USD of uncommitted
+    # equity supports USD 300 of additional notional at 1:300 leverage.
+    return excess.times_int(policy.leverage)
 
 
 def day_trade_buying_power(snapshot: AccountSnapshot, policy: RiskPolicy) -> Money:

@@ -100,6 +100,11 @@ class InstrumentOut(Base):
     symbol: str
     asset_class: str
     multiplier: int
+    min_size: str
+    max_size: str
+    step_size: str
+    price_precision: int
+    contract_size: str
 
 
 class BalancesOut(Base):

@@ -62,9 +62,10 @@ async def register(
         )
 
     mode = (body.mode or settings.default_account_mode).upper()
-    if mode not in ("CASH", "MARGIN"):
+    if mode != "MARGIN":
         raise HTTPException(
-            status_code=_UNPROCESSABLE, detail=f"account mode must be CASH or MARGIN, got {mode!r}"
+            status_code=_UNPROCESSABLE,
+            detail="all demo accounts use MARGIN mode with fixed 1:300 leverage",
         )
 
     now = _clock.now_ns()

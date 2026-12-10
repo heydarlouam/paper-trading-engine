@@ -9,6 +9,8 @@ and the property tests already prove the two agree.
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -145,7 +147,15 @@ async def instruments(session: AsyncSession = Depends(get_session)) -> list[Inst
     rows = await InstrumentRepository(session).active()
     return [
         InstrumentOut(
-            id=row.id, symbol=row.symbol, asset_class=row.asset_class, multiplier=row.multiplier
+            id=row.id,
+            symbol=row.symbol,
+            asset_class=row.asset_class,
+            multiplier=row.multiplier,
+            min_size=str(json.loads(row.contract_specs)["min_size"]),
+            max_size=str(json.loads(row.contract_specs)["max_size"]),
+            step_size=str(json.loads(row.contract_specs)["step_size"]),
+            price_precision=int(json.loads(row.contract_specs)["price_precision"]),
+            contract_size=str(json.loads(row.contract_specs)["contract_size"]),
         )
         for row in rows
     ]

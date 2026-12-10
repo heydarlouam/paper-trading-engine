@@ -297,3 +297,22 @@ explicitly flagged as unverified.
 ## Licence
 
 Personal portfolio project.
+
+
+## Demo trading contract
+
+The active instrument universe is BTCUSD, ETHUSD, UKOIL, USOIL, US30, XAGUSD,
+and XAUUSD. Every instrument accepts lot sizes from 0.01 through 1.00 inclusive,
+in exact 0.01 increments. The instrument-specific contract size is applied as the
+notional multiplier; user-entered order quantities remain lots.
+
+Commission is USD 40 per full lot per executed side (USD 0.40 per 0.01 lot).
+Opening and closing fills are charged independently. The linear fixed-point fee
+means partial-fill fees sum exactly to the fee on the cumulative filled quantity.
+Pending orders incur no fee while resting; cancellation before execution incurs no
+fee. A triggered pending order is charged only for the quantity actually filled.
+
+All demo accounts use margin mode with fixed 1:300 leverage. Initial margin is
+calculated by exact division by 300 and rounded upward. Maintenance requirements
+are 0.17% for long exposure and 0.20% for short exposure. The existing margin
+state machine and its recovery/liquidation transitions are preserved.

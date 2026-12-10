@@ -69,7 +69,7 @@ class Settings:
     configuration may opt into a positive opening credit; zero never creates a ledger posting.
     """
 
-    symbols: tuple[str, ...] = ("AAPL", "MSFT", "NVDA", "SPY", "BTC-USD")
+    symbols: tuple[str, ...] = ("BTCUSD", "ETHUSD", "UKOIL", "US30", "USOIL", "XAGUSD", "XAUUSD")
     """The instrument universe. Phase 5 replaces this with a real provider listing."""
 
     quotes_require_admin: bool = field(
@@ -128,7 +128,7 @@ class Settings:
     instead, which keeps the same-origin assumption true on both sides.
     """
 
-    default_account_mode: str = field(default_factory=lambda: _env("ACCOUNT_MODE", "CASH"))
+    default_account_mode: str = field(default_factory=lambda: _env("ACCOUNT_MODE", "MARGIN"))
     """CASH or MARGIN for newly registered accounts. Cash is the safe default: it cannot
     borrow, so it cannot be called."""
 
@@ -149,6 +149,8 @@ class Settings:
             raise ValueError(
                 f"TENGINE_FEED must be none, synthetic, binance or alpaca; got {self.feed!r}"
             )
+        if self.default_account_mode.upper() != "MARGIN":
+            raise ValueError("demo accounts use MARGIN mode with fixed 1:300 leverage")
         if self.feed == "alpaca" and not (self.alpaca_key and self.alpaca_secret):
             raise ValueError("the alpaca feed needs TENGINE_ALPACA_KEY and TENGINE_ALPACA_SECRET")
 

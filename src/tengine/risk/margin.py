@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tengine.core.fixed import Money, Rounding
+from tengine.core.fixed import Money, Rounding, div_round
 from tengine.risk.policy import RiskPolicy
 from tengine.risk.snapshot import AccountSnapshot
 
@@ -68,7 +68,9 @@ def maintenance_requirement(snapshot: AccountSnapshot, policy: RiskPolicy) -> Ma
 
 def initial_requirement(notional: Money, policy: RiskPolicy) -> Money:
     """Own money required to open a position of ``notional`` value."""
-    return abs(notional).scale_bps(policy.initial_margin_bps, Rounding.UP)
+    if policy.leverage < 1:
+        raise ValueError("leverage must be at least 1x")
+    return Money(div_round(abs(notional).raw, policy.leverage, Rounding.UP))
 
 
 def maintenance_excess(snapshot: AccountSnapshot, policy: RiskPolicy) -> Money:

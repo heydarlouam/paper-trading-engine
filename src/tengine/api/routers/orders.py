@@ -10,6 +10,7 @@ engine looked at it and declined, which is a semantic failure, not a parsing one
 
 from __future__ import annotations
 
+import json
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -82,6 +83,8 @@ async def place_order(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown symbol {body.symbol!r}"
         )
+
+    _validate_lot_size(body.parsed_quantity(), instrument.contract_specs)
 
     order_id = OrderId(uuid.uuid4().hex)
     produced = await runner.submit(
@@ -193,3 +196,32 @@ async def cancel_order(
 
     await session.refresh(existing)
     return _order_out(existing)
+
+
+def _validate_lot_size(quantity: object, contract_specs: str) -> None:
+    """Enforce 0.01..1.00 lots in exact 0.01 increments."""
+    from tengine.core.fixed import Quantity
+
+    try:
+        specs = json.loads(contract_specs)
+        minimum = Quantity.parse(str(specs["min_size"]))
+        maximum = Quantity.parse(str(specs["max_size"]))
+        step = Quantity.parse(str(specs["step_size"]))
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="instrument lot specification is invalid",
+        ) from error
+
+    if not isinstance(quantity, Quantity):
+        raise TypeError("quantity must be a fixed-point Quantity")
+    if not minimum.is_positive or not step.is_positive or quantity < minimum or quantity > maximum:
+        raise HTTPException(
+            status_code=_UNPROCESSABLE,
+            detail=f"volume must be between {minimum} and {maximum} lots",
+        )
+    if (quantity.raw - minimum.raw) % step.raw:
+        raise HTTPException(
+            status_code=_UNPROCESSABLE,
+            detail=f"volume must use increments of {step} lots",
+        )

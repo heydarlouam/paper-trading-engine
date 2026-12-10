@@ -33,11 +33,12 @@ from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
 from tengine.core.clock import LiveClock
 from tengine.core.journal import EventJournal
+from tengine.engine.fees import PerLotFees
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.staleness import StalenessTracker
 from tengine.marketdata.store import MarketDataStore
-from tengine.persistence.bootstrap import load_margin_accounts, seed_instruments
+from tengine.persistence.bootstrap import load_instrument_multipliers, load_margin_accounts, seed_instruments
 from tengine.persistence.session import (
     create_all,
     create_engine,
@@ -70,10 +71,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await create_all(engine_db)
         async with session_scope(factory) as session:
             await seed_instruments(session, config.symbols)
+            multipliers = await load_instrument_multipliers(session)
 
         journal = EventJournal(config.journal_path)
-        engine = EngineState()
-        books = Bookkeeper()
+        engine = EngineState(fee_model=PerLotFees())
+        books = Bookkeeper(multipliers)
 
         report = recover(engine=engine, books=books, journal=journal)
         logger.info(

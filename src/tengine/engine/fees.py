@@ -17,13 +17,13 @@ favour is the same category of small lie as a favourable fill.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, Protocol, runtime_checkable
 
 from tengine.core.events import Side
-from tengine.core.fixed import Money, Price, Quantity, Rounding
+from tengine.core.fixed import Money, Price, Quantity, Rounding, SCALE_FACTOR
 
-__all__ = ["BasisPointFees", "FeeModel", "PerUnitFees", "ZeroFees"]
+__all__ = ["BasisPointFees", "FeeModel", "PerLotFees", "PerUnitFees", "ZeroFees"]
 
 _ZERO: Final = Money(0)
 
@@ -57,6 +57,35 @@ class ZeroFees:
         multiplier: int = 1,
     ) -> Money:
         return _ZERO
+
+
+@dataclass(frozen=True, slots=True)
+class PerLotFees:
+    """USD 40 per full lot, charged on every executed fill side.
+
+    Quantity is expressed in lots. 0.01 lot costs USD 0.40, 0.02 costs USD 0.80,
+    and 1.00 costs USD 40.00. The fixed-point linear calculation is exact, so
+    partial-fill fees sum to the fee on the cumulative filled quantity. Only fills
+    reach this model; resting or cancelled pending orders incur no fee.
+    """
+
+    per_lot: Money = field(default_factory=lambda: Money.from_int(40))
+
+    def __post_init__(self) -> None:
+        if not self.per_lot.is_positive:
+            raise ValueError("per-lot commission must be positive")
+
+    def compute(
+        self,
+        *,
+        side: Side,
+        price: Price,
+        quantity: Quantity,
+        multiplier: int = 1,
+    ) -> Money:
+        if not quantity.is_positive:
+            raise ValueError("commission quantity must be positive")
+        return Money((self.per_lot.raw * quantity.raw) // SCALE_FACTOR)
 
 
 @dataclass(frozen=True, slots=True)

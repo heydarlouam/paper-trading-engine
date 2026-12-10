@@ -84,14 +84,17 @@ class RiskPolicy:
 
     # ---- Reg-T ----------------------------------------------------------------
 
-    initial_margin_bps: int = 5_000
-    """50%. Reg-T initial margin: half the position value must be your own money."""
+    leverage: int = 300
+    """Fixed leverage for every demo margin account; initial margin is notional / 300."""
 
-    maintenance_long_bps: int = 2_500
-    """25% of long market value, per FINRA 4210."""
+    initial_margin_bps: int = 34
+    """Conservative ceiling in bps for the exact 1:300 initial requirement (33.333... bps)."""
 
-    maintenance_short_bps: int = 3_000
-    """30% of short market value.
+    maintenance_long_bps: int = 17
+    """0.17% of long market value under the 1:300 demo policy."""
+
+    maintenance_short_bps: int = 20
+    """0.20% of short market value.
 
     Deliberately not the 25% used for longs. FINRA 4210 sets a higher maintenance
     requirement on shorts because their loss is unbounded -- a long can only go to zero,
@@ -139,6 +142,8 @@ class RiskPolicy:
             )
         if self.liquidation_cushion_bps > self.healthy_cushion_bps:
             raise ValueError("the liquidation threshold must sit below the healthy one")
+        if self.leverage < 1:
+            raise ValueError("leverage must be at least 1x")
         if self.day_trade_multiplier < 1:
             raise ValueError("day-trade leverage cannot be below 1x")
 
