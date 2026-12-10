@@ -47,7 +47,7 @@ is not.
 _clock = LiveClock()
 
 
-def _order_out(order: models.Order) -> OrderOut:
+def order_out(order: models.Order) -> OrderOut:
     return OrderOut(
         id=order.id,
         account_id=order.account_id,
@@ -84,7 +84,7 @@ async def place_order(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown symbol {body.symbol!r}"
         )
 
-    _validate_lot_size(body.parsed_quantity(), instrument.contract_specs)
+    validate_lot_size(body.parsed_quantity(), instrument.contract_specs)
 
     order_id = OrderId(uuid.uuid4().hex)
     produced = await runner.submit(
@@ -115,7 +115,7 @@ async def place_order(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
         )
-    return _order_out(stored)
+    return order_out(stored)
 
 
 @router.get("", response_model=list[OrderOut])
@@ -131,7 +131,7 @@ async def list_orders(
         open_only=open_only,
         limit=limit,
     )
-    return [_order_out(order) for order in orders]
+    return [order_out(order) for order in orders]
 
 
 @router.get("/fills", response_model=list[FillOut])
@@ -168,7 +168,7 @@ async def get_order(
     order = await OrderRepository(session, tenant).by_id(order_id)
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
-    return _order_out(order)
+    return order_out(order)
 
 
 @router.delete("/{order_id}", response_model=OrderOut)
@@ -195,10 +195,10 @@ async def cancel_order(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=event.reason)
 
     await session.refresh(existing)
-    return _order_out(existing)
+    return order_out(existing)
 
 
-def _validate_lot_size(quantity: object, contract_specs: str) -> None:
+def validate_lot_size(quantity: object, contract_specs: str) -> None:
     """Enforce 0.01..1.00 lots in exact 0.01 increments."""
     from tengine.core.fixed import Quantity
 

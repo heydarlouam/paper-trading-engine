@@ -10,32 +10,52 @@ and the property tests already prove the two agree.
 from __future__ import annotations
 
 import json
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tengine.api.deps import get_books, get_engine, get_session, get_tenant
+from tengine.api.deps import get_books, get_engine, get_runner, get_session, get_tenant
+from tengine.api.routers.orders import order_out, validate_lot_size
 from tengine.api.schemas import (
     AccountOut,
     BalancesOut,
+    ClosePositionIn,
     InstrumentOut,
     LedgerEntryOut,
+    OrderOut,
     PositionOut,
 )
-from tengine.core.events import AccountId, InstrumentId
-from tengine.core.fixed import Price
+from tengine.core.clock import LiveClock
+from tengine.core.events import (
+    AccountId,
+    InstrumentId,
+    OrderId,
+    OrderRejected,
+    OrderRiskRejected,
+    OrderSubmitted,
+    OrderType,
+    Side,
+    TimeInForce,
+)
+from tengine.core.fixed import Price, Quantity
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence.repositories import (
     AccountRepository,
     InstrumentRepository,
     LedgerRepository,
+    OrderRepository,
     PortfolioRepository,
 )
+from tengine.runtime.runner import EngineRunner
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import mark_unscoped
 
 router = APIRouter(tags=["portfolio"])
+
+_clock = LiveClock()
+_UNPROCESSABLE = 422
 
 
 @router.get("/accounts", response_model=list[AccountOut])
@@ -113,6 +133,126 @@ async def positions(
             )
         )
     return out
+
+
+@router.post(
+    "/positions/{symbol}/close", response_model=OrderOut, status_code=status.HTTP_201_CREATED
+)
+async def close_position(
+    symbol: str,
+    body: ClosePositionIn,
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=8, max_length=96
+    ),
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+    books: Bookkeeper = Depends(get_books),
+    engine: EngineState = Depends(get_engine),
+) -> OrderOut:
+    """Close all or part of one position with a market order.
+
+    A close is an ordinary opposite-side market order, so it takes the same path as any
+    other trade: the fill model gives it the far touch -- the bid for a long, the ask
+    for a short -- the fee model charges commission on the closed volume, and the
+    ledger posts realized PnL, cost basis and the released margin from that one fill.
+    Nothing here recomputes money; it decides *how much* and *which side* and then lets
+    the engine execute.
+
+    The side is derived from the position, never taken from the caller, so this
+    endpoint cannot be used to open or flip a position. Closing more than is open is a
+    422 rather than a silent clamp, and an order that would close the same position
+    twice is a 409: a second close after the first fills would open a reverse position
+    and charge commission for it.
+    """
+    account = AccountId(body.account_id)
+    if not tenant.owns(account):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+
+    instrument = await InstrumentRepository(session).by_symbol(symbol)
+    if instrument is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown symbol {symbol!r}"
+        )
+    instrument_id = InstrumentId(instrument.id)
+
+    held = books.portfolio.position(account, instrument_id).quantity
+    if held.is_zero:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"no open position in {instrument.id}",
+        )
+
+    open_quantity = abs(Quantity(held.raw))
+    side = Side.SELL if held.is_positive else Side.BUY
+    requested = body.parsed_quantity()
+    quantity = open_quantity if requested is None else requested
+    if quantity > open_quantity:
+        raise HTTPException(
+            status_code=_UNPROCESSABLE,
+            detail=f"close volume {quantity} exceeds the open position of {open_quantity} lots",
+        )
+    validate_lot_size(quantity, instrument.contract_specs)
+
+    order_id = OrderId(
+        uuid.uuid4().hex
+        if idempotency_key is None
+        else str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:close:{account}:{idempotency_key}"))
+    )
+    # A retry of a request that already got through must return that same order, not
+    # trip the in-flight guard below. The key is the caller's promise that this is the
+    # same intent, so it is checked first.
+    replay = await OrderRepository(session, tenant).by_id(str(order_id))
+    if replay is not None:
+        return order_out(replay)
+
+    already_closing = _pending_closing_quantity(engine, account, instrument_id, side)
+    if already_closing + quantity > open_quantity:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{already_closing} lots of this position are already being closed; "
+                f"{open_quantity - already_closing} remain closeable"
+            ),
+        )
+
+    produced = await runner.submit(
+        OrderSubmitted(
+            ts_ns=_clock.now_ns(),
+            account_id=account,
+            order_id=order_id,
+            instrument_id=instrument_id,
+            side=side,
+            order_type=OrderType.MARKET,
+            quantity=quantity,
+            time_in_force=TimeInForce.DAY,
+        )
+    )
+    for event in produced:
+        if isinstance(event, OrderRejected | OrderRiskRejected):
+            raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
+
+    stored = await OrderRepository(session, tenant).by_id(str(order_id))
+    if stored is None:  # pragma: no cover - the projection is written before we return
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
+        )
+    return order_out(stored)
+
+
+def _pending_closing_quantity(
+    engine: EngineState, account: AccountId, instrument_id: InstrumentId, side: Side
+) -> Quantity:
+    """Lots already promised to closing this position by working orders."""
+    total = Quantity.zero()
+    for order in engine.working_orders():
+        if (
+            order.account_id == account
+            and order.instrument_id == instrument_id
+            and order.side is side
+        ):
+            total = total + order.leaves_quantity
+    return total
 
 
 @router.get("/accounts/{account_id}/ledger", response_model=list[LedgerEntryOut])

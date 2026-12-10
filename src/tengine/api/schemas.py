@@ -27,6 +27,7 @@ __all__ = [
     "AdminAdjustmentRecordOut",
     "BalancesOut",
     "BookOut",
+    "ClosePositionIn",
     "Credentials",
     "DepositRequestIn",
     "DepositRequestOut",
@@ -351,6 +352,38 @@ class PlaceOrder(Base):
 
     def parsed_stop(self) -> Price | None:
         return None if self.stop_price is None else Price.parse(self.stop_price)
+
+
+class ClosePositionIn(Base):
+    """A request to close all or part of one open position.
+
+    ``quantity`` is in standard lots like every other volume in this API, and omitting
+    it means "close what is open". The side is never a field: a close has one correct
+    side, and letting a caller choose it would let them open a new position through
+    the close endpoint.
+    """
+
+    account_id: str
+    quantity: (
+        Annotated[
+            str,
+            Field(
+                pattern=r"^-?\d+(\.\d+)?$",
+                description="Lots to close. Omit to close the whole position.",
+            ),
+        ]
+        | None
+    ) = None
+
+    @field_validator("quantity")
+    @classmethod
+    def _positive_quantity(cls, value: str | None) -> str | None:
+        if value is not None and not Quantity.parse(value).is_positive:
+            raise ValueError("quantity must be positive")
+        return value
+
+    def parsed_quantity(self) -> Quantity | None:
+        return None if self.quantity is None else Quantity.parse(self.quantity)
 
 
 class OrderOut(Base):
