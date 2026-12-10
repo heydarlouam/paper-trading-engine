@@ -112,6 +112,25 @@ async def test_withdrawal_cannot_make_cash_negative(client, app, alice) -> None:
 
 
 @pytest.mark.asyncio
+async def test_concurrent_retries_with_same_idempotency_key_create_one_request(client, alice) -> None:
+    async def create() -> httpx.Response:
+        return await client.post(
+            f"/accounts/{alice.account_id}/withdrawals",
+            headers={**alice.headers, "Idempotency-Key": "withdrawal-concurrent-retry"},
+            json={"amount": "25", "reason": "same request sent twice"},
+        )
+
+    first, second = await asyncio.gather(create(), create())
+    assert first.status_code == second.status_code == 201
+    assert first.json()["request_id"] == second.json()["request_id"]
+    rows = await client.get(
+        f"/accounts/{alice.account_id}/withdrawals", headers=alice.headers
+    )
+    assert rows.status_code == 200
+    assert len(rows.json()) == 1
+
+
+@pytest.mark.asyncio
 async def test_concurrent_withdrawals_cannot_overdraw_account(app, client, alice) -> None:
     await _promote(app, alice)
     request_ids = []

@@ -209,7 +209,7 @@ async def request_withdrawal(
     session.add(row)
     try:
         await session.flush()
-    except IntegrityError:
+    except IntegrityError as error:
         await session.rollback()
         existing = await session.get(models.WithdrawalRequest, request_id)
         if (
@@ -223,7 +223,7 @@ async def request_withdrawal(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Idempotency-Key conflicts with an existing withdrawal request",
-        )
+        ) from error
     return _withdrawal_out(row)
 
 
@@ -363,7 +363,7 @@ async def change_user_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown user")
     if target.is_admin:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="administrator accounts cannot be suspended through this endpoint")
-    key = sha256(f"{user_id}:{idempotency_key}".encode()).hexdigest()
+    key = hashlib.sha256(f"{user_id}:{idempotency_key}".encode()).hexdigest()
     event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:user-status:{user_id}:{idempotency_key}"))
     existing = await session.get(models.UserStatusEvent, event_id)
     if existing is not None:
@@ -412,7 +412,7 @@ async def request_deposit(
 ) -> DepositRequestOut:
     if not tenant.owns(AccountId(account_id)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
-    key = sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
+    key = hashlib.sha256(f"{user.id}:{idempotency_key}".encode()).hexdigest()
     request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:deposit:{user.id}:{idempotency_key}"))
     existing = await session.get(models.DepositRequest, request_id)
     if existing is not None:
@@ -444,7 +444,7 @@ async def request_deposit(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Idempotency-Key conflicts with an existing deposit request",
-        )
+        ) from error
     return _deposit_out(row)
 
 
