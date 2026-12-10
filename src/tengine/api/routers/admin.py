@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.deps import get_books, get_current_user, get_runner, get_session, get_tenant
@@ -206,7 +207,23 @@ async def request_withdrawal(
         idempotency_key=key, created_at_ns=now, updated_at_ns=now,
     )
     session.add(row)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        existing = await session.get(models.WithdrawalRequest, request_id)
+        if (
+            existing is not None
+            and existing.account_id == account_id
+            and existing.amount == body.parsed_amount()
+            and existing.reason == body.reason
+            and existing.idempotency_key == key
+        ):
+            return _withdrawal_out(existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key conflicts with an existing withdrawal request",
+        )
     return _withdrawal_out(row)
 
 
@@ -411,7 +428,23 @@ async def request_deposit(
         idempotency_key=key, created_at_ns=now, updated_at_ns=now,
     )
     session.add(row)
-    await session.flush()
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        existing = await session.get(models.DepositRequest, request_id)
+        if (
+            existing is not None
+            and existing.account_id == account_id
+            and existing.amount == body.parsed_amount()
+            and existing.reason == body.reason
+            and existing.idempotency_key == key
+        ):
+            return _deposit_out(existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key conflicts with an existing deposit request",
+        )
     return _deposit_out(row)
 
 
