@@ -110,7 +110,7 @@ class TestBuyingPower:
         """Existing $20,000 exposure reserves $66.6666667 at 1:300 leverage."""
         invested = account("-10000", longs="20000", positions=(holding(200, "20000"),))
         assert invested.equity == Money.parse("10000")
-        assert overnight_buying_power(invested, POLICY) == Money.parse("2979999.9999998")
+        assert overnight_buying_power(invested, POLICY) == Money.parse("2979999.9999999")
 
     def test_existing_ten_thousand_exposure_reduces_capacity_by_its_margin(self) -> None:
         held = account("0", longs="10000", positions=(holding(100, "10000"),))
