@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tengine.core.events import (
@@ -22,6 +24,7 @@ from tengine.engine.fees import PerLotFees
 from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.matching import PriceTimeMatcher
 from tengine.engine.slippage import NoSlippage
+from tengine.marketdata.adapters.replay import ReplaySource, record
 from tengine.oms.order import Order
 from tengine.risk.margin import initial_requirement
 from tengine.risk.policy import RiskPolicy
@@ -250,3 +253,25 @@ async def test_missing_contract_size_fails_closed() -> None:
 
     with pytest.raises(ValueError, match="no active contract_size"):
         _ = [event async for event in standard_lot_events(source(), {})]
+
+
+
+def test_replay_preserves_normalized_lot_sizes_without_reconverting(
+    tmp_path: Path,
+) -> None:
+    quote = MarketQuote(
+        ts_ns=1,
+        instrument_id=InstrumentId("XAUUSD"),
+        bid=Price.parse("99"),
+        ask=Price.parse("100"),
+        bid_size=Quantity.parse("0.01"),
+        ask_size=Quantity.parse("0.02"),
+    )
+    path = record([quote], tmp_path / "normalized-market.jsonl")
+
+    replayed = list(ReplaySource(path).stream())
+
+    assert len(replayed) == 1
+    assert isinstance(replayed[0], MarketQuote)
+    assert replayed[0].bid_size == Quantity.parse("0.01")
+    assert replayed[0].ask_size == Quantity.parse("0.02")
