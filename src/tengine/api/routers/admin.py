@@ -1,0 +1,95 @@
+"""Privileged financial operations submitted through the durable engine boundary."""
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tengine.api.deps import get_books, get_current_user, get_runner, get_session
+from tengine.api.schemas import AdminAdjustmentIn, AdminAdjustmentOut
+from tengine.core.clock import LiveClock
+from tengine.core.events import AccountId, AdminBalanceAdjusted
+from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.persistence import models
+from tengine.runtime.runner import EngineRunner
+from tengine.tenancy.scoping import mark_unscoped
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+@router.post(
+    "/accounts/{account_id}/adjustments",
+    response_model=AdminAdjustmentOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def adjust_account_balance(
+    account_id: str,
+    body: AdminAdjustmentIn,
+    idempotency_key: str = Header(alias="Idempotency-Key", min_length=8, max_length=96),
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+    books: Bookkeeper = Depends(get_books),
+) -> AdminAdjustmentOut:
+    if not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="administrator access required",
+        )
+
+    mark_unscoped(session)
+    account = await session.get(models.Account, account_id)
+    if account is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+
+    adjustment_id = str(
+        uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:admin-adjustment:{idempotency_key}")
+    )
+    existing = await session.get(models.AdminAdjustment, adjustment_id)
+    if existing is not None:
+        if (
+            existing.account_id != account_id
+            or existing.actor_user_id != user.id
+            or existing.direction != body.direction.value
+            or existing.amount != body.parsed_amount()
+            or existing.reason != body.reason
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency-Key was already used for a different adjustment",
+            )
+        return AdminAdjustmentOut(
+            adjustment_id=existing.id,
+            account_id=existing.account_id,
+            direction=body.direction,
+            amount=str(existing.amount),
+            reason=existing.reason,
+            idempotency_key=existing.idempotency_key,
+            created_at_ns=existing.created_at_ns,
+            cash_balance=str(books.cash(AccountId(account_id))),
+            replayed=True,
+        )
+
+    event = AdminBalanceAdjusted(
+        ts_ns=LiveClock().now_ns(),
+        adjustment_id=adjustment_id,
+        idempotency_key=idempotency_key,
+        account_id=AccountId(account_id),
+        actor_user_id=user.id,
+        direction=body.direction,
+        amount=body.parsed_amount(),
+        reason=body.reason,
+    )
+    await runner.submit(event)
+
+    return AdminAdjustmentOut(
+        adjustment_id=adjustment_id,
+        account_id=account_id,
+        direction=body.direction,
+        amount=body.amount,
+        reason=body.reason,
+        idempotency_key=idempotency_key,
+        created_at_ns=event.ts_ns,
+        cash_balance=str(books.cash(AccountId(account_id))),
+    )

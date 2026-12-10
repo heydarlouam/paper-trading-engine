@@ -16,11 +16,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from tengine.core.events import OrderType, Side, TimeInForce
+from tengine.core.events import FinancialDirection, OrderType, Side, TimeInForce
 from tengine.core.fixed import Money, Price, Quantity
 
 __all__ = [
     "AccountOut",
+    "AdminAdjustmentIn",
+    "AdminAdjustmentOut",
     "AccountRiskOut",
     "BalancesOut",
     "BookOut",
@@ -50,6 +52,34 @@ _DECIMAL = Field(pattern=r"^-?\d+(\.\d+)?$", description="Exact decimal string, 
 
 class Base(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class AdminAdjustmentIn(Base):
+    amount: Annotated[str, Field(pattern=r"^\d+(\.\d+)?$")]
+    direction: FinancialDirection
+    reason: Annotated[str, Field(min_length=3, max_length=500)]
+
+    @field_validator("amount")
+    @classmethod
+    def _positive_amount(cls, value: str) -> str:
+        if not Money.parse(value).is_positive:
+            raise ValueError("amount must be positive")
+        return value
+
+    def parsed_amount(self) -> Money:
+        return Money.parse(self.amount)
+
+
+class AdminAdjustmentOut(Base):
+    adjustment_id: str
+    account_id: str
+    direction: FinancialDirection
+    amount: str
+    reason: str
+    idempotency_key: str
+    created_at_ns: int
+    cash_balance: str
+    replayed: bool = False
 
 
 # ---- auth ------------------------------------------------------------------
