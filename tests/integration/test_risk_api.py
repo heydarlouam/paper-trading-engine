@@ -183,6 +183,47 @@ class TestBuyingPowerIsEnforced:
         assert released["overnight_buying_power"] == before["overnight_buying_power"]
 
 
+    async def test_partial_fill_moves_reservation_into_open_exposure(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        trader = await margin_trader(client, "partial-pending@example.com")
+        await trader.quote(
+            symbol="XAUUSD", bid="3001", ask="3002", bid_size="1", ask_size="1"
+        )
+        order = await trader.place(
+            symbol="XAUUSD",
+            order_type="LIMIT",
+            limit_price="3000",
+            quantity="0.10",
+        )
+        assert order.status_code == 201, order.text
+        before_fill = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(before_fill["pending_margin"]) > 0
+
+        await trader.quote(
+            symbol="XAUUSD", bid="2998", ask="2999", bid_size="0.05", ask_size="0.05"
+        )
+        after_fill = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(after_fill["pending_margin"]) > 0
+        assert Decimal(after_fill["pending_margin"]) < Decimal(before_fill["pending_margin"])
+
+        cancelled = await client.delete(
+            f"/orders/{order.json()['id']}", headers=trader.headers
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        after_cancel = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(after_cancel["pending_margin"]) == 0
+        assert Decimal(after_cancel["overnight_buying_power"]) > Decimal(
+            after_fill["overnight_buying_power"]
+        )
+
+
 class TestMetricsEndpoint:
     async def test_a_new_account_gets_zeroes_not_an_error(
         self, client: httpx.AsyncClient, alice: Trader

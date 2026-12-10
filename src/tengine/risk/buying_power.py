@@ -2,11 +2,12 @@
 
 The engine exposes three distinct buying-power figures:
 
-* **Cash** -- settled cash, with no leverage.
+* **Cash** -- settled cash less the full notional reserved by working orders.
 * **Overnight** -- remaining equity after reserving initial margin for current gross
-  exposure, multiplied by the account's configured leverage. At the default 1:300
-  policy, each dollar of uncommitted equity supports up to 300 dollars of additional
-  notional exposure. Existing exposure consumes margin at exact notional / leverage.
+  exposure and all working orders, multiplied by the account's configured leverage.
+  At the default 1:300 policy, each dollar of uncommitted equity supports up to 300
+  dollars of additional notional exposure. Existing exposure and pending orders consume
+  margin at exact notional / leverage.
 * **Day trade** -- a configurable multiple of maintenance excess for an account that
   qualifies under the selected day-trading regime. The default multiplier is 4x;
   accounts that do not qualify fall back to overnight buying power.
