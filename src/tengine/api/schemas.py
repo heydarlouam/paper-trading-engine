@@ -250,6 +250,8 @@ class UserOut(Base):
     id: str
     email: str
     is_admin: bool
+    is_active: bool
+    created_at_ns: int
 
 
 # ---- accounts and instruments ----------------------------------------------
