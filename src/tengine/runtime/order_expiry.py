@@ -19,7 +19,7 @@ _NANOS_PER_UTC_DAY = 86_400_000_000_000
 class OrderExpiryWatch:
     """Expire DAY orders at UTC midnight even when a market has no incoming ticks."""
 
-    __slots__ = ("_clock", "_interval", "_runner", "_task", "sweeps", "expired")
+    __slots__ = ("_clock", "_interval", "_runner", "_task", "expired", "sweeps")
 
     def __init__(
         self,
