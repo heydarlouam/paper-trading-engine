@@ -31,7 +31,7 @@ from tengine.api.config import Settings
 from tengine.api.routers import admin, auth, market, options, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
-from tengine.core.events import HedgeModeActivated
+from tengine.core.events import HedgeModeActivated, OrderCancelRequested
 from tengine.core.clock import LiveClock
 from tengine.core.journal import EventJournal
 from tengine.engine.fees import PerLotFees
@@ -96,6 +96,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         writer_lock = await acquire_postgres_writer_lock(engine_db)
         report = recover(engine=engine, books=books, journal=journal)
         if not books.hedge_mode_active:
+            # Legacy working orders have no reduce-only position identity. Cancel
+            # them durably before cutover rather than guessing whether they were
+            # intended to close or open the legacy net position.
+            for working in engine.working_orders():
+                cancel = OrderCancelRequested(
+                    ts_ns=LiveClock().now_ns(),
+                    account_id=working.account_id,
+                    order_id=working.order_id,
+                )
+                journal.append(cancel)
+                canceled = engine.apply(cancel)
+                if canceled:
+                    journal.append_all(canceled)
+                transactions = books.apply(cancel)
+                transactions.extend(books.apply_all(canceled))
+                async with session_scope(factory) as session:
+                    await ProjectionWriter(session).write(
+                        ProjectionBatch(source=cancel, produced=tuple(canceled), transactions=tuple(transactions)),
+                        books,
+                    )
+
             # One durable cutover point: legacy journal history is first replayed
             # through the old netted portfolio, then each surviving holding becomes
             # one explicit legacy hedge leg. New fills are position-addressed.
