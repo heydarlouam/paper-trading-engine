@@ -169,7 +169,9 @@ class TestAmendments:
     ) -> None:
         engine.apply(
             submit(
-                1, "amend-me", order_type,
+                1,
+                "amend-me",
+                order_type,
                 quantity=10,
                 limit=old_limit,
                 stop=old_stop,
@@ -208,20 +210,22 @@ class TestAmendments:
         engine.apply(quote(2, "99", "101", ask_size=100))
         current = engine.order(OrderId("partial-amend"))
         assert current is not None
-        rejected = engine.apply(OrderAmendRequested(
-            ts_ns=3,
-            account_id=current.account_id,
-            order_id=current.order_id,
-            expected_quantity=current.quantity,
-            expected_filled_quantity=current.filled_quantity,
-            expected_limit_price=current.limit_price,
-            expected_stop_price=current.stop_price,
-            expected_time_in_force=current.time_in_force,
-            quantity=Quantity.from_int(50),
-            limit_price=None,
-            stop_price=None,
-            time_in_force=current.time_in_force,
-        ))
+        rejected = engine.apply(
+            OrderAmendRequested(
+                ts_ns=3,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=Quantity.from_int(50),
+                limit_price=None,
+                stop_price=None,
+                time_in_force=current.time_in_force,
+            )
+        )
         assert len(rejected) == 1
         rejection = rejected[0]
         assert isinstance(rejection, OrderAmendRejected)
@@ -235,20 +239,22 @@ class TestAmendments:
         engine.apply(quote(2, "99", "101", ask_size=100))
         current = engine.order(OrderId("reduce-to-filled"))
         assert current is not None
-        produced = engine.apply(OrderAmendRequested(
-            ts_ns=3,
-            account_id=current.account_id,
-            order_id=current.order_id,
-            expected_quantity=current.quantity,
-            expected_filled_quantity=current.filled_quantity,
-            expected_limit_price=current.limit_price,
-            expected_stop_price=current.stop_price,
-            expected_time_in_force=current.time_in_force,
-            quantity=current.filled_quantity,
-            limit_price=None,
-            stop_price=None,
-            time_in_force=current.time_in_force,
-        ))
+        produced = engine.apply(
+            OrderAmendRequested(
+                ts_ns=3,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=current.filled_quantity,
+                limit_price=None,
+                stop_price=None,
+                time_in_force=current.time_in_force,
+            )
+        )
         assert [type(event) for event in produced] == [OrderAmended, OrderCanceled]
         assert engine.order(OrderId("reduce-to-filled")) is None
 
