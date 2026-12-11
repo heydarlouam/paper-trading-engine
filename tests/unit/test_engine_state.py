@@ -572,9 +572,15 @@ class TestSnapshots:
         assert restored.working_orders() == engine.working_orders()
         assert restored.last_quote(AAPL) == engine.last_quote(AAPL)
 
-    def test_snapshot_preserves_position_id(self, engine: EngineState) -> None:
+    def test_snapshot_preserves_position_protection_metadata(self, engine: EngineState) -> None:
         submitted = submit(1, "protected-order", OrderType.STOP, side=Side.SELL, stop="90")
-        engine.apply(replace(submitted, position_id=PositionId("hedge-leg-42")))
+        engine.apply(
+            replace(
+                submitted,
+                position_id=PositionId("hedge-leg-42"),
+                protection_group_id="protection-group-42",
+            )
+        )
 
         restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
         restored.restore(engine.to_snapshot())
@@ -582,6 +588,7 @@ class TestSnapshots:
         order = restored.order(OrderId("protected-order"))
         assert order is not None
         assert order.position_id == PositionId("hedge-leg-42")
+        assert order.protection_group_id == "protection-group-42"
 
     def test_a_restored_engine_carries_on_identically(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.MARKET, quantity=250))
