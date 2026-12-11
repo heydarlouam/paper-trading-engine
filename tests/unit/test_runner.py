@@ -110,6 +110,7 @@ class TestProcessing:
         self, runner: EngineRunner
     ) -> None:
         runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        await runner.submit(deposit("10000"))
         await runner.submit(submit(1, "o1", OrderType.MARKET, quantity=1))
         await runner.submit(quote(2, "99", "101"))
         seen: list[Event] = []
