@@ -31,7 +31,7 @@ __all__ = ["AccountSnapshot", "PositionExposure", "snapshot_of"]
 class PositionExposure:
     """One position, valued. Signed quantity, unsigned market value."""
 
-    position_id: PositionId
+    position_id: PositionId = field(default_factory=lambda: PositionId("legacy"))
     instrument_id: InstrumentId
     quantity: Money
     """Signed size, carried as Money purely so the arithmetic below stays in one type."""
