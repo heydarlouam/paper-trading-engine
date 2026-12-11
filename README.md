@@ -54,11 +54,17 @@ server, no Docker, no API keys.
 uv sync --extra dev
 ```
 
-Apply migrations:
+Apply migrations before starting against an existing database:
 
 ```bash
 uv run alembic upgrade head
 ```
+
+**Hedge Mode cutover note:** on the first startup after this release, the engine replays
+legacy journal history, carries each surviving net position forward as one legacy hedge
+leg, and durably cancels legacy working orders that have no explicit position target.
+Existing order/fill/ledger history is retained. Back up your local `data/` files before
+trying the cutover on a database you care about.
 
 Run the checks:
 
