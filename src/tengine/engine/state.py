@@ -422,6 +422,16 @@ class EngineState:
             return []
         if order.account_id != event.account_id:
             raise ValueError("trigger rejection account does not own the pending order")
+        if order.status is OrderStatus.PARTIALLY_FILLED:
+            book.update(order.with_status(OrderStatus.CANCELED))
+            return [
+                OrderCanceled(
+                    ts_ns=event.ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    reason=f"remaining quantity canceled after trigger-time risk check: {event.reason}",
+                )
+            ]
         book.update(order.with_status(OrderStatus.REJECTED))
         return [
             OrderRejected(
