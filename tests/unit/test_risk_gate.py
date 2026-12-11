@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tengine.core.events import OrderType
+from tengine.core.events import OrderExpirySweep, OrderType
 from tengine.core.fixed import Money
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -39,3 +39,21 @@ def test_unpriced_pending_market_order_has_no_invented_reservation() -> None:
     snapshot = gate.snapshot(ALICE, now_ns=1)
 
     assert snapshot.pending_margin.is_zero
+
+
+def test_expired_day_order_releases_its_pending_margin_reservation() -> None:
+    day_ns = 86_400_000_000_000
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(deposit("100000"))
+    engine.apply(submit(1, "day-limit", OrderType.LIMIT, quantity=10, limit="100"))
+    gate = RiskGate(engine=engine, books=books)
+    gate.register_account(ALICE, is_margin=True)
+
+    before = gate.snapshot(ALICE, now_ns=1)
+    assert before.pending_margin.is_positive
+
+    engine.apply(OrderExpirySweep(ts_ns=day_ns))
+
+    after = gate.snapshot(ALICE, now_ns=day_ns)
+    assert after.pending_margin.is_zero
