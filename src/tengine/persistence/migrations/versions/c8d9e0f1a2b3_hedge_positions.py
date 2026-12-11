@@ -75,10 +75,7 @@ def upgrade() -> None:
         )
 
     op.execute(
-        sa.text(
-            "UPDATE fills SET position_id = "
-            "'legacy:' || account_id || ':' || instrument_id"
-        )
+        sa.text("UPDATE fills SET position_id = 'legacy:' || account_id || ':' || instrument_id")
     )
 
 
