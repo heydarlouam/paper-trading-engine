@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from typing import ClassVar
 
 import pytest
@@ -17,6 +19,7 @@ from tengine.core.events import (
     OrderCancelRejected,
     OrderFilled,
     OrderId,
+    PositionId,
     OrderRejected,
     OrderStatus,
     OrderTriggered,
@@ -475,6 +478,17 @@ class TestSnapshots:
         assert restored.to_snapshot() == snapshot
         assert restored.working_orders() == engine.working_orders()
         assert restored.last_quote(AAPL) == engine.last_quote(AAPL)
+
+    def test_snapshot_preserves_position_id(self, engine: EngineState) -> None:
+        submitted = submit(1, "protected-order", OrderType.STOP, side=Side.SELL, stop="90")
+        engine.apply(replace(submitted, position_id=PositionId("hedge-leg-42")))
+
+        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
+        restored.restore(engine.to_snapshot())
+
+        order = restored.order(OrderId("protected-order"))
+        assert order is not None
+        assert order.position_id == PositionId("hedge-leg-42")
 
     def test_a_restored_engine_carries_on_identically(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.MARKET, quantity=250))
