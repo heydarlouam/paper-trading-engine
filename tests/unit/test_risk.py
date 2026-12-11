@@ -12,10 +12,10 @@ import pytest
 from tengine.core.events import (
     AccountId,
     InstrumentId,
-    PositionId,
     OrderId,
     OrderSubmitted,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
