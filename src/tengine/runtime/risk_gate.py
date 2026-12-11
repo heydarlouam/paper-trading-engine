@@ -54,6 +54,8 @@ from tengine.runtime.marks import marks_for
 
 __all__ = ["RiskGate"]
 
+_NANOS_PER_UTC_DAY = 86_400_000_000_000
+
 
 @dataclass(slots=True)
 class RiskGate:
