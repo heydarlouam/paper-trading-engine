@@ -315,8 +315,7 @@ class EngineState:
             and amended.time_in_force == order.time_in_force
         ):
             return reject("no order terms were changed")
-        book.update(amended)
-        return [OrderAmended(
+        amendment = OrderAmended(
             ts_ns=event.ts_ns,
             account_id=event.account_id,
             order_id=event.order_id,
@@ -324,7 +323,21 @@ class EngineState:
             limit_price=amended.limit_price,
             stop_price=amended.stop_price,
             time_in_force=amended.time_in_force,
-        )]
+        )
+        if amended.leaves_quantity.is_zero:
+            amended = amended.with_status(OrderStatus.CANCELED)
+            book.update(amended)
+            return [
+                amendment,
+                OrderCanceled(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason="remaining quantity canceled by amendment",
+                ),
+            ]
+        book.update(amended)
+        return [amendment]
 
     def _on_cancel_request(self, event: OrderCancelRequested) -> list[Event]:
         instrument_id = self._seen.get(event.order_id)
