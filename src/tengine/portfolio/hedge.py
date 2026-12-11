@@ -11,8 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NewType
 
-from tengine.core.events import AccountId, InstrumentId, OrderFilled, OrderId
-from tengine.core.fixed import Quantity
+from tengine.core.events import AccountId, InstrumentId, OrderFilled
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
 
 PositionId = NewType("PositionId", str)
@@ -116,10 +115,3 @@ class HedgePortfolioState:
     def account_ids(self) -> tuple[AccountId, ...]:
         return tuple(sorted({position.account_id for position in self._positions.values()}))
 
-    def unrealized_pnl(
-        self, account_id: AccountId, marks: dict[InstrumentId, object]
-    ):
-        """Deliberately omitted here: callers should aggregate typed per-leg valuations
-        using PortfolioState's established Marks contract during integration.
-        """
-        raise NotImplementedError("valuation aggregation is added with risk integration")
