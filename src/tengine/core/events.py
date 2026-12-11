@@ -269,6 +269,9 @@ class OrderSubmitted(Event):
     position_id: PositionId | None = None
     """Target position for an explicit reduce-only order; absent for a new hedge leg."""
 
+    protection_group_id: str | None = None
+    """Shared identity for the SL/TP pair protecting one position."""
+
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
