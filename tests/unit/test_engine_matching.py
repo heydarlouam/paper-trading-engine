@@ -20,8 +20,8 @@ from tengine.core.events import (
     TradeExecuted,
 )
 from tengine.core.fixed import Price, Quantity
-from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.fees import ZeroFees
+from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.matching import NoCrossing, PriceTimeMatcher
 from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState

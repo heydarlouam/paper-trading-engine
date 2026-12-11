@@ -237,6 +237,68 @@ class TestBuyingPowerIsEnforced:
         orders = (await client.get("/orders", headers=trader.headers)).json()
         assert len(orders) == 1
 
+    async def test_amendment_releases_old_reserve_and_rejects_an_unaffordable_increase(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        trader = await margin_trader(client, "amend-margin@example.com")
+        await trader.quote(
+            symbol="XAUUSD",
+            bid="299999",
+            ask="300001",
+            bid_size="10",
+            ask_size="10",
+        )
+        placed = await trader.place(
+            symbol="XAUUSD",
+            order_type="LIMIT",
+            limit_price="300000",
+            quantity="0.60",
+        )
+        assert placed.status_code == 201, placed.text
+        order_id = placed.json()["id"]
+
+        before = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        original_reserve = Decimal(before["pending_margin"])
+        assert original_reserve > 0
+
+        rejected = await client.patch(
+            f"/orders/{order_id}",
+            headers=trader.headers,
+            json={
+                "quantity": "1.00",
+                "limit_price": "300000",
+                "stop_price": None,
+                "time_in_force": "GTC",
+            },
+        )
+        assert rejected.status_code == 409, rejected.text
+
+        after_rejection = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(after_rejection["pending_margin"]) == original_reserve
+        current = (await client.get(f"/orders/{order_id}", headers=trader.headers)).json()
+        assert current["quantity"] == "0.60"
+
+        accepted = await client.patch(
+            f"/orders/{order_id}",
+            headers=trader.headers,
+            json={
+                "quantity": "0.40",
+                "limit_price": "300000",
+                "stop_price": None,
+                "time_in_force": "GTC",
+            },
+        )
+        assert accepted.status_code == 200, accepted.text
+        after_amendment = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(after_amendment["pending_margin"]) < original_reserve
+        assert accepted.json()["quantity"] == "0.40"
+
     async def test_partial_fill_moves_reservation_into_open_exposure(
         self, client: httpx.AsyncClient
     ) -> None:
