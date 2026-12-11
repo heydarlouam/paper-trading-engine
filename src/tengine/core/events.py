@@ -39,6 +39,7 @@ from tengine.core.fixed import Fixed, Money, Price, Quantity
 
 __all__ = [
     "AccountId",
+    "AccountValuationUpdated",
     "AdminBalanceAdjusted",
     "Event",
     "FillId",
