@@ -22,7 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from tengine.core.events import InstrumentId, OrderSubmitted, Side
+from tengine.core.events import InstrumentId, OrderSubmitted, PositionId, Side
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.risk.buying_power import BuyingPowerKind, buying_power
 from tengine.risk.monitor import MarginAssessment
