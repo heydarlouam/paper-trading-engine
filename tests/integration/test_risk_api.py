@@ -195,6 +195,48 @@ class TestBuyingPowerIsEnforced:
         assert Decimal(released["pending_margin"]) == 0
         assert released["overnight_buying_power"] == before["overnight_buying_power"]
 
+    async def test_multiple_pending_orders_cannot_overcommit_the_same_margin(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        trader = await margin_trader(client, "pending-overcommit@example.com")
+        await trader.quote(
+            symbol="XAUUSD",
+            bid="299999",
+            ask="300001",
+            bid_size="10",
+            ask_size="10",
+        )
+
+        first = await trader.place(
+            symbol="XAUUSD",
+            order_type="LIMIT",
+            limit_price="300000",
+            quantity="0.60",
+        )
+        assert first.status_code == 201, first.text
+        reserved = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        first_reserve = Decimal(reserved["pending_margin"])
+        assert first_reserve > Decimal("60000")
+
+        # Each order would fit against the original 100,000 equity in isolation.
+        # Together they need more than the account's 1:300 initial-margin capacity.
+        second = await trader.place(
+            symbol="XAUUSD",
+            order_type="LIMIT",
+            limit_price="300000",
+            quantity="0.60",
+        )
+        assert second.status_code == 422, second.text
+
+        after_rejection = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
+        assert Decimal(after_rejection["pending_margin"]) == first_reserve
+        orders = (await client.get("/orders", headers=trader.headers)).json()
+        assert len(orders) == 1
+
     async def test_partial_fill_moves_reservation_into_open_exposure(
         self, client: httpx.AsyncClient
     ) -> None:
