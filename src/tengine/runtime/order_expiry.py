@@ -67,8 +67,7 @@ class OrderExpiryWatch:
         now = self._clock.now_ns()
         due = any(
             order.time_in_force is TimeInForce.DAY
-            and now >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1)
-            * _NANOS_PER_UTC_DAY
+            and now >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
             for order in self._runner.engine.working_orders()
         )
         if not due:
