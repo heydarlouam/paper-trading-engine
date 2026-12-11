@@ -34,14 +34,18 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
       setMetrics(null);
       return;
     }
-    const [d, w, l, b, r, m] = await Promise.all([
+    const [d, w, l, b] = await Promise.all([
       api.myDeposits(selected), api.myWithdrawals(selected), api.ledger(selected, 200),
-      api.balances(selected), api.risk(selected), api.metrics(selected),
+      api.balances(selected),
     ]);
     setDeposits(d);
     setWithdrawals(w);
     setLedger(l);
     setBalances(b);
+    const [r, m] = await Promise.all([
+      api.risk(selected).catch(() => null),
+      api.metrics(selected).catch(() => null),
+    ]);
     setRisk(r);
     setMetrics(m);
   }
