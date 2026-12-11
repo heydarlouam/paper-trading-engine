@@ -343,8 +343,8 @@ export const api = {
   }),
 
 
-  closePosition: (symbol: string, accountId: string, quantity?: string) =>
-    request<Order>(`/positions/${encodeURIComponent(symbol)}/close`, {
+  closePosition: (positionId: string, accountId: string, quantity?: string) =>
+    request<Order>(`/positions/${encodeURIComponent(positionId)}/close`, {
       method: "POST",
       headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify({ account_id: accountId, ...(quantity ? { quantity } : {}) }),
