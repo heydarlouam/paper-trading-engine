@@ -204,6 +204,18 @@ export const api = {
     save({ access: tokens.access_token, refresh: tokens.refresh_token });
   },
 
+  async adminRegister(email: string, password: string, registrationKey: string): Promise<void> {
+    const tokens = await post<Tokens>("/auth/admin/register", {
+      email, password, registration_key: registrationKey, mode: "MARGIN",
+    });
+    save({ access: tokens.access_token, refresh: tokens.refresh_token });
+  },
+
+  async adminLogin(email: string, password: string): Promise<void> {
+    const tokens = await post<Tokens>("/auth/admin/login", { email, password });
+    save({ access: tokens.access_token, refresh: tokens.refresh_token });
+  },
+
   async login(email: string, password: string): Promise<void> {
     const tokens = await post<Tokens>("/auth/login", { email, password });
     save({ access: tokens.access_token, refresh: tokens.refresh_token });
