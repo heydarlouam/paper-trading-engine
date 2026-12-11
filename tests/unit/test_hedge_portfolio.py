@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from dataclasses import replace
 
 from tengine.core.events import Side
 from tengine.core.fixed import Price, Quantity
@@ -53,10 +54,11 @@ def test_close_targets_only_the_selected_position() -> None:
     portfolio.apply(fill("short-open", Side.SELL, 8, "102", order_id="short-order"))
 
     long_id = PositionId("long-order")
-    portfolio.apply(
+    closing_fill = replace(
         fill("long-close", Side.SELL, 4, "110", order_id="close-long"),
-        target_position_id=long_id,
+        position_id=long_id,
     )
+    portfolio.apply(closing_fill)
 
     assert portfolio.position(long_id).position.quantity == Quantity.from_int(6)
     assert portfolio.position(PositionId("short-order")).position.quantity == Quantity.from_int(-8)
@@ -77,8 +79,10 @@ def test_invalid_targeted_close_is_rejected(
 
     with pytest.raises(ValueError, match=message):
         portfolio.apply(
-            fill("close", side, quantity, "105", order_id="close-order"),
-            target_position_id=PositionId("long-order"),
+            replace(
+                fill("close", side, quantity, "105", order_id="close-order"),
+                position_id=PositionId("long-order"),
+            ),
         )
 
 
@@ -87,8 +91,10 @@ def test_closed_position_is_retained_in_history_but_not_open_list() -> None:
     portfolio.apply(fill("open", Side.BUY, 10, "100", order_id="long-order"))
     position_id = PositionId("long-order")
     portfolio.apply(
-        fill("close", Side.SELL, 10, "105", order_id="close-order"),
-        target_position_id=position_id,
+        replace(
+            fill("close", Side.SELL, 10, "105", order_id="close-order"),
+            position_id=position_id,
+        ),
     )
 
     assert portfolio.positions(ALICE, AAPL) == ()
