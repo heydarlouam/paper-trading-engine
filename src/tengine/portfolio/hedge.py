@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tengine.core.events import AccountId, InstrumentId, OrderFilled, PositionId
+from tengine.core.fixed import Money
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
 from tengine.portfolio.state import Marks, PortfolioState
 
