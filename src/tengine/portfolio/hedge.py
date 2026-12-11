@@ -9,12 +9,9 @@ without carrying an explicit target position on closing orders.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import NewType
-
-from tengine.core.events import AccountId, InstrumentId, OrderFilled
+from tengine.core.events import AccountId, InstrumentId, OrderFilled, PositionId
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
 
-PositionId = NewType("PositionId", str)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,14 +69,16 @@ class HedgePortfolioState:
     ) -> PositionChange:
         """Apply one fill to one hedge leg.
 
-        No target means this fill opens/increases the position created by its order.
-        A target means this is an explicit close/reduction; it cannot flip or cross into
-        a new leg. The caller must persist the target identity on the order/fill event.
+        An absent target (or an ID equal to the opening order ID) opens/increases the
+        independent leg created by that order. A different target ID is an explicit
+        close/reduction; it cannot flip or cross into a new leg.
         """
-        position_id = target_position_id or PositionId(str(fill.order_id))
+        requested_target = target_position_id or fill.position_id
+        is_opening_fill = requested_target is None or str(requested_target) == str(fill.order_id)
+        position_id = requested_target or PositionId(str(fill.order_id))
         current = self._positions.get(position_id)
 
-        if target_position_id is None:
+        if is_opening_fill:
             if current is None:
                 current = Position.flat(fill.account_id, fill.instrument_id)
             elif (
@@ -89,7 +88,7 @@ class HedgePortfolioState:
                 raise ValueError("opening order position identity conflicts with its owner")
         else:
             if current is None:
-                raise ValueError(f"unknown hedge position {target_position_id}")
+                raise ValueError(f"unknown hedge position {position_id}")
             if current.account_id != fill.account_id:
                 raise ValueError("hedge position belongs to another account")
             if current.instrument_id != fill.instrument_id:
