@@ -13,18 +13,21 @@ from tengine.core.events import (
     AccountValuationUpdated,
     Event,
     HedgeModeActivated,
+    InstrumentId,
     MarketQuote,
     OrderAccepted,
     OrderFilled,
     OrderId,
     OrderRejected,
-    OrderTriggerRejectRequested,
     OrderSubmitted,
+    OrderTriggerRejectRequested,
+    OrderTriggered,
     OrderType,
     PositionId,
     Side,
     TimeInForce,
 )
+from tengine.core.fixed import Price
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -163,12 +166,12 @@ class TestProcessing:
                 ts_ns=3,
                 account_id=ALICE,
                 order_id=stop_id,
-                instrument_id=__import__("tengine.core.events", fromlist=["InstrumentId"]).InstrumentId("AAPL"),
+                instrument_id=InstrumentId("AAPL"),
                 side=Side.SELL,
                 order_type=OrderType.STOP,
                 quantity=10,
                 time_in_force=TimeInForce.GTC,
-                stop_price=__import__("tengine.core.fixed", fromlist=["Price"]).Price.parse("90"),
+                stop_price=Price.parse("90"),
                 position_id=position_id,
                 protection_group_id=group_id,
             )
@@ -183,7 +186,7 @@ class TestProcessing:
                 order_type=OrderType.LIMIT,
                 quantity=10,
                 time_in_force=TimeInForce.GTC,
-                limit_price=__import__("tengine.core.fixed", fromlist=["Price"]).Price.parse("110"),
+                limit_price=Price.parse("110"),
                 position_id=position_id,
                 protection_group_id=group_id,
             )
@@ -194,12 +197,12 @@ class TestProcessing:
         fill = next(event for event in produced if isinstance(event, OrderFilled))
         assert trigger.protection_group_id == group_id
         assert fill.position_id == position_id
-        assert fill.quantity == 5
-        assert fill.price <= __import__("tengine.core.fixed", fromlist=["Price"]).Price.parse("90")
+        assert str(fill.quantity) == "5"
+        assert fill.price <= Price.parse("90")
         assert runner.engine.order(stop_id) is not None
         assert runner.engine.order(stop_id).leaves_quantity == 5
         assert runner.engine.order(take_profit_id) is None
-        assert runner.books.position_by_id(position_id).quantity == 5
+        assert str(runner.books.position_by_id(position_id).quantity) == "5"
 
     async def test_quote_publishes_private_valuation_for_accounts_holding_symbol(
         self, runner: EngineRunner
