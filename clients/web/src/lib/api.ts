@@ -332,6 +332,16 @@ export const api = {
 
   cancel: (orderId: string) =>
     request<Order>(`/orders/${encodeURIComponent(orderId)}`, { method: "DELETE" }),
+  amendOrder: (orderId: string, input: {
+    quantity: string;
+    limit_price: string | null;
+    stop_price: string | null;
+    time_in_force: TimeInForce;
+  }) => request<Order>(`/orders/${encodeURIComponent(orderId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  }),
+
 
   closePosition: (symbol: string, accountId: string, quantity?: string) =>
     request<Order>(`/positions/${encodeURIComponent(symbol)}/close`, {
