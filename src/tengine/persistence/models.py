@@ -68,6 +68,7 @@ __all__ = [
     "LedgerEntry",
     "Order",
     "Position",
+    "HedgePositionRecord",
     "User",
     "UserStatusEvent",
     "WithdrawalRequest",
@@ -211,6 +212,7 @@ class Order(AccountScoped, Base):
     filled_quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
     limit_price: Mapped[Price | None] = mapped_column(PriceColumn(), nullable=True)
     stop_price: Mapped[Price | None] = mapped_column(PriceColumn(), nullable=True)
+    position_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
     created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
     updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -254,6 +256,7 @@ class Fill(AccountScoped, Base):
     price: Mapped[Price] = mapped_column(PriceColumn(), nullable=False)
     quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
     fees: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    position_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     executed_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
 
     order: Mapped[Order] = relationship(lazy="raise")
@@ -455,6 +458,28 @@ class Position(AccountScoped, Base):
 
     account: Mapped[Account] = relationship(lazy="raise")
     instrument: Mapped[Instrument] = relationship(lazy="raise")
+
+
+class HedgePositionRecord(AccountScoped, Base):
+    """Read model for one independent Hedge Mode position; fills remain authoritative."""
+
+    __tablename__ = "hedge_positions"
+
+    position_id: Mapped[str] = mapped_column(String(160), primary_key=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), nullable=False)
+    quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
+    cost_basis: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    realized_pnl: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    account: Mapped[Account] = relationship(lazy="raise")
+    instrument: Mapped[Instrument] = relationship(lazy="raise")
+
+    __table_args__ = (
+        Index("ix_hedge_positions_account_instrument", "account_id", "instrument_id"),
+        CheckConstraint("position_id <> ''", name="ck_hedge_positions_id_nonempty"),
+    )
 
 
 class Balance(AccountScoped, Base):
