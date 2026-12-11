@@ -146,7 +146,7 @@ class QuoteDrivenFillModel:
                     fills.append(fill)
                     remaining = remaining - fill.quantity
 
-        return MatchResult(fills=tuple(fills))
+        return MatchResult(triggers=tuple(triggers), fills=tuple(fills))
 
     def _live_for_side(
         self,
@@ -216,7 +216,7 @@ class QuoteDrivenFillModel:
                 fills.append(fill)
                 remaining = remaining - fill.quantity
 
-        return MatchResult(triggers=tuple(triggers), fills=tuple(fills))
+        return MatchResult(fills=tuple(fills))
 
     @staticmethod
     def _trade_priority(order: Order, printed: Price) -> tuple[int, int]:
