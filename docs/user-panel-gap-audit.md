@@ -1,6 +1,6 @@
 # User panel gap audit
 
-Audit target: `feature/hedge-mode-exchange-core` after user-center and order-amendment implementation; Hedge Mode runtime integration remains in progress.
+Audit target: `feature/hedge-mode-exchange-core` after user-center, event-sourced order amendment, and Hedge Mode runtime integration.
 
 This audit distinguishes backend capability from actual trader-facing UI. A route being present does not mean the user can use it from the web panel.
 
@@ -49,8 +49,8 @@ The older `docs/user-api-coverage.md` statement that the API has no trader-facin
 
 ## Hedge Mode dependency
 
-Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, independent SQL position projections, gross per-leg risk/liquidation, position-addressed close API, and trader position UI now use stable `position_id`. Legacy open positions are carried forward as one synthetic leg per account/instrument; legacy working orders are cancelled at cutover because they lack explicit reduce-only targets. Backend integration, migration, tenancy, margin-call, and property tests pass in CI; web typecheck and build pass. Keep the PR unmerged pending final product review.
+Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, independent SQL position projections, gross per-leg risk/liquidation, position-addressed close API, and trader position UI now use stable `position_id`. Legacy open positions are carried forward as one synthetic leg per account/instrument; legacy working orders are cancelled at cutover because they lack explicit reduce-only targets. Backend integration, migration, tenancy, margin-call, and property tests pass in CI; web typecheck and build pass. Local startup still requires applying migrations before launching against an existing database. Keep the PR unmerged until the user completes local smoke testing.
 
 ## Release gate
 
-Do not mark these capabilities complete until backend authorization/isolation tests, idempotency/concurrency tests, frontend typecheck/build, and end-to-end user/admin workflow tests pass. No trader-facing page may invoke administrator decision routes. All funding remains virtual/demo-only.
+CI gate passed for backend lint/format/type-check, PostgreSQL RLS integration tests, the complete backend test suite, web typecheck, and web build. Remaining release checks are local smoke tests of migration/cutover, multi-leg Hedge Mode trading, order amendments, and the complete trader/admin funding workflow. Amendment commands are serialized and stale snapshots are rejected; duplicate retries are not promised to be idempotent. No trader-facing page may invoke administrator decision routes. All funding remains virtual/demo-only.
