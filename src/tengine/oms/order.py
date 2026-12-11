@@ -25,9 +25,9 @@ from tengine.core.events import (
     AccountId,
     InstrumentId,
     OrderId,
-    PositionId,
     OrderStatus,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
