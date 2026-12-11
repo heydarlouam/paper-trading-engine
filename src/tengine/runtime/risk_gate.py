@@ -239,9 +239,7 @@ class RiskGate:
                 ),
                 None,
             )
-            if target is None or current.side is not (
-                Side.SELL if target.is_long else Side.BUY
-            ):
+            if target is None or current.side is not (Side.SELL if target.is_long else Side.BUY):
                 return OrderRiskRejected(
                     ts_ns=event.ts_ns,
                     account_id=event.account_id,
