@@ -55,6 +55,8 @@ class Settings:
 
     secret_key: str = field(default_factory=_secret)
     algorithm: str = "HS256"
+    admin_registration_key: str = field(default_factory=lambda: _env("ADMIN_REGISTRATION_KEY", ""))
+    """Server-only shared secret required to create administrator accounts."""
 
     access_token_minutes: int = field(default_factory=lambda: _env_int("ACCESS_TOKEN_MINUTES", 30))
     refresh_token_days: int = field(default_factory=lambda: _env_int("REFRESH_TOKEN_DAYS", 14))
