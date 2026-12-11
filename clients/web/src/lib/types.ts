@@ -85,6 +85,7 @@ export interface Order {
   status: string;
   quantity: string;
   filled_quantity: string;
+  leaves_quantity: string;
   limit_price: string | null;
   stop_price: string | null;
   created_at_ns: number;
