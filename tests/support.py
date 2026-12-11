@@ -157,6 +157,7 @@ def fill(
     account: AccountId = ALICE,
     instrument: InstrumentId = AAPL,
     order_id: str | None = None,
+    position_id: PositionId | None = None,
     leaves: int = 0,
 ) -> OrderFilled:
     """An execution, built directly rather than driven through the engine.
@@ -175,6 +176,7 @@ def fill(
         quantity=Quantity.from_int(quantity),
         fees=Money.parse(fees),
         leaves_quantity=Quantity.from_int(leaves),
+        position_id=position_id or PositionId(order_id or f"order-{fill_id}"),
     )
 
 
