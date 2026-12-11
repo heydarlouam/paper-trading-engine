@@ -1,6 +1,6 @@
 # User panel gap audit
 
-Audit target: `feature/hedge-mode-exchange-core` at the Hedge Mode implementation checkpoint.
+Audit target: `feature/hedge-mode-exchange-core` after user-center and order-amendment implementation; Hedge Mode runtime integration remains in progress.
 
 This audit distinguishes backend capability from actual trader-facing UI. A route being present does not mean the user can use it from the web panel.
 
@@ -8,16 +8,16 @@ This audit distinguishes backend capability from actual trader-facing UI. A rout
 
 | Capability | Backend | Trader web panel | Finding |
 |---|---|---|---|
-| Deposit request | Implemented: `POST/GET /accounts/{account_id}/deposits` in the user financial router | Missing | Add a demo-funding request form and request history/status. |
-| Withdrawal request | Implemented: `POST/GET /accounts/{account_id}/withdrawals` in the user financial router | Missing | Add a virtual-funds withdrawal request form and request history/status. |
+| Deposit request | Implemented: `POST/GET /accounts/{account_id}/deposits` in the user financial router | Added | User Center submits virtual-funds requests and displays request status/history. |
+| Withdrawal request | Implemented: `POST/GET /accounts/{account_id}/withdrawals` in the user financial router | Added | User Center submits virtual-funds requests and displays request status/history. |
 | Admin deposit/withdrawal decisions | Implemented under `/admin/*` | Admin UI exists | Keep decisions admin-only; never call these routes from the trader panel. |
-| Basic identity | `GET /auth/me` returns id, email, is_admin | No profile view | Display available identity data; add active status and account creation metadata only through an explicitly scoped profile response. |
+| Basic identity | `GET /auth/me` returns id, email, role, active status and creation timestamp | Added | Profile shows only fields stored by the user model. |
 | Profile details | User model currently stores email, password hash, role, active flag, and creation timestamp; it does not store a person's name, phone, address, or date of birth | Missing | Do not fabricate personal details. If those fields are desired, define optional fields, validation, migration, and update endpoint separately. |
-| Account details | `GET /accounts` returns id, name, base currency, and mode | Account selector only when multiple accounts | Add a profile/account overview with account metadata and current account summary. |
-| Balances and ledger | `GET /accounts/{id}/balances`, `/ledger` | Account panel shows a subset; ledger is not a dedicated user history view | Add a financial activity/ledger view with exact server-returned amounts. |
+| Account details | `GET /accounts` returns id, name, base currency, and mode | Added | Profile shows account metadata; account-specific activity can be selected. |
+| Balances and ledger | `GET /accounts/{id}/balances`, `/ledger` | Ledger view added; trading summary remains in terminal | Financial activity shows exact server-returned ledger amounts. |
 | Risk and metrics | `/accounts/{id}/risk`, `/metrics` | Typed API methods exist; no dedicated full view confirmed | Add account risk and performance sections, clearly distinguishing estimates/metrics from cash ledger. |
-| Orders | Place, list, get, cancel APIs exist | List and cancel are present | No amend/edit API or event lifecycle exists. |
-| Order edit | No user API, amend command/event, or safe engine transition found | Missing | Implement engine-native amendment for eligible working orders; preserve filled quantity and immutable execution history. |
+| Orders | Place, list, get, cancel and event-sourced amend APIs exist | List, edit and cancel are present | Amendments preserve identity/fills, enforce stale-snapshot checks and re-run risk. |
+| Order edit | `PATCH /orders/{id}` plus `OrderAmendRequested` / `OrderAmended` / `OrderAmendRejected` | Added for all four order types | Only working orders; terminal immutable; filled quantity cannot be reduced; instrument lot and risk checks apply. Dedicated retry-idempotency and broader race tests remain release checks. |
 | Position close | Symbol-addressed close endpoint exists | Close button exists | Must be migrated to position-id addressing as Hedge Mode becomes live; current UI is not yet Hedge-safe. |
 | Fills/history | `GET /orders/fills` exists | Fills tab exists | Keep append-only; do not edit/delete fills. |
 
@@ -49,7 +49,7 @@ The older `docs/user-api-coverage.md` statement that the API has no trader-facin
 
 ## Hedge Mode dependency
 
-The current user panel still models one position per symbol and closes by symbol. Do not ship a Hedge Mode UI by merely adding profile/funding pages around that old close flow. Position rows and close actions must use stable `position_id` once the Hedge Portfolio is integrated with Bookkeeper, persistence and risk.
+The current runtime and trader panel still use the legacy netted position projection and symbol-addressed close. The isolated HedgePortfolioState is not yet integrated with Bookkeeper, persistence, risk/liquidation, API, or UI. Do not advertise Hedge Mode as active or release the branch until these paths use stable `position_id` and the acceptance suite passes.
 
 ## Release gate
 
