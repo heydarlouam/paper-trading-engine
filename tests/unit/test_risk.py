@@ -11,6 +11,7 @@ import pytest
 
 from tengine.core.events import (
     AccountId,
+    PositionId,
     InstrumentId,
     OrderId,
     OrderSubmitted,
@@ -429,7 +430,7 @@ class TestLiquidation:
     def test_a_liquidating_account_closes_its_position(self) -> None:
         held = account("-10000", longs="10000", positions=(holding(200, "10000"),))
         closing = liquidation_orders(held, assess(held, POLICY))
-        assert closing == ((AAPL, Side.SELL, Quantity.from_int(200)),)
+        assert closing == ((PositionId("legacy"), AAPL, Side.SELL, Quantity.from_int(200)),)
 
     def test_a_short_is_closed_by_buying(self) -> None:
         held = AccountSnapshot(
@@ -449,7 +450,7 @@ class TestLiquidation:
             ),
         )
         closing = liquidation_orders(held, assess(held, POLICY))
-        assert closing and closing[0][1] is Side.BUY
+        assert closing and closing[0][2] is Side.BUY
 
     def test_the_largest_position_is_closed_first(self) -> None:
         """Fewest fills to reach the target, and each fill pays the spread."""
@@ -459,7 +460,7 @@ class TestLiquidation:
             positions=(holding(100, "6000"), holding(100, "15000", instrument=MSFT)),
         )
         closing = liquidation_orders(held, assess(held, POLICY))
-        assert closing[0][0] == MSFT
+        assert closing[0][1] == MSFT
 
     def test_the_shortfall_is_reported(self) -> None:
         held = account("-10000", longs="10000", positions=(holding(200, "10000"),))
