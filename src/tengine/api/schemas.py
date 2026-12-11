@@ -360,7 +360,7 @@ class PlaceOrder(Base):
 class AmendOrder(Base):
     """Complete replacement terms for an existing working order."""
 
-    quantity: Annotated[str, Field(pattern=r"^\\d+(\\.\\d+)?$")]
+    quantity: Annotated[str, Field(pattern=r"^\d+(\.\d+)?$")]
     time_in_force: TimeInForce
     limit_price: Annotated[str, _DECIMAL] | None
     stop_price: Annotated[str, _DECIMAL] | None
