@@ -24,4 +24,4 @@ The close action calls the existing server-side close endpoint. It does not subm
 
 ## Backend capabilities not currently available to ordinary users
 
-The current API does not define user-facing deposit/withdrawal request endpoints. The existing financial request/decision routes are administrator workflows. A trader-facing funding flow requires dedicated authenticated user endpoints and should not be simulated by calling admin routes from the browser.
+Authenticated user-facing demo funding endpoints already exist and are mounted through the financial-request router: `POST/GET /accounts/{account_id}/deposits` and `POST/GET /accounts/{account_id}/withdrawals`. They are account-owner scoped and create/list simulated requests; administrator approval/rejection remains under `/admin/*`. The web client does not yet expose these user endpoints, so deposit/withdrawal forms and request history are still missing from the trader panel. Never call administrator decision routes from the trader UI.
