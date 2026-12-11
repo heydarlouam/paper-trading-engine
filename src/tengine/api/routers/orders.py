@@ -366,10 +366,24 @@ async def set_position_protection(
             raise HTTPException(status_code=_UNPROCESSABLE, detail=rejection.reason)
         return str(order_id)
 
-    stop_id = await upsert_leg(OrderType.STOP, stop_loss, active_by_type.get(OrderType.STOP))
-    take_profit_id = await upsert_leg(
-        OrderType.LIMIT, take_profit, active_by_type.get(OrderType.LIMIT)
-    )
+    try:
+        stop_id = await upsert_leg(OrderType.STOP, stop_loss, active_by_type.get(OrderType.STOP))
+        take_profit_id = await upsert_leg(
+            OrderType.LIMIT, take_profit, active_by_type.get(OrderType.LIMIT)
+        )
+    except HTTPException:
+        # A pair is one protection instruction. Never leave only the first leg active
+        # when the second leg could not be installed or amended.
+        for order in tuple(runner.engine.working_orders()):
+            if order.position_id == target_id and order.protection_group_id == group_id:
+                await runner.submit(
+                    OrderCancelRequested(
+                        ts_ns=_clock.now_ns(),
+                        account_id=position.account_id,
+                        order_id=order.order_id,
+                    )
+                )
+        raise
     return PositionProtectionOut(
         position_id=position_id,
         quantity=str(quantity),
