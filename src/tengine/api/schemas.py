@@ -431,6 +431,7 @@ class OrderOut(Base):
     status: str
     quantity: str
     filled_quantity: str
+    leaves_quantity: str
     limit_price: str | None
     stop_price: str | None
     created_at_ns: int
