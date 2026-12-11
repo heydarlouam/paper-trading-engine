@@ -47,9 +47,9 @@ from tengine.core.events import (
     OrderAmendRejected,
     OrderAmendRequested,
     OrderCancelRequested,
+    OrderExpirySweep,
     OrderFilled,
     OrderSubmitted,
-    OrderExpirySweep,
     OrderTriggered,
     TimeInForce,
 )
