@@ -204,6 +204,63 @@ class TestProcessing:
         assert runner.engine.order(take_profit_id) is None
         assert str(runner.books.position_by_id(position_id).quantity) == "5"
 
+    async def test_partial_tp_fill_resizes_sl_and_later_closes_remaining_position(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(submit(1, "tp-open-leg", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("tp-open-leg")
+        group_id = "tp-protection-group"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+        stop_id = OrderId("tp-protection-sl")
+        take_profit_id = OrderId("tp-protection-tp")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=stop_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.STOP,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                stop_price=Price.parse("90"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=take_profit_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.LIMIT,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                limit_price=Price.parse("110"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+
+        produced = await runner.submit(quote(4, "110", "111", bid_size=5))
+        assert any(isinstance(event, OrderFilled) for event in produced)
+        assert runner.books.position_by_id(position_id).quantity == Quantity.parse("5")
+        resized_stop = runner.engine.order(stop_id)
+        assert resized_stop is not None
+        assert resized_stop.leaves_quantity == Quantity.parse("5")
+
+        await runner.submit(quote(5, "89", "90", bid_size=5))
+        assert runner.books.position_by_id(position_id).is_flat
+        assert runner.engine.order(stop_id) is None
+        assert runner.engine.order(take_profit_id) is None
+
     async def test_quote_publishes_private_valuation_for_accounts_holding_symbol(
         self, runner: EngineRunner
     ) -> None:
