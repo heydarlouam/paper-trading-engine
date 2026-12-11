@@ -65,6 +65,7 @@ export interface Balances {
 }
 
 export interface Position {
+  position_id: string;
   account_id: string;
   symbol: string;
   quantity: string;
@@ -90,6 +91,7 @@ export interface Order {
   stop_price: string | null;
   created_at_ns: number;
   updated_at_ns: number;
+  position_id: string | null;
 }
 
 export interface Fill {
@@ -101,6 +103,7 @@ export interface Fill {
   quantity: string;
   fees: string;
   executed_at_ns: number;
+  position_id: string | null;
 }
 
 export interface DepthLevel {
