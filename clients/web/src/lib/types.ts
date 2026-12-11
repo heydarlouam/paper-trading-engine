@@ -27,6 +27,8 @@ export interface User {
   id: string;
   email: string;
   is_admin: boolean;
+  is_active: boolean;
+  created_at_ns: number;
 }
 
 export interface Account {
