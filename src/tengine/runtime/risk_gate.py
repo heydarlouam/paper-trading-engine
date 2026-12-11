@@ -205,7 +205,12 @@ class RiskGate:
                 (
                     item.leaves_quantity
                     for item in self.engine.working_orders()
-                    if item.order_id != current.order_id and item.position_id == current.position_id
+                    if item.order_id != current.order_id
+                    and item.position_id == current.position_id
+                    and not (
+                        current.protection_group_id is not None
+                        and item.protection_group_id == current.protection_group_id
+                    )
                 ),
                 Quantity.zero(),
             )
@@ -236,6 +241,7 @@ class RiskGate:
             limit_price=event.limit_price,
             stop_price=event.stop_price,
             position_id=current.position_id,
+            protection_group_id=current.protection_group_id,
         )
         if not amended.quantity.is_positive:
             return None
@@ -322,6 +328,7 @@ class RiskGate:
                 limit_price=order.limit_price,
                 stop_price=order.stop_price,
                 position_id=order.position_id,
+                protection_group_id=order.protection_group_id,
             )
 
             snapshot = self.snapshot(order.account_id, market_event.ts_ns)
@@ -339,7 +346,12 @@ class RiskGate:
                     (
                         item.leaves_quantity
                         for item in self.engine.working_orders()
-                        if item.order_id != order.order_id and item.position_id == order.position_id
+                        if item.order_id != order.order_id
+                        and item.position_id == order.position_id
+                        and not (
+                            order.protection_group_id is not None
+                            and item.protection_group_id == order.protection_group_id
+                        )
                     ),
                     Quantity.zero(),
                 )
@@ -420,6 +432,10 @@ class RiskGate:
                     item.leaves_quantity
                     for item in self.engine.working_orders()
                     if item.position_id == order.position_id
+                    and not (
+                        order.protection_group_id is not None
+                        and item.protection_group_id == order.protection_group_id
+                    )
                 ),
                 Quantity.zero(),
             )
