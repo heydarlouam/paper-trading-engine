@@ -7,6 +7,24 @@ each statement.
 Audit date: 2026-12-10. Upstream branch: `master` at `6c348c1` (latest commit on
 GitHub: "Delete docs/legal directory").
 
+## Follow-up verification (2026-12-11)
+
+The later implementation tree was verified on GitHub Actions at
+`aaeb711e1053be066b775dea3132850674a93b37`:
+
+- `check`: Ruff lint, Ruff format, MyPy, PostgreSQL service setup, and the full test suite
+  all succeeded; **1,805 tests passed**.
+- `web`: TypeScript typecheck and production build succeeded.
+- The run is available at
+  https://github.com/heydarlouam/paper-trading-engine/actions/runs/48740615579.
+
+This closes F-13: `EngineState` now defaults to `PerLotFees` (USD 40 per standard lot
+per side); `ZeroFees` is explicit opt-in only. It also closes the earlier CI hang finding
+F-18 for this tree. PostgreSQL RLS integration tests ran in CI against the workflow's
+PostgreSQL service; this does not prove a multi-process production deployment or its
+operational concurrency characteristics (F-17 remains a deployment verification item).
+
+
 ## How this audit was run
 
 | Step | Command | Result |
@@ -88,12 +106,12 @@ Severity: **critical** = wrong money or a security hole in normal operation;
 | F-10 | Ops | medium | Only `/health` exists. It mixes liveness with feed stats and database dialect, and there is no readiness endpoint that answers "can this instance serve traffic now" (database reachable, journal writable, feed connected). | `api/app.py` defines `/health` only | **PARTIALLY IMPLEMENTED** |
 | F-11 | Market data | medium | The Alpaca feed can never select an instrument: every configured symbol is in `_NON_EQUITY_SYMBOLS`, so `build_feed("alpaca", ...)` always raises. The adapter is present, documented and dead for this universe. | `runtime/feeds.py`: `wanted = [s for s in symbols if s not in _NON_EQUITY_SYMBOLS]` | **NOT VERIFIED** (no live credentials) |
 | F-12 | Instruments | medium | Instruments are not data-driven. The universe is hardcoded twice (`Settings.symbols`, `_INSTRUMENTS`), seeding **refuses** any other set, and specs carry no tick size, base/quote currency, trading session, provider mapping or volume unit. `min/max/step = 0.01/1.00/0.01` is written inline for all seven. No Forex instrument exists. | `persistence/bootstrap.py`, `api/config.py` | **PARTIALLY IMPLEMENTED** |
-| F-13 | Fees | medium | `EngineState` defaults to `ZeroFees`; commission is only correct because `api/app.py` and `runtime/recovery.py` are passed `PerLotFees()`. Unit tests rely on the zero default (`test_fees.py` asserts `isinstance(EngineState().fee_model, ZeroFees)`), so a new construction path that forgets the argument silently trades without the 40 USD/lot commission. | `engine/state.py:159`, `api/app.py:89` | **OPEN** |
+| F-13 | Fees | medium | A zero-fee default allowed a construction path to bypass the required commission. | `EngineState` now defaults to `PerLotFees`; `ZeroFees` requires explicit selection. Unit and integration tests verify default fill charging, partial-fill arithmetic, replay idempotency, and the USD 40/lot/side contract. | **FIXED** |
 | F-14 | Orders | medium | Order submission had no client-supplied idempotency key. A retried `POST /orders` after a timeout created a second order. | `admin.py` headers vs `PlaceOrder` schema | **DONE (phase 1)**. `Idempotency-Key` is optional. The order id is derived from `(account, key)`, so a retry finds the first order. The duplicate check runs inside the single writer. A repeated request with a different body returns 409. A refused (422) request records nothing. See `docs/order-idempotency.md`. |
 | F-15 | Liquidation | low | Liquidation orders are created with `OrderId(f"liq-{uuid.uuid4().hex[:16]}")`, so order ids differ between a live run and any regeneration. Replay is still correct (the journal holds the ids), but ids are not reproducible outside it. | `runtime/margin_watch.py` | **OPEN** (accepted, documented) |
 | F-16 | Docker | high | `docker-compose.yml` runs SQLite only, has no PostgreSQL service, no healthcheck on the API, and no migration ordering. Docker cannot be executed here. | compose file; docker missing in environment | **BLOCKED** |
-| F-17 | PostgreSQL | high | PostgreSQL support is implemented in code (asyncpg, Alembic head check, advisory writer lock, RLS), and `ADR-0014` itself says "implementation is in progress and requires the final PostgreSQL integration test pass". No real database was available to confirm it. | `ADR-0014`, `persistence/session.py`, `tests/integration/test_postgres_rls.py` | **NOT VERIFIED** |
-| F-18 | CI/CD | high | The workflow does trigger on `master`, and the observed run on `6c348c1` is **not green**: the `web` job finished `success` in 14 s, while the `check` job (lint, types, PostgreSQL setup, full pytest) was still `in_progress` 24 minutes after it started. A hung `check` job matches the hanging integration run reproduced locally (F-01). | GitHub check runs for `6c348c1`: `check` status `in_progress`, `started_at 2026-12-10T19:36:17Z`; `web` conclusion `success` | **CONFIRMED RED / HUNG** |
+| F-17 | PostgreSQL | high | PostgreSQL support and RLS are exercised against a real PostgreSQL service in CI. A multi-process production deployment and its operational concurrency characteristics remain unverified. | CI PostgreSQL service; `tests/integration/test_postgres_rls.py`; `ADR-0014` | **CI VERIFIED; deployment NOT VERIFIED** |
+| F-18 | CI/CD | high | The historical run on `6c348c1` hung, but the current workflow now completes successfully on the verified implementation tree. | GitHub Actions run `48740615579`: both `check` and `web` concluded `success`; 1,805 tests passed. | **FIXED for current tree** |
 | F-19 | Licence | high | No `LICENSE` file. No grant, so commercial use and redistribution are not permitted as the repository stands. | repository root; README §Licence | **OPEN** (owner decision) |
 | F-21 | Tests | medium | `test_withdrawal_cannot_consume_reserved_pending_margin` approves a withdrawal using the **trader's** own token and expects `409`. The request is refused with `403` first, which is the correct answer — a non-admin may not approve withdrawals. The test never reaches the margin check it is named for. | `pytest tests/integration/test_withdrawal_requests.py::test_withdrawal_cannot_consume_reserved_pending_margin` → `assert 403 == 409` | **OPEN** (test needs an admin fixture) |
 | F-20 | Load | medium | No executed load test. `docs/load-testing.md` describes a 1,000-tenant profile; nothing in this environment exercised it. | — | **NOT VERIFIED** |
@@ -117,8 +135,9 @@ These are the parts the audit found to be real, not aspirational:
   reduce long, open short, reduce short) plus fees, deposits, withdrawals and admin
   adjustments. Transactions carry an idempotency key derived from the fill id;
   `LedgerState.post` returns `False` instead of double-posting.
-- **Commission.** `PerLotFees` charges 40 USD per standard lot linearly, so partial-fill
-  fees sum exactly to the fee on the cumulative quantity; the runtime wires it in.
+- **Commission.** `PerLotFees` charges 40 USD per standard lot per side, rounds up in
+  fixed-point arithmetic, and is now the `EngineState` default. Partial-fill fees sum to
+  the cumulative lot fee; replayed fills cannot post the same commission twice.
 - **Risk.** `risk/` is pure functions over an `AccountSnapshot`; initial margin is
   notional / 300 rounded up, maintenance is 0.17% long / 0.20% short, pending orders
   reserve margin from a conservative price, and the margin state machine runs on a
@@ -134,9 +153,8 @@ These are the parts the audit found to be real, not aspirational:
 ## Blockers for a "production ready" claim
 
 1. F-07 — stop-loss/take-profit is part of the product contract and does not exist.
-2. F-16, F-17 — Docker and real PostgreSQL are unproven.
-3. F-18 — no CI run has been observed green on this tree.
-4. F-19 — no licence grant.
+2. F-16, F-17 — Docker and multi-process production PostgreSQL deployment remain unproven.
+3. F-19 — no licence grant.
 
 Closed since the baseline and therefore no longer blockers: F-01 (the integration suite
 is green on the shipped instruments), F-02 (admin queries go through repositories), F-08
@@ -152,7 +170,7 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 | 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01 **done**; F-04 **partially done** (option pinned, no lockfile); timeout guard still open |
 | 3 | Move admin queries into repositories | F-02 — **done** |
 | 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**, including the race and retry guarantees; F-14 **done (phase 1)**; F-07 (SL/TP and OCO) **open** |
-| 5 | Make `PerLotFees` the only default and remove the zero-fee fallback | F-13 |
+| 5 | Make `PerLotFees` the only default; keep zero fees explicit opt-in | F-13 — **done** |
 | 6 | Data-driven instrument registry (tick size, sessions, provider mapping, Forex) | F-12, F-11 |
 | 7 | Readiness endpoint, rate limiting, structured request ids | F-09, F-10 |
 | 8 | Docker + Compose with PostgreSQL, healthchecks, migration service | F-16 |
@@ -186,20 +204,20 @@ run in production. Those three are not the same claim, so they are separate colu
 | Instrument specifications | partial | yes | yes | F-12: a hard-coded registry |
 | Bid/ask execution sides | yes | yes | yes | - |
 | PnL | yes | yes | yes | property |
-| Commission 40 USD/lot/side | yes | yes | yes | unsafe zero-fee default still open (F-13) |
+| Commission 40 USD/lot/side | yes | yes | yes | zero-fee model is explicit opt-in; no maker/taker fee differential |
 | Pending margin reservation | yes | yes | yes | unit |
 | Margin level / free margin | yes | yes | yes | cushion multiples, not a stored margin-level field |
 | Liquidation | yes | yes | no | unit only; no end-to-end path |
 | Double-entry ledger | yes | yes | yes | property |
 | Admin financial operations | yes | yes | yes | audited with the acting administrator |
 | Audit trail | yes | yes | yes | - |
-| PostgreSQL production support | yes | no | no | F-17: no server here; the 3 skips are PostgreSQL-only |
+| PostgreSQL production support | yes | yes | partial | PostgreSQL RLS tests pass in CI; multi-process production deployment still needs verification |
 | Restart recovery | yes | yes | yes | unit |
 | Market data health | partial | yes | no | F-10: no readiness endpoint |
 | REST API | yes | yes | yes | against the seven instruments |
 | WebSocket security | yes | yes | yes | 12 tests, including the tape and per-account filtering |
 | Docker build / Compose | no | no | no | F-16: Docker is not installed here |
-| CI green on this tree | n/a | no | no | F-18: no run observed for these commits |
+| CI green on this tree | yes | yes | yes | GitHub Actions run 48740615579; 1,805 tests, web typecheck and build pass |
 | Concurrency test suite | yes | yes | no | in-process races only; see the row above for the multi-process limit |
 | Load test | no | no | no | F-20: no tool, no environment |
 | Licence audit | no | no | no | F-19: no grant |

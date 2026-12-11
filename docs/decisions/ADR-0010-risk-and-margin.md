@@ -29,10 +29,10 @@ A book long \$50k and short \$50k has zero *net* exposure and a very real margin
 requirement. Netting them would report an account one adverse move from liquidation as
 perfectly flat.
 
-Shorts also carry a higher maintenance rate — 30% against 25% — because a long can only
-fall to zero while a short's loss is unbounded. The spec said "25% maintenance", which is
-the standard shorthand for the long side; applying it to both would understate the
-requirement on exactly the positions that most need it.
+Shorts carry a higher maintenance rate — 0.20% against 0.17% — because a long can
+only fall to zero while a short's loss is unbounded. These are the simulator's explicit
+maintenance policy rates, not a claim that exchange or regulatory margin uses the same
+percentages.
 
 ### The margin machine decides on the requirement, and reports the ratio
 
@@ -103,13 +103,18 @@ Order acceptance is unaffected by the regime, because it uses overnight buying p
 
 ## Consequences
 
-- **Cash is the default account mode.** It cannot borrow, so it cannot be called. Margin
-  is opt-in at registration.
+- **Every demo trading account uses MARGIN mode at fixed 1:300 leverage.** Leverage
+  is not user-selectable; application settings reject CASH mode. Initial margin is exact
+  notional divided by 300, rounded up in fixed-point arithmetic.
 - **A called account may reduce risk but not add to it**, and "reduce" is computed
   carefully: selling when flat opens a short, and selling more than you hold flips the
   position, so neither counts. Getting this wrong permissively lets a called account dig
   deeper; getting it wrong strictly traps a trader in the position they are escaping,
   which is worse.
+- **Commission is USD 40 per standard lot per side.** `EngineState` defaults to
+  `PerLotFees`; a zero-fee model must be selected explicitly. Fees are calculated on
+  actual fill quantity, so partial fills charge only executed lots and replay does not
+  post the same fill commission twice.
 - **Closing never requires buying power.** Refusing a close would be the opposite of risk
   control.
 - **The equity curve lives in memory and a restart empties it**, so the leaderboard is
