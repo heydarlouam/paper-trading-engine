@@ -339,14 +339,12 @@ class RiskGate:
                     (
                         item.leaves_quantity
                         for item in self.engine.working_orders()
-                        if item.order_id != order.order_id
-                        and item.position_id == order.position_id
+                        if item.order_id != order.order_id and item.position_id == order.position_id
                     ),
                     Quantity.zero(),
                 )
-                if (
-                    target is None
-                    or other_reserved + order.leaves_quantity > abs(Quantity(target.quantity.raw))
+                if target is None or other_reserved + order.leaves_quantity > abs(
+                    Quantity(target.quantity.raw)
                 ):
                     rejected.append(
                         OrderTriggerRejectRequested(
