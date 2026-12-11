@@ -62,28 +62,45 @@ class HedgePortfolioState:
         return tuple(self._positions.values())
 
     def unmarked(self, account_id: AccountId, marks: Marks) -> tuple[InstrumentId, ...]:
-        return tuple(sorted({
-            leg.position.instrument_id
-            for leg in self.positions(account_id)
-            if leg.position.instrument_id not in marks
-        }))
+        return tuple(
+            sorted(
+                {
+                    leg.position.instrument_id
+                    for leg in self.positions(account_id)
+                    if leg.position.instrument_id not in marks
+                }
+            )
+        )
 
     def market_value(self, account_id: AccountId, marks: Marks) -> Money:
         return sum(
-            (leg.position.market_value(marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id))
-             for leg in self.positions(account_id) if leg.position.instrument_id in marks),
+            (
+                leg.position.market_value(
+                    marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id)
+                )
+                for leg in self.positions(account_id)
+                if leg.position.instrument_id in marks
+            ),
             Money.zero(),
         )
 
     def unrealized_pnl(self, account_id: AccountId, marks: Marks) -> Money:
         return sum(
-            (leg.position.unrealized_pnl(marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id))
-             for leg in self.positions(account_id) if leg.position.instrument_id in marks),
+            (
+                leg.position.unrealized_pnl(
+                    marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id)
+                )
+                for leg in self.positions(account_id)
+                if leg.position.instrument_id in marks
+            ),
             Money.zero(),
         )
 
     def realized_pnl(self, account_id: AccountId) -> Money:
-        return sum((leg.position.realized_pnl for leg in self.positions(account_id, include_closed=True)), Money.zero())
+        return sum(
+            (leg.position.realized_pnl for leg in self.positions(account_id, include_closed=True)),
+            Money.zero(),
+        )
 
     def cost_basis(self, account_id: AccountId) -> Money:
         return sum((leg.position.cost_basis for leg in self.positions(account_id)), Money.zero())
