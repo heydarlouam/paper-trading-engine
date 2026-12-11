@@ -20,19 +20,28 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  async function load() {
-    const [me, owned] = await Promise.all([api.me(), api.accounts()]);
-    setUser(me);
-    setAccounts(owned);
-    const selected = accountId && owned.some((a) => a.id === accountId) ? accountId : owned[0]?.id ?? "";
+  async function loadAccount(selected: string) {
     setAccountId(selected);
-    if (!selected) return;
+    if (!selected) {
+      setDeposits([]);
+      setWithdrawals([]);
+      setLedger([]);
+      return;
+    }
     const [d, w, l] = await Promise.all([
       api.myDeposits(selected), api.myWithdrawals(selected), api.ledger(selected, 200),
     ]);
     setDeposits(d);
     setWithdrawals(w);
     setLedger(l);
+  }
+
+  async function load() {
+    const [me, owned] = await Promise.all([api.me(), api.accounts()]);
+    setUser(me);
+    setAccounts(owned);
+    const selected = accountId && owned.some((a) => a.id === accountId) ? accountId : owned[0]?.id ?? "";
+    await loadAccount(selected);
   }
 
   useEffect(() => { void load().catch((e) => setError(e instanceof Error ? e.message : String(e))); }, []);
@@ -90,12 +99,12 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
         {(tab === "deposit" || tab === "withdrawal") && <div className="grid max-w-3xl gap-3 md:grid-cols-2">
           <Panel title={tab === "deposit" ? "Request demo deposit" : "Request demo withdrawal"} bodyClassName="space-y-3 p-4">
             <label className="block text-[10px] text-ink-3">Account</label>
-            <select className={inputClass} value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            <select className={inputClass} value={accountId} onChange={(e) => void loadAccount(e.target.value).catch((error) => setError(error instanceof Error ? error.message : String(error)))}>
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.base_currency}</option>)}
             </select>
             <Field label="Amount (exact decimal)"><input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1000.00" /></Field>
             <Field label="Reason"><textarea className={inputClass} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for this demo request" /></Field>
-            <Button variant="primary" disabled={busy || !accountId || !/^\\d+(\\.\\d+)?$/.test(amount) || reason.trim().length < 3} onClick={() => void submit(tab as "deposit" | "withdrawal")}>
+            <Button variant="primary" disabled={busy || !accountId || !/^\d+(\.\d+)?$/.test(amount) || reason.trim().length < 3} onClick={() => void submit(tab as "deposit" | "withdrawal")}>
               {busy ? "Submitting…" : "Submit request"}
             </Button>
             <p className="text-[11px] text-ink-3">Simulation only. No bank, wallet, payment gateway or real-money transfer is involved.</p>
