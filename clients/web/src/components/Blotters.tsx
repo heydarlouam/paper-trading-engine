@@ -62,6 +62,25 @@ function Td({
 
 function Positions() {
   const positions = useStore((state) => state.positions);
+  const accountId = useStore((state) => state.accountId);
+  const refresh = useStore((state) => state.refreshPortfolio);
+  const raise = useStore((state) => state.raise);
+  const [closing, setClosing] = useState<string | null>(null);
+
+  async function close(symbol: string) {
+    if (!accountId || closing) return;
+    if (!window.confirm(`Close the entire ${symbol} position at market? The engine will apply the executable bid/ask and closing fee.`)) return;
+    setClosing(symbol);
+    try {
+      await api.closePosition(symbol, accountId);
+      await refresh();
+    } catch (error) {
+      raise(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setClosing(null);
+    }
+  }
+
   if (positions.length === 0) return <Empty>No open positions.</Empty>;
 
   return (
@@ -74,6 +93,7 @@ function Positions() {
           <Th right>Mark</Th>
           <Th right>Unrealised</Th>
           <Th right>Realised</Th>
+          <Th right>Action</Th>
         </tr>
       </thead>
       <tbody>
@@ -95,6 +115,15 @@ function Positions() {
             </Td>
             <Td right className={`tnum ${directionClass(position.realized_pnl)}`}>
               {signedMoney(position.realized_pnl)}
+            </Td>
+            <Td right>
+              <Button
+                variant="ghost"
+                disabled={!accountId || closing !== null}
+                onClick={() => void close(position.symbol)}
+              >
+                {closing === position.symbol ? "Closing…" : "Close"}
+              </Button>
             </Td>
           </tr>
         ))}
