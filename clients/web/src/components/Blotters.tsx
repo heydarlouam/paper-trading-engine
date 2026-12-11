@@ -9,6 +9,7 @@
 
 import { useState } from "react";
 import { api, ApiError } from "../lib/api";
+import type { Order, TimeInForce } from "../lib/types";
 import { useStore } from "../store";
 import {
   clockTime,
@@ -137,6 +138,12 @@ function Orders() {
   const refresh = useStore((state) => state.refreshPortfolio);
   const raise = useStore((state) => state.raise);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Order | null>(null);
+  const [editQuantity, setEditQuantity] = useState("");
+  const [editLimit, setEditLimit] = useState("");
+  const [editStop, setEditStop] = useState("");
+  const [editTif, setEditTif] = useState<TimeInForce>("GTC");
+  const [saving, setSaving] = useState(false);
 
   if (orders.length === 0) return <Empty>No orders yet.</Empty>;
 
@@ -152,9 +159,37 @@ function Orders() {
     }
   }
 
+  function beginEdit(order: Order) {
+    setEditing(order);
+    setEditQuantity(order.quantity);
+    setEditLimit(order.limit_price ?? "");
+    setEditStop(order.stop_price ?? "");
+    setEditTif(order.time_in_force);
+  }
+
+  async function saveAmendment() {
+    if (!editing || saving) return;
+    setSaving(true);
+    try {
+      await api.amendOrder(editing.id, {
+        quantity: editQuantity.trim(),
+        limit_price: editing.order_type === "LIMIT" || editing.order_type === "STOP_LIMIT" ? editLimit.trim() : null,
+        stop_price: editing.order_type === "STOP" || editing.order_type === "STOP_LIMIT" ? editStop.trim() : null,
+        time_in_force: editTif,
+      });
+      setEditing(null);
+      await refresh();
+    } catch (error) {
+      raise(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const sorted = [...orders].sort((a, b) => b.created_at_ns - a.created_at_ns);
 
   return (
+    <>
     <table className="w-full">
       <thead className="sticky top-0 bg-surface">
         <tr>
@@ -192,19 +227,61 @@ function Orders() {
             </Td>
             <Td right>
               {!TERMINAL.has(order.status) && (
-                <Button
-                  variant="ghost"
-                  disabled={cancelling === order.id}
-                  onClick={() => void cancel(order.id)}
-                >
-                  {cancelling === order.id ? "…" : "Cancel"}
-                </Button>
+                <div className="flex justify-end gap-1">
+                  <Button variant="ghost" onClick={() => beginEdit(order)}>Edit</Button>
+                  <Button
+                    variant="ghost"
+                    disabled={cancelling === order.id}
+                    onClick={() => void cancel(order.id)}
+                  >
+                    {cancelling === order.id ? "…" : "Cancel"}
+                  </Button>
+                </div>
               )}
             </Td>
           </tr>
         ))}
       </tbody>
     </table>
+    {editing && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <form
+          className="w-full max-w-md space-y-3 rounded-lg border border-hairline bg-surface p-4 shadow-xl"
+          onSubmit={(event) => { event.preventDefault(); void saveAmendment(); }}
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold">Edit {editing.symbol} {editing.order_type.replace("_", "-")} order</h3>
+            <button type="button" className="text-ink-3" onClick={() => setEditing(null)}>✕</button>
+          </div>
+          <p className="text-[11px] text-ink-3">Filled {fmtQuantity(editing.filled_quantity)} · Original total {fmtQuantity(editing.quantity)}. Order ID and filled history remain unchanged.</p>
+          <label className="block text-xs text-ink-3">Total quantity (must be at least filled quantity)
+            <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" value={editQuantity} onChange={(e) => setEditQuantity(e.target.value)} required />
+          </label>
+          {(editing.order_type === "LIMIT" || editing.order_type === "STOP_LIMIT") && (
+            <label className="block text-xs text-ink-3">Limit price
+              <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" value={editLimit} onChange={(e) => setEditLimit(e.target.value)} required />
+            </label>
+          )}
+          {(editing.order_type === "STOP" || editing.order_type === "STOP_LIMIT") && (
+            <label className="block text-xs text-ink-3">Stop price
+              <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" value={editStop} onChange={(e) => setEditStop(e.target.value)} required />
+            </label>
+          )}
+          <label className="block text-xs text-ink-3">Time in force
+            <select className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" value={editTif} onChange={(e) => setEditTif(e.target.value as TimeInForce)}>
+              {(["DAY", "GTC", "IOC", "FOK"] as TimeInForce[]).map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setEditing(null)}>Discard</Button>
+            <Button variant="primary" type="submit" disabled={saving || !/^\\d+(\\.\\d+)?$/.test(editQuantity.trim())}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+          </div>
+        </form>
+      </div>
+    )}
+    </>
   );
 }
 
