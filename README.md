@@ -375,6 +375,24 @@ calculated by exact division by 300 and rounded upward. Maintenance requirements
 are 0.17% for long exposure and 0.20% for short exposure. The existing margin
 state machine and its recovery/liquidation transitions are preserved.
 
+## Hedge Mode and position identity
+
+The trader runtime uses Hedge Mode: each opening order creates an independent position
+identified by its opening order ID. Opposite-side orders open separate legs; they do not
+net or close an existing leg. A reduction/close must explicitly target a position_id.
+The server validates the target direction and remaining quantity, reserves working close
+volume per position, and routes fills through the same journal, ledger, and risk pipeline.
+Margin and liquidation use gross long and short exposure across independent positions;
+no hedge-offset discount is assumed.
+
+On the first startup after this migration, the journal is replayed through the legacy
+netted model up to a durable HedgeModeActivated event. Each surviving net holding is
+carried forward as one legacy:{account_id}:{instrument_id} position. Historical fills
+and ledger entries remain unchanged. Legacy working orders are cancelled at this
+one-time cutover because their old commands do not identify whether they were intended
+to reduce a particular position. Apply the current Alembic migrations before starting
+an existing database; the web UI now closes by position ID.
+
 ## PostgreSQL in production
 
 SQLite stays the default for development and tests. For production, start the Compose
