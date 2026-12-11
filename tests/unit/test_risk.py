@@ -73,7 +73,10 @@ def account(
     )
 
 
-def order(side: Side, quantity: int, *, instrument: InstrumentId = AAPL) -> OrderSubmitted:
+def order(
+    side: Side, quantity: int, *, instrument: InstrumentId = AAPL,
+    position_id: PositionId | None = None,
+) -> OrderSubmitted:
     return OrderSubmitted(
         ts_ns=1,
         account_id=ACCOUNT,
@@ -83,6 +86,7 @@ def order(side: Side, quantity: int, *, instrument: InstrumentId = AAPL) -> Orde
         order_type=OrderType.MARKET,
         quantity=Quantity.from_int(quantity),
         time_in_force=TimeInForce.DAY,
+        position_id=position_id,
     )
 
 
@@ -319,7 +323,7 @@ class TestPreTradeGate:
         """Refusing this would trap a trader in the position they are escaping."""
         held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
-            order(Side.SELL, 200),
+            order(Side.SELL, 200, position_id=PositionId("legacy")),
             held,
             POLICY,
             assess(held, POLICY),
@@ -330,7 +334,7 @@ class TestPreTradeGate:
     def test_a_called_account_may_partially_close(self) -> None:
         held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
-            order(Side.SELL, 50),
+            order(Side.SELL, 50, position_id=PositionId("legacy")),
             held,
             POLICY,
             assess(held, POLICY),
@@ -343,7 +347,7 @@ class TestPreTradeGate:
         be able to carry."""
         held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
         decision = evaluate(
-            order(Side.SELL, 500),
+            order(Side.SELL, 500, position_id=PositionId("legacy")),
             held,
             POLICY,
             assess(held, POLICY),
@@ -366,7 +370,7 @@ class TestPreTradeGate:
     def test_closing_needs_no_buying_power(self) -> None:
         broke = account("0", longs="10000", positions=(holding(100, "10000"),))
         decision = evaluate(
-            order(Side.SELL, 100),
+            order(Side.SELL, 100, position_id=PositionId("legacy")),
             broke,
             POLICY,
             assess(broke, POLICY),
