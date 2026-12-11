@@ -14,11 +14,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from tengine.core.events import AccountId, InstrumentId, PositionId, Side
+from tengine.core.events import AccountId, InstrumentId, PositionId, Side, TimeInForce
 from tengine.core.fixed import Quantity
 from tengine.oms.order import Order
 
 __all__ = ["close_refusal", "pending_closing_quantity"]
+
+_NANOS_PER_UTC_DAY = 86_400_000_000_000
 
 
 def pending_closing_quantity(
@@ -28,6 +30,7 @@ def pending_closing_quantity(
     instrument_id: InstrumentId,
     side: Side,
     position_id: PositionId | None = None,
+    now_ns: int | None = None,
 ) -> Quantity:
     """Lots already promised to closing this position by working orders.
 
@@ -39,6 +42,11 @@ def pending_closing_quantity(
     for order in working:
         if (
             order.protection_group_id is None
+            and not (
+                now_ns is not None
+                and order.time_in_force is TimeInForce.DAY
+                and now_ns >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
+            )
             and order.account_id == account
             and order.instrument_id == instrument_id
             and order.side is side
@@ -57,6 +65,7 @@ def close_refusal(
     side: Side,
     quantity: Quantity,
     position_id: PositionId | None = None,
+    now_ns: int | None = None,
 ) -> str | None:
     """Why this close may not be submitted, or None if it may.
 
@@ -74,7 +83,12 @@ def close_refusal(
         return f"close volume {quantity} exceeds the open position of {open_quantity} lots"
 
     already = pending_closing_quantity(
-        working, account=account, instrument_id=instrument_id, side=side, position_id=position_id
+        working,
+        account=account,
+        instrument_id=instrument_id,
+        side=side,
+        position_id=position_id,
+        now_ns=now_ns,
     )
     if already + quantity > open_quantity:
         return (
