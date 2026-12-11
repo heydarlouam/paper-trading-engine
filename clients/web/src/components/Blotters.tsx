@@ -198,7 +198,8 @@ function Orders() {
           <Th>Side</Th>
           <Th>Type</Th>
           <Th right>Limit</Th>
-          <Th right>Filled</Th>
+          <Th right>Filled / total</Th>
+          <Th right>Remaining</Th>
           <Th>Status</Th>
           <Th right />
         </tr>
@@ -220,6 +221,7 @@ function Orders() {
             <Td right className="tnum text-ink-2">
               {fmtQuantity(order.filled_quantity)} / {fmtQuantity(order.quantity)}
             </Td>
+            <Td right className="tnum text-ink-2">{fmtQuantity(order.leaves_quantity)}</Td>
             <Td>
               <Badge tone={STATUS_TONE[order.status] ?? "neutral"}>
                 {order.status.replace("_", " ")}
@@ -253,7 +255,7 @@ function Orders() {
             <h3 className="text-sm font-semibold">Edit {editing.symbol} {editing.order_type.replace("_", "-")} order</h3>
             <button type="button" className="text-ink-3" onClick={() => setEditing(null)}>✕</button>
           </div>
-          <p className="text-[11px] text-ink-3">Filled {fmtQuantity(editing.filled_quantity)} · Original total {fmtQuantity(editing.quantity)}. Order ID and filled history remain unchanged.</p>
+          <p className="text-[11px] text-ink-3">Filled {fmtQuantity(editing.filled_quantity)} · Current total {fmtQuantity(editing.quantity)} · Remaining {fmtQuantity(editing.leaves_quantity)}. Order ID and filled history remain unchanged.</p>
           <label className="block text-xs text-ink-3">Total quantity (must be at least filled quantity)
             <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" value={editQuantity} onChange={(e) => setEditQuantity(e.target.value)} required />
           </label>
