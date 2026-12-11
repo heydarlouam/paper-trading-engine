@@ -41,6 +41,11 @@ export interface Instrument {
   symbol: string;
   asset_class: string;
   multiplier: number;
+  min_size: string;
+  max_size: string;
+  step_size: string;
+  price_precision: number;
+  contract_size: string;
 }
 
 export interface Balances {
@@ -51,6 +56,8 @@ export interface Balances {
   realized_pnl: string;
   fees: string;
   opening_balance: string;
+  admin_adjustments: string;
+  withdrawals: string;
   equity: string;
   unrealized_pnl: string;
 }
@@ -118,6 +125,8 @@ export interface Risk {
   state: "HEALTHY" | "AT_RISK" | "MARGIN_CALL" | "LIQUIDATING";
   equity: string;
   maintenance_requirement: string;
+  pending_margin: string;
+  pending_cash: string;
   excess: string;
   deficiency: string;
   margin_ratio_bps: number;
@@ -143,10 +152,14 @@ export interface Metrics {
   max_drawdown_amount: string;
   win_rate: number;
   best_period: number;
+  worst_period: number;
+  starting_equity: string;
+  ending_equity: string;
 }
 
 export interface Health {
   status: string;
+  database?: { dialect: string };
   events_processed: number;
   journal_seq: number;
   working_orders: number;
