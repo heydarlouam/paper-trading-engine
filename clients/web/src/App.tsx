@@ -8,7 +8,6 @@ import { Tape } from "./components/Tape";
 import { OrderTicket } from "./components/OrderTicket";
 import { Blotters } from "./components/Blotters";
 import { AccountPanel } from "./components/AccountPanel";
-import { Admin } from "./components/Admin";
 import { AdminEntry } from "./components/AdminEntry";
 import { UserCenter } from "./components/UserCenter";
 
