@@ -37,8 +37,8 @@ def marks_for(
 ) -> dict[InstrumentId, Price]:
     """Marks for everything one account holds."""
     marks: dict[InstrumentId, Price] = {}
-    for position in books.portfolio.positions(account_id):
-        mark = mark_of(engine, position.instrument_id)
+    for hedge_position in books.hedge_positions(account_id):
+        mark = mark_of(engine, hedge_position.position.instrument_id)
         if mark is not None:
             marks[position.instrument_id] = mark
     return marks
