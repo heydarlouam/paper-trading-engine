@@ -60,6 +60,7 @@ from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.feed import MarketDataPump
 from tengine.runtime.feeds import build_feed
 from tengine.runtime.margin_watch import MarginWatch
+from tengine.runtime.order_expiry import OrderExpiryWatch
 from tengine.runtime.recovery import recover
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
@@ -164,6 +165,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             risk=gate,
         )
         await runner.start()
+        expiry_watch = OrderExpiryWatch(runner, interval_seconds=1.0)
+        await expiry_watch.start()
 
         equity = EquityRecorder()
         watch = MarginWatch(
@@ -213,6 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.pump = pump
         app.state.gate = gate
         app.state.watch = watch
+        app.state.order_expiry_watch = expiry_watch
         app.state.equity = equity
         app.state.staleness = staleness
         app.state.market_store = market_store
@@ -227,6 +231,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if pump is not None:
                 await pump.stop()
             await watch.stop()
+            await expiry_watch.stop()
             await runner.stop()
             journal.close()
             market_store.close()
