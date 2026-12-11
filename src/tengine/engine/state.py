@@ -306,7 +306,7 @@ class EngineState:
             or event.limit_price != order.limit_price
             or event.stop_price != order.stop_price
         )
-        arrival = self._arrival if loses_priority else order.arrival
+        arrival = self._arrival_seq if loses_priority else order.arrival
         try:
             amended = order.with_amendment(
                 quantity=event.quantity,
@@ -325,7 +325,7 @@ class EngineState:
         ):
             return reject("no order terms were changed")
         if loses_priority:
-            self._arrival += 1
+            self._arrival_seq += 1
         amendment = OrderAmended(
             ts_ns=event.ts_ns,
             account_id=event.account_id,
