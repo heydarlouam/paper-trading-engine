@@ -288,10 +288,9 @@ async def set_position_protection(
             status_code=status.HTTP_409_CONFLICT,
             detail="position has conflicting active protection groups",
         )
-    if (
-        any(order.order_type not in {OrderType.STOP, OrderType.LIMIT} for order in active_group_orders)
-        or len({order.order_type for order in active_group_orders}) != len(active_group_orders)
-    ):
+    if any(
+        order.order_type not in {OrderType.STOP, OrderType.LIMIT} for order in active_group_orders
+    ) or len({order.order_type for order in active_group_orders}) != len(active_group_orders):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="position protection group must contain at most one SL and one TP leg",
