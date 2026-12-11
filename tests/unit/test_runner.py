@@ -12,14 +12,18 @@ from tengine.core.bus import InProcessBus
 from tengine.core.events import (
     AccountValuationUpdated,
     Event,
+    HedgeModeActivated,
     MarketQuote,
     OrderAccepted,
     OrderFilled,
     OrderId,
     OrderRejected,
     OrderTriggerRejectRequested,
+    OrderSubmitted,
     OrderType,
+    PositionId,
     Side,
+    TimeInForce,
 )
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
@@ -136,6 +140,66 @@ class TestProcessing:
             index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
         )
         assert reject_index < quote_index
+
+    async def test_sl_trigger_cancels_tp_sibling_and_keeps_partial_stop_active(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(
+            submit(1, "open-leg", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("open-leg")
+        group_id = "protective-group"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+
+        stop_id = OrderId("protective-sl")
+        take_profit_id = OrderId("protective-tp")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=stop_id,
+                instrument_id=__import__("tengine.core.events", fromlist=["InstrumentId"]).InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.STOP,
+                quantity=10,
+                time_in_force=TimeInForce.GTC,
+                stop_price=__import__("tengine.core.fixed", fromlist=["Price"]).Price.parse("90"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=take_profit_id,
+                instrument_id=__import__("tengine.core.events", fromlist=["InstrumentId"]).InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.LIMIT,
+                quantity=10,
+                time_in_force=TimeInForce.GTC,
+                limit_price=__import__("tengine.core.fixed", fromlist=["Price"]).Price.parse("110"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+
+        produced = await runner.submit(quote(4, "89", "90", bid_size=5))
+        trigger = next(event for event in produced if isinstance(event, OrderTriggered))
+        fill = next(event for event in produced if isinstance(event, OrderFilled))
+        assert trigger.protection_group_id == group_id
+        assert fill.position_id == position_id
+        assert fill.quantity == 5
+        assert fill.price <= __import__("tengine.core.fixed", fromlist=["Price"]).Price.parse("90")
+        assert runner.engine.order(stop_id) is not None
+        assert runner.engine.order(stop_id).leaves_quantity == 5
+        assert runner.engine.order(take_profit_id) is None
+        assert runner.books.position_by_id(position_id).quantity == 5
 
     async def test_quote_publishes_private_valuation_for_accounts_holding_symbol(
         self, runner: EngineRunner
