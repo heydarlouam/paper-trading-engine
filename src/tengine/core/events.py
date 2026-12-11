@@ -385,6 +385,26 @@ class OrderCancelRejected(Event):
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OrderExpirySweep(Event):
+    """Journalled timer command to expire DAY orders at UTC midnight."""
+
+    EVENT_TYPE: ClassVar[str] = "order.expiry_sweep"
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderExpired(Event):
+    """A working DAY order reached its first UTC midnight boundary."""
+
+    EVENT_TYPE: ClassVar[str] = "order.expired"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderTriggered(Event):
     """A stop or stop-limit order's trigger price was touched.
 
