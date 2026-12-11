@@ -113,6 +113,7 @@ class RiskGate:
         order remains unreserved until market data arrives.
         """
         quote = self.engine.last_quote(order.instrument_id)
+        market_price: Price | None = None
         if quote is not None:
             market_price = quote.ask if order.side.value == "BUY" else quote.bid
         else:
