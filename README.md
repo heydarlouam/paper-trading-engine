@@ -383,7 +383,3 @@ second API process. Keep one API worker and one replica: PostgreSQL does not mak
 in-process engine horizontally scalable. Full setup, RLS policy and operational
 constraints are in [docs/deployment/postgresql.md](docs/deployment/postgresql.md).
 
-## Licence
-
-Personal portfolio project. No `LICENSE` file is present, so there is no license grant:
-all rights are reserved. Ask the author before commercial use or redistribution.
