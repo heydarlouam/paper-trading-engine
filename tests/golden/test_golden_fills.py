@@ -35,6 +35,11 @@ def encode(events: list[Event]) -> list[str]:
     return [dumps_canonical(encode_event(event)) for event in events]
 
 
+def run_scenario(name: str, inputs: list[Event]) -> list[Event]:
+    matcher = PriceTimeMatcher() if name == "crossing_book" else NoCrossing()
+    return EngineState(matcher=matcher).apply_all(inputs)
+
+
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
 class TestGoldenFills:
     def test_output_matches_the_fixture(self, name: str) -> None:
@@ -42,7 +47,7 @@ class TestGoldenFills:
         inputs = load(FIXTURES / f"{name}.input.jsonl")
         expected = (FIXTURES / f"{name}.expected.jsonl").read_text(encoding="utf-8").splitlines()
 
-        produced = encode(EngineState(matcher=PriceTimeMatcher()) if name == "crossing_book" else EngineState(matcher=NoCrossing()).apply_all(inputs))
+        produced = encode(run_scenario(name, inputs))
 
         assert produced == [line for line in expected if line.strip()], (
             f"golden fixture {name} does not match. If this change is intended, run\n"
@@ -57,9 +62,8 @@ class TestGoldenFills:
     def test_the_run_is_reproducible(self, name: str) -> None:
         """Two fresh engines over the same inputs must agree, in the same process."""
         inputs = load(FIXTURES / f"{name}.input.jsonl")
-        assert encode(EngineState(matcher=PriceTimeMatcher()) if name == "crossing_book" else EngineState(matcher=NoCrossing()).apply_all(inputs)) == encode(
-            EngineState(matcher=PriceTimeMatcher()) if name == "crossing_book" else EngineState(matcher=NoCrossing()).apply_all(load(FIXTURES / f"{name}.input.jsonl"))
-        )
+        replay_inputs = load(FIXTURES / f"{name}.input.jsonl")
+        assert encode(run_scenario(name, inputs)) == encode(run_scenario(name, replay_inputs))
 
 
 class TestCoverage:
