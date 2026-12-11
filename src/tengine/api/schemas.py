@@ -46,6 +46,8 @@ __all__ = [
     "OrderOut",
     "PlaceOrder",
     "PositionOut",
+    "PositionProtectionIn",
+    "PositionProtectionOut",
     "QuoteIn",
     "RefreshRequest",
     "Registration",
@@ -425,6 +427,33 @@ class ClosePositionIn(Base):
 
     def parsed_quantity(self) -> Quantity | None:
         return None if self.quantity is None else Quantity.parse(self.quantity)
+
+
+class PositionProtectionIn(Base):
+    """Position-bound automatic SL/TP levels; either leg may be omitted to clear it."""
+
+    stop_loss: Annotated[str, _DECIMAL] | None = None
+    take_profit: Annotated[str, _DECIMAL] | None = None
+
+    @field_validator("stop_loss", "take_profit")
+    @classmethod
+    def _positive_level(cls, value: str | None) -> str | None:
+        if value is not None and not Price.parse(value).is_positive:
+            raise ValueError("protection levels must be positive")
+        return value
+
+    def parsed_stop_loss(self) -> Price | None:
+        return None if self.stop_loss is None else Price.parse(self.stop_loss)
+
+    def parsed_take_profit(self) -> Price | None:
+        return None if self.take_profit is None else Price.parse(self.take_profit)
+
+
+class PositionProtectionOut(Base):
+    position_id: str
+    quantity: str
+    stop_loss_order_id: str | None
+    take_profit_order_id: str | None
 
 
 class OrderOut(Base):
