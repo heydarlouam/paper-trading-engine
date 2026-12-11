@@ -360,8 +360,12 @@ class ProjectionWriter:
                     )
                 )
             else:
-                if row.account_id != str(account_id) or row.instrument_id != str(position.instrument_id):
-                    raise ValueError("hedge position identity cannot change owner or instrument")
+                if row.account_id != str(account_id) or row.instrument_id != str(
+                    position.instrument_id
+                ):
+                    raise ValueError(
+                        "hedge position identity cannot change owner or instrument"
+                    )
                 row.quantity = position.quantity
                 row.cost_basis = position.cost_basis
                 row.realized_pnl = position.realized_pnl
