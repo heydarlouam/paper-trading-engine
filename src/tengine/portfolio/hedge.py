@@ -51,27 +51,12 @@ class HedgePortfolioState:
             result._positions[key] = position
         return result
 
+    def position(self, position_id: PositionId) -> HedgePosition | None:
+        value = self._positions.get(position_id)
+        return None if value is None else HedgePosition(position_id, value)
+
     def position_for(self, position_id: PositionId) -> Position | None:
         return self._positions.get(position_id)
-
-    def position(self, account_id: AccountId, instrument_id: InstrumentId) -> Position:
-        """Compatibility net view; new close/risk paths must use position_for()."""
-        legs = [
-            value for value in self._positions.values()
-            if value.account_id == account_id and value.instrument_id == instrument_id
-        ]
-        if not legs:
-            return Position.flat(account_id, instrument_id)
-        quantity = sum((leg.quantity for leg in legs), start=legs[0].quantity.zero())
-        cost_basis = sum((leg.cost_basis for leg in legs), start=legs[0].cost_basis.zero())
-        realized = sum((leg.realized_pnl for leg in legs), start=legs[0].realized_pnl.zero())
-        return Position(
-            account_id=account_id,
-            instrument_id=instrument_id,
-            quantity=quantity,
-            cost_basis=cost_basis,
-            realized_pnl=realized,
-        )
 
     def positions_for_migration(self) -> tuple[Position, ...]:
         return tuple(self._positions.values())
