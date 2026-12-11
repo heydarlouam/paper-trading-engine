@@ -202,10 +202,11 @@ class TestStops:
         """It becomes a market order, and market orders do not fill on prints."""
         book = booked(order("o1", OrderType.STOP, side=Side.SELL, stop="98.00"))
         result = model.on_market_event(trade(1, "97.00", 500), book)
-        assert len(result.triggers) == 1
+        assert result.triggers == ()
         assert result.fills == ()
+        assert len(book) == 1, "a print cannot supply the executable quote needed by a stop"
 
-    def test_a_stop_limit_triggered_by_a_print_can_fill_on_it(
+    def test_a_stop_limit_does_not_trigger_from_a_trade_print(
         self, model: QuoteDrivenFillModel
     ) -> None:
         book = booked(
@@ -219,8 +220,9 @@ class TestStops:
             )
         )
         result = model.on_market_event(trade(1, "97.00", 500), book)
-        assert len(result.triggers) == 1
-        assert filled(result) == [("o1", "97", "10")]
+        assert result.triggers == ()
+        assert result.fills == ()
+        assert len(book) == 1, "a stop-limit remains pending until a two-sided quote triggers it"
 
     def test_a_stop_limit_that_gaps_past_its_limit_does_not_fill(
         self, model: QuoteDrivenFillModel

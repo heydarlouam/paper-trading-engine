@@ -60,12 +60,15 @@ __all__ = [
     "OrderCancelRejected",
     "OrderCancelRequested",
     "OrderCanceled",
+    "OrderExpired",
+    "OrderExpirySweep",
     "OrderFilled",
     "OrderId",
     "OrderRejected",
     "OrderRiskRejected",
     "OrderStatus",
     "OrderSubmitted",
+    "OrderTriggerRejectRequested",
     "OrderTriggered",
     "OrderType",
     "PositionId",
@@ -266,6 +269,9 @@ class OrderSubmitted(Event):
     position_id: PositionId | None = None
     """Target position for an explicit reduce-only order; absent for a new hedge leg."""
 
+    protection_group_id: str | None = None
+    """Shared identity for the SL/TP pair protecting one position."""
+
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -385,6 +391,38 @@ class OrderCancelRejected(Event):
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OrderExpirySweep(Event):
+    """Journalled timer command to expire DAY orders at UTC midnight."""
+
+    EVENT_TYPE: ClassVar[str] = "order.expiry_sweep"
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderTriggerRejectRequested(Event):
+    """Reject a working pending order that fails risk revalidation at its trigger."""
+
+    EVENT_TYPE: ClassVar[str] = "order.trigger_reject_requested"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderExpired(Event):
+    """A working DAY order reached its first UTC midnight boundary."""
+
+    EVENT_TYPE: ClassVar[str] = "order.expired"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderTriggered(Event):
     """A stop or stop-limit order's trigger price was touched.
 
@@ -399,6 +437,12 @@ class OrderTriggered(Event):
     order_id: OrderId
     trigger_price: Price
     """The market price that crossed the stop, not the stop price itself."""
+
+    position_id: PositionId | None = None
+    """Position addressed by this protective stop, when applicable."""
+
+    protection_group_id: str | None = None
+    """If this is an SL leg, identifies the TP sibling that must be retired."""
 
 
 # --------------------------------------------------------------------------------------

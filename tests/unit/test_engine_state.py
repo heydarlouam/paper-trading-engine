@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import ClassVar
 
 import pytest
@@ -15,12 +16,16 @@ from tengine.core.events import (
     OrderAmendRequested,
     OrderCanceled,
     OrderCancelRejected,
+    OrderExpired,
+    OrderExpirySweep,
     OrderFilled,
     OrderId,
     OrderRejected,
     OrderStatus,
     OrderTriggered,
+    OrderTriggerRejectRequested,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
@@ -359,6 +364,79 @@ class TestAmendments:
         assert "another account" in rejection.reason
 
 
+class TestTriggerRiskRejection:
+    def test_a_trigger_rejected_pending_order_cannot_fill_later(self, engine: EngineState) -> None:
+        engine.apply(submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101"))
+        rejected = engine.apply(
+            OrderTriggerRejectRequested(
+                ts_ns=2,
+                account_id=ALICE,
+                order_id=OrderId("risk-stop"),
+                reason="insufficient buying power at trigger",
+            )
+        )
+        assert len(rejected) == 1
+        assert isinstance(rejected[0], OrderRejected)
+        assert engine.order(OrderId("risk-stop")) is None
+        assert engine.apply(quote(3, "101", "102")) == []
+
+    def test_partial_order_trigger_rejection_cancels_only_the_residual(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(
+            submit(1, "partial-risk-stop", OrderType.STOP, side=Side.BUY, quantity=10, stop="101")
+        )
+        fills = engine.apply(quote(2, "100", "101", ask_size=5))
+        assert any(isinstance(event, OrderFilled) for event in fills)
+        current = engine.order(OrderId("partial-risk-stop"))
+        assert current is not None
+        assert current.filled_quantity == Quantity.parse("5")
+
+        rejected = engine.apply(
+            OrderTriggerRejectRequested(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=OrderId("partial-risk-stop"),
+                reason="buying power fell before residual execution",
+            )
+        )
+        assert len(rejected) == 1
+        assert isinstance(rejected[0], OrderCanceled)
+        assert engine.order(OrderId("partial-risk-stop")) is None
+
+
+class TestMarketEventDeduplication:
+    def test_duplicate_quote_cannot_fill_the_same_partial_order_twice(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(
+            submit(1, "quote-dedup", OrderType.LIMIT, side=Side.BUY, quantity=10, limit="100")
+        )
+        market = quote(2, "99", "100", ask_size=5)
+        first = engine.apply(market)
+        assert only(first, OrderFilled).quantity == Quantity.parse("5")
+
+        assert engine.apply(market) == []
+        order = engine.order(OrderId("quote-dedup"))
+        assert order is not None
+        assert order.leaves_quantity == Quantity.parse("5")
+
+    def test_snapshot_preserves_trade_event_deduplication_key(self) -> None:
+        engine = EngineState()
+        engine.apply(
+            submit(1, "trade-dedup", OrderType.LIMIT, side=Side.BUY, quantity=10, limit="100")
+        )
+        market = trade(2, "99", 5)
+        engine.apply(market)
+
+        restored = EngineState()
+        restored.restore(engine.to_snapshot())
+        assert restored.apply(market) == []
+        order = restored.order(OrderId("trade-dedup"))
+        assert order is not None
+        assert order.leaves_quantity == Quantity.parse("5")
+
+
 class TestCancellation:
     def test_a_working_order_can_be_cancelled(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.LIMIT, limit="50"))
@@ -419,6 +497,78 @@ class TestTimeInForce:
             engine.apply(quote(ts, "99", "101"))
         assert engine.order(OrderId("o1")) is not None
 
+    def test_day_order_expires_at_first_utc_midnight_after_acceptance(
+        self, engine: EngineState
+    ) -> None:
+        day_ns = 86_400_000_000_000
+        accepted_at = 10 * day_ns + 23 * 60 * 60 * 1_000_000_000
+        engine.apply(
+            submit(
+                accepted_at, "expires-at-midnight", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY
+            )
+        )
+
+        before_midnight = engine.apply(OrderExpirySweep(ts_ns=11 * day_ns - 1))
+        assert before_midnight == []
+        assert engine.order(OrderId("expires-at-midnight")) is not None
+
+        expired = engine.apply(OrderExpirySweep(ts_ns=11 * day_ns))
+        assert len(expired) == 1
+        event = only(expired, OrderExpired)
+        assert event.order_id == OrderId("expires-at-midnight")
+        assert "00:00 UTC" in event.reason
+        assert engine.order(OrderId("expires-at-midnight")) is None
+
+    def test_day_expiry_sweep_is_idempotent(self, engine: EngineState) -> None:
+        day_ns = 86_400_000_000_000
+        engine.apply(
+            submit(day_ns, "expires-once", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY)
+        )
+        sweep = OrderExpirySweep(ts_ns=2 * day_ns)
+        first = engine.apply(sweep)
+        second = engine.apply(sweep)
+        assert len(first) == 1
+        assert second == []
+
+    def test_gtc_orders_do_not_expire_on_utc_sweep(self, engine: EngineState) -> None:
+        day_ns = 86_400_000_000_000
+        engine.apply(
+            submit(day_ns, "gtc-survives", OrderType.LIMIT, limit="50", tif=TimeInForce.GTC)
+        )
+        assert engine.apply(OrderExpirySweep(ts_ns=3 * day_ns)) == []
+        assert engine.order(OrderId("gtc-survives")) is not None
+
+    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(self, engine: EngineState) -> None:
+        day_ns = 86_400_000_000_000
+        accepted_at = day_ns + 3_600_000_000_000
+        engine.apply(
+            submit(accepted_at, "amended-to-day", OrderType.LIMIT, limit="50", tif=TimeInForce.GTC)
+        )
+        current = engine.order(OrderId("amended-to-day"))
+        assert current is not None
+        amended_at = 2 * day_ns + 23 * 60 * 60 * 1_000_000_000
+        amended = engine.apply(
+            OrderAmendRequested(
+                ts_ns=amended_at,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=current.quantity,
+                limit_price=current.limit_price,
+                stop_price=current.stop_price,
+                time_in_force=TimeInForce.DAY,
+            )
+        )
+        assert len(amended) == 1
+        assert engine.apply(OrderExpirySweep(ts_ns=3 * day_ns - 1)) == []
+        expired = engine.apply(OrderExpirySweep(ts_ns=3 * day_ns))
+        assert len(expired) == 1
+        assert isinstance(expired[0], OrderExpired)
+
 
 class TestReplayContract:
     """``apply`` must ignore its own output, so a whole journal replays safely."""
@@ -475,6 +625,24 @@ class TestSnapshots:
         assert restored.to_snapshot() == snapshot
         assert restored.working_orders() == engine.working_orders()
         assert restored.last_quote(AAPL) == engine.last_quote(AAPL)
+
+    def test_snapshot_preserves_position_protection_metadata(self, engine: EngineState) -> None:
+        submitted = submit(1, "protected-order", OrderType.STOP, side=Side.SELL, stop="90")
+        engine.apply(
+            replace(
+                submitted,
+                position_id=PositionId("hedge-leg-42"),
+                protection_group_id="protection-group-42",
+            )
+        )
+
+        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
+        restored.restore(engine.to_snapshot())
+
+        order = restored.order(OrderId("protected-order"))
+        assert order is not None
+        assert order.position_id == PositionId("hedge-leg-42")
+        assert order.protection_group_id == "protection-group-42"
 
     def test_a_restored_engine_carries_on_identically(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.MARKET, quantity=250))

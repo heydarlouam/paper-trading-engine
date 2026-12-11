@@ -46,8 +46,13 @@ from tengine.core.events import (
     MarketTrade,
     OrderAmendRejected,
     OrderAmendRequested,
+    OrderCancelRequested,
+    OrderExpirySweep,
     OrderFilled,
     OrderSubmitted,
+    OrderTriggered,
+    OrderType,
+    TimeInForce,
 )
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
@@ -61,6 +66,8 @@ from tengine.runtime.marks import marks_for
 from tengine.runtime.risk_gate import RiskGate
 
 __all__ = ["EngineRunner", "RunnerStopped", "SubmissionRefused"]
+
+_NANOS_PER_UTC_DAY = 86_400_000_000_000
 
 
 class RunnerStopped(RuntimeError):
@@ -230,6 +237,9 @@ class EngineRunner:
             if precondition_failure is not None:
                 raise SubmissionRefused(precondition_failure)
 
+        preflight_produced: list[Event] = []
+        preflight_source: Event | None = None
+
         if isinstance(event, AdminBalanceAdjusted):
             self.books.validate_admin_adjustment(event)
         if isinstance(event, FundsWithdrawn):
@@ -250,6 +260,24 @@ class EngineRunner:
         if isinstance(event, FundsDeposited):
             self.books.validate_deposit(event)
 
+        # Enforce DAY expiry after request validation but before risk screening or
+        # market execution. The sweep is journalled so restart reproduces the transition.
+        if not isinstance(event, OrderExpirySweep):
+            due = any(
+                order.time_in_force is TimeInForce.DAY
+                and event.ts_ns
+                >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
+                for order in self.engine.working_orders()
+            )
+            if due:
+                sweep = OrderExpirySweep(ts_ns=event.ts_ns)
+                preflight_source = sweep
+                self.journal.append(sweep)
+                expired = self.engine.apply(sweep)
+                if expired:
+                    self.journal.append_all(expired)
+                    preflight_produced.extend(expired)
+
         if isinstance(event, OrderAmendRequested) and self.risk is not None:
             current = self.engine.order(event.order_id)
             if current is not None:
@@ -262,9 +290,11 @@ class EngineRunner:
                         reason=refusal.reason,
                     )
                     self.journal.append(rejected)
+                    if preflight_source is not None and preflight_produced:
+                        await self._commit_preflight(preflight_source, preflight_produced)
                     await self.bus.publish(rejected)
                     self.processed += 1
-                    return [rejected]
+                    return [*preflight_produced, rejected]
 
         # 0. Pre-trade risk, *before* anything is journalled. A refused order is
         #    recorded as a single self-contained OrderRiskRejected and the submission is
@@ -274,15 +304,53 @@ class EngineRunner:
             refusal = self.risk.screen(event)
             if refusal is not None:
                 self.journal.append(refusal)
+                if preflight_source is not None and preflight_produced:
+                    await self._commit_preflight(preflight_source, preflight_produced)
                 await self.bus.publish(refusal)
                 self.processed += 1
-                return [refusal]
+                return [*preflight_produced, refusal]
+
+        # A manual market close supersedes SL/TP on the same position. Retire
+        # the protection group only after the close has passed risk screening.
+        if (
+            isinstance(event, OrderSubmitted)
+            and event.position_id is not None
+            and event.order_type is OrderType.MARKET
+            and event.protection_group_id is None
+        ):
+            for order in self.engine.working_orders():
+                if (
+                    order.account_id == event.account_id
+                    and order.position_id == event.position_id
+                    and order.protection_group_id is not None
+                ):
+                    cancel = OrderCancelRequested(
+                        ts_ns=event.ts_ns,
+                        account_id=order.account_id,
+                        order_id=order.order_id,
+                    )
+                    self.journal.append(cancel)
+                    canceled = self.engine.apply(cancel)
+                    if canceled:
+                        self.journal.append_all(canceled)
+                        preflight_produced.extend(canceled)
+
+        # A pending order is screened again immediately before the market event
+        # can trigger or fill it. These rejection commands are journalled first so
+        # replay removes the order before applying the same quote/print.
+        if self.risk is not None and isinstance(event, MarketQuote | MarketTrade):
+            for rejection in self.risk.screen_pending_triggers(event):
+                self.journal.append(rejection)
+                outcomes = self.engine.apply(rejection)
+                if outcomes:
+                    self.journal.append_all(outcomes)
+                    preflight_produced.extend(outcomes)
 
         # 1. Durability first. Everything after this is reconstructible from the journal.
         self.journal.append(event)
 
         # 2. The synchronous core. No await, no I/O, no clock read.
-        produced = self.engine.apply(event)
+        produced = preflight_produced + self.engine.apply(event)
         if produced:
             self.journal.append_all(produced)
 
@@ -290,6 +358,27 @@ class EngineRunner:
         #    deposits are inputs rather than engine output.
         transactions: list[Transaction] = self.books.apply(event)
         transactions.extend(self.books.apply_all(produced))
+
+        # A partial close changes the remaining size of every protection on that
+        # exact hedge leg. Reconcile the sibling before another market event can run.
+        for followup in self._position_protection_followups(produced):
+            command: Event = followup
+            if isinstance(command, OrderAmendRequested) and self.risk is not None:
+                current = self.engine.order(command.order_id)
+                if current is not None:
+                    refusal = self.risk.screen_amendment(command, current)
+                    if refusal is not None:
+                        command = OrderCancelRequested(
+                            ts_ns=command.ts_ns,
+                            account_id=command.account_id,
+                            order_id=command.order_id,
+                        )
+            self.journal.append(command)
+            outcomes = self.engine.apply(command)
+            if outcomes:
+                self.journal.append_all(outcomes)
+                produced.extend(outcomes)
+                transactions.extend(self.books.apply_all(outcomes))
 
         # 4. The read model. A failure here is recoverable by replay; a failure before
         #    step 1 would not be, which is why the order is what it is.
@@ -346,6 +435,79 @@ class EngineRunner:
 
         self.processed += 1
         return produced
+
+    async def _commit_preflight(self, source: Event, produced: Sequence[Event]) -> None:
+        """Project durable preflight transitions if the following command is refused."""
+        transactions = self.books.apply_all(produced)
+        await self._project(source, produced, transactions)
+        for outcome in produced:
+            await self.bus.publish(outcome)
+
+    def _position_protection_followups(self, produced: Sequence[Event]) -> list[Event]:
+        """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
+        triggered_groups = {
+            event.protection_group_id: (event.order_id, event.ts_ns)
+            for event in produced
+            if isinstance(event, OrderTriggered) and event.protection_group_id is not None
+        }
+        followups: list[Event] = []
+        for group_id, (triggered_order_id, ts_ns) in triggered_groups.items():
+            for order in self.engine.working_orders():
+                if order.protection_group_id == group_id and order.order_id != triggered_order_id:
+                    followups.append(
+                        OrderCancelRequested(
+                            ts_ns=ts_ns,
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                        )
+                    )
+
+        affected_times = {
+            event.position_id: event.ts_ns
+            for event in produced
+            if isinstance(event, (OrderFilled, OrderTriggered)) and event.position_id is not None
+        }
+        for position_id, ts_ns in affected_times.items():
+            position = self.books.position_by_id(position_id)
+            remaining = (
+                abs(position.quantity) if position is not None and not position.is_flat else None
+            )
+            active = [
+                order
+                for order in self.engine.working_orders()
+                if order.position_id == position_id and order.protection_group_id is not None
+            ]
+            for order in active:
+                group_id = order.protection_group_id
+                triggered = triggered_groups.get(group_id) if group_id is not None else None
+                if triggered is not None and order.order_id != triggered[0]:
+                    continue
+                if remaining is None:
+                    followups.append(
+                        OrderCancelRequested(
+                            ts_ns=ts_ns,
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                        )
+                    )
+                elif order.leaves_quantity > remaining:
+                    followups.append(
+                        OrderAmendRequested(
+                            ts_ns=ts_ns,
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                            expected_quantity=order.quantity,
+                            expected_filled_quantity=order.filled_quantity,
+                            expected_limit_price=order.limit_price,
+                            expected_stop_price=order.stop_price,
+                            expected_time_in_force=order.time_in_force,
+                            quantity=order.filled_quantity + remaining,
+                            limit_price=order.limit_price,
+                            stop_price=order.stop_price,
+                            time_in_force=order.time_in_force,
+                        )
+                    )
+        return followups
 
     async def _project(
         self,

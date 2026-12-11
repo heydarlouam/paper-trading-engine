@@ -83,12 +83,15 @@ from tengine.core.events import (
     OrderCanceled,
     OrderCancelRejected,
     OrderCancelRequested,
+    OrderExpired,
+    OrderExpirySweep,
     OrderFilled,
     OrderId,
     OrderRejected,
     OrderStatus,
     OrderSubmitted,
     OrderTriggered,
+    OrderTriggerRejectRequested,
     OrderType,
     PositionId,
     Side,
@@ -107,6 +110,7 @@ from tengine.oms.order import Order
 __all__ = ["BookDepth", "DepthLevel", "EngineState"]
 
 _ONE_SHOT_TIF = frozenset({TimeInForce.IOC, TimeInForce.FOK})
+_NANOS_PER_UTC_DAY = 86_400_000_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +148,8 @@ class EngineState:
         "_fill_seq",
         "_last_quote",
         "_last_trade",
+        "_last_trade_size",
+        "_last_trade_ts",
         "_seen",
         "_trade_seq",
         "fee_model",
@@ -165,6 +171,8 @@ class EngineState:
         self._books: dict[InstrumentId, OrderBook] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}
         self._last_trade: dict[InstrumentId, Price] = {}
+        self._last_trade_size: dict[InstrumentId, Quantity] = {}
+        self._last_trade_ts: dict[InstrumentId, int] = {}
         self._seen: dict[OrderId, InstrumentId] = {}
         self._arrival_seq = 0
         self._fill_seq = 0
@@ -184,6 +192,10 @@ class EngineState:
             return self._on_cancel_request(event)
         if isinstance(event, OrderAmendRequested):
             return self._on_amend_request(event)
+        if isinstance(event, OrderExpirySweep):
+            return self._on_expiry_sweep(event)
+        if isinstance(event, OrderTriggerRejectRequested):
+            return self._on_trigger_reject(event)
         if isinstance(event, MarketQuote | MarketTrade):
             return self._on_market(event)
         return []
@@ -220,6 +232,8 @@ class EngineState:
             quantity=event.quantity,
             time_in_force=event.time_in_force,
             arrival=self._arrival_seq,
+            accepted_at_ns=event.ts_ns,
+            protection_group_id=event.protection_group_id,
             limit_price=event.limit_price,
             stop_price=event.stop_price,
             position_id=event.position_id,
@@ -314,6 +328,12 @@ class EngineState:
                 stop_price=event.stop_price,
                 time_in_force=event.time_in_force,
                 arrival=arrival,
+                accepted_at_ns=(
+                    event.ts_ns
+                    if event.time_in_force is TimeInForce.DAY
+                    and order.time_in_force is not TimeInForce.DAY
+                    else None
+                ),
             )
         except ValueError as error:
             return reject(str(error))
@@ -397,13 +417,88 @@ class EngineState:
             )
         ]
 
+    def _on_trigger_reject(self, event: OrderTriggerRejectRequested) -> list[Event]:
+        """Retire a pending order rejected by the runtime's trigger-time risk gate."""
+        instrument_id = self._seen.get(event.order_id)
+        book = self._books.get(instrument_id) if instrument_id is not None else None
+        order = book.get(event.order_id) if book is not None else None
+        if order is None or book is None:
+            return []
+        if order.account_id != event.account_id:
+            raise ValueError("trigger rejection account does not own the pending order")
+        if order.status is OrderStatus.PARTIALLY_FILLED:
+            book.update(order.with_status(OrderStatus.CANCELED))
+            return [
+                OrderCanceled(
+                    ts_ns=event.ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    reason=f"remaining quantity canceled after trigger-time risk check: {event.reason}",
+                )
+            ]
+        book.update(order.with_status(OrderStatus.REJECTED))
+        return [
+            OrderRejected(
+                ts_ns=event.ts_ns,
+                account_id=order.account_id,
+                order_id=order.order_id,
+                reason=event.reason,
+            )
+        ]
+
+    # ---- time-in-force expiry ----------------------------------------------
+
+    def _on_expiry_sweep(self, event: OrderExpirySweep) -> list[Event]:
+        """Expire DAY orders at the first UTC midnight strictly after acceptance.
+
+        The sweep is an explicit journal input, so replay and restart reproduce the
+        exact same terminal transitions without consulting the machine clock.
+        """
+        expired: list[Event] = []
+        for order in self.working_orders():
+            if order.time_in_force is not TimeInForce.DAY:
+                continue
+            expiry_ns = (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
+            if event.ts_ns < expiry_ns:
+                continue
+            book = self._books.get(order.instrument_id)
+            if book is None or book.get(order.order_id) is None:
+                continue
+            book.update(order.with_status(OrderStatus.EXPIRED))
+            expired.append(
+                OrderExpired(
+                    ts_ns=expiry_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    reason="DAY order expired at 00:00 UTC",
+                )
+            )
+        return expired
+
     # ---- market data --------------------------------------------------------
 
     def _on_market(self, event: MarketEvent) -> list[Event]:
         if isinstance(event, MarketQuote):
+            previous = self._last_quote.get(event.instrument_id)
+            if previous is not None and (event.ts_ns < previous.ts_ns or event == previous):
+                return []
             self._last_quote[event.instrument_id] = event
         else:
+            previous_ts = self._last_trade_ts.get(event.instrument_id)
+            previous_price = self._last_trade.get(event.instrument_id)
+            previous_size = self._last_trade_size.get(event.instrument_id)
+            if previous_ts is not None and (
+                event.ts_ns < previous_ts
+                or (
+                    event.ts_ns == previous_ts
+                    and event.price == previous_price
+                    and event.size == previous_size
+                )
+            ):
+                return []
             self._last_trade[event.instrument_id] = event.price
+            self._last_trade_size[event.instrument_id] = event.size
+            self._last_trade_ts[event.instrument_id] = event.ts_ns
 
         book = self._books.get(event.instrument_id)
         if book is None or len(book) == 0:
@@ -433,6 +528,8 @@ class EngineState:
                     account_id=order.account_id,
                     order_id=order.order_id,
                     trigger_price=trigger.trigger_price,
+                    position_id=order.position_id,
+                    protection_group_id=order.protection_group_id,
                 )
             )
 
@@ -665,6 +762,14 @@ class EngineState:
                 [str(instrument_id), str(self._last_trade[instrument_id])]
                 for instrument_id in sorted(self._last_trade)
             ],
+            "print_timestamps": [
+                [str(instrument_id), str(self._last_trade_ts[instrument_id])]
+                for instrument_id in sorted(self._last_trade_ts)
+            ],
+            "print_sizes": [
+                [str(instrument_id), str(self._last_trade_size[instrument_id])]
+                for instrument_id in sorted(self._last_trade_size)
+            ],
             "seen": [[str(order_id), str(self._seen[order_id])] for order_id in sorted(self._seen)],
         }
 
@@ -673,6 +778,8 @@ class EngineState:
         self._books = {}
         self._last_quote = {}
         self._last_trade = {}
+        self._last_trade_size = {}
+        self._last_trade_ts = {}
         self._seen = {}
         self._arrival_seq = _require_int(snapshot, "arrival_seq")
         self._fill_seq = _require_int(snapshot, "fill_seq")
@@ -688,6 +795,12 @@ class EngineState:
 
         for instrument, price in _require_pairs(snapshot, "prints"):
             self._last_trade[InstrumentId(instrument)] = Price.parse(price)
+
+        for instrument, timestamp in _optional_pairs(snapshot, "print_timestamps"):
+            self._last_trade_ts[InstrumentId(instrument)] = int(timestamp)
+
+        for instrument, size in _optional_pairs(snapshot, "print_sizes"):
+            self._last_trade_size[InstrumentId(instrument)] = Quantity.parse(size)
 
         for order_id, instrument_id in _require_pairs(snapshot, "seen"):
             self._seen[OrderId(order_id)] = InstrumentId(instrument_id)
@@ -711,8 +824,11 @@ def _encode_order(order: Order) -> dict[str, JsonValue]:
         "quantity": str(order.quantity),
         "time_in_force": order.time_in_force.value,
         "arrival": order.arrival,
+        "accepted_at_ns": order.accepted_at_ns,
+        "protection_group_id": order.protection_group_id,
         "limit_price": None if order.limit_price is None else str(order.limit_price),
         "stop_price": None if order.stop_price is None else str(order.stop_price),
+        "position_id": None if order.position_id is None else str(order.position_id),
         "status": order.status.value,
         "filled_quantity": str(order.filled_quantity),
         "triggered": order.triggered,
@@ -723,6 +839,7 @@ def _decode_order(raw: JsonValue) -> Order:
     fields = _as_mapping(raw, "order")
     limit = _optional_text(fields, "limit_price")
     stop = _optional_text(fields, "stop_price")
+    position_id = _optional_text(fields, "position_id")
     return Order(
         account_id=AccountId(_text(fields, "account_id")),
         order_id=OrderId(_text(fields, "order_id")),
@@ -732,8 +849,11 @@ def _decode_order(raw: JsonValue) -> Order:
         quantity=Quantity.parse(_text(fields, "quantity")),
         time_in_force=TimeInForce(_text(fields, "time_in_force")),
         arrival=_require_int(fields, "arrival"),
+        accepted_at_ns=_optional_int(fields, "accepted_at_ns", default=0),
+        protection_group_id=_optional_text(fields, "protection_group_id"),
         limit_price=None if limit is None else Price.parse(limit),
         stop_price=None if stop is None else Price.parse(stop),
+        position_id=None if position_id is None else PositionId(position_id),
         status=OrderStatus(_text(fields, "status")),
         filled_quantity=Quantity.parse(_text(fields, "filled_quantity")),
         triggered=_flag(fields, "triggered"),
@@ -776,11 +896,35 @@ def _require_int(source: Mapping[str, JsonValue], key: str) -> int:
     return value
 
 
+def _optional_int(source: Mapping[str, JsonValue], key: str, *, default: int) -> int:
+    value = source.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"snapshot field {key!r} must be an int or null, got {value!r}")
+    return value
+
+
 def _require_list(source: Mapping[str, JsonValue], key: str) -> list[JsonValue]:
     value = source.get(key)
     if not isinstance(value, list):
         raise ValueError(f"snapshot field {key!r} must be a list, got {value!r}")
     return value
+
+
+def _optional_pairs(source: Mapping[str, JsonValue], key: str) -> list[tuple[str, str]]:
+    value = source.get(key, [])
+    if not isinstance(value, list):
+        raise ValueError(f"snapshot field {key!r} must be a list")
+    pairs: list[tuple[str, str]] = []
+    for item in value:
+        if not isinstance(item, list) or len(item) != 2:
+            raise ValueError(f"snapshot field {key!r} must contain pairs")
+        first, second = item
+        if not isinstance(first, str) or not isinstance(second, str):
+            raise ValueError(f"snapshot field {key!r} pairs must contain strings")
+        pairs.append((first, second))
+    return pairs
 
 
 def _require_pairs(source: Mapping[str, JsonValue], key: str) -> list[tuple[str, str]]:

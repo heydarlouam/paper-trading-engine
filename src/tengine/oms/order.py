@@ -53,6 +53,12 @@ class Order:
     arrival: int
     """Monotonic sequence assigned at acceptance. The FIFO tiebreaker within a price level."""
 
+    accepted_at_ns: int = 0
+    """UTC epoch nanoseconds when accepted; anchors deterministic DAY expiry."""
+
+    protection_group_id: str | None = None
+    """Shared identity for the SL/TP pair protecting this position."""
+
     limit_price: Price | None = None
     stop_price: Price | None = None
     position_id: PositionId | None = None
@@ -126,6 +132,7 @@ class Order:
         stop_price: Price | None,
         time_in_force: TimeInForce,
         arrival: int | None = None,
+        accepted_at_ns: int | None = None,
     ) -> Order:
         """Replace mutable terms while preserving identity and filled history."""
         if not quantity.is_positive:
@@ -151,6 +158,7 @@ class Order:
             stop_price=stop_price,
             time_in_force=time_in_force,
             arrival=self.arrival if arrival is None else arrival,
+            accepted_at_ns=(self.accepted_at_ns if accepted_at_ns is None else accepted_at_ns),
         )
 
     def with_fill(self, quantity: Quantity) -> Order:

@@ -12,15 +12,29 @@ from tengine.core.bus import InProcessBus
 from tengine.core.events import (
     AccountValuationUpdated,
     Event,
+    HedgeModeActivated,
+    InstrumentId,
     MarketQuote,
     OrderAccepted,
+    OrderCanceled,
+    OrderExpired,
+    OrderExpirySweep,
     OrderFilled,
     OrderId,
+    OrderRejected,
+    OrderSubmitted,
+    OrderTriggered,
+    OrderTriggerRejectRequested,
     OrderType,
+    PositionId,
+    Side,
+    TimeInForce,
 )
+from tengine.core.fixed import Price, Quantity
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.risk.pretrade import RiskDecision
 from tengine.runtime.recovery import recover
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
@@ -105,6 +119,247 @@ class TestProcessing:
         await runner.submit(submit(1, "o1", OrderType.MARKET))
         await runner.submit(quote(2, "99", "101"))
         assert runner.processed == 2
+
+    async def test_expired_day_order_is_removed_before_a_late_market_quote(
+        self, runner: EngineRunner
+    ) -> None:
+        day_ns = 86_400_000_000_000
+        await runner.submit(
+            submit(
+                1,
+                "day-order",
+                OrderType.LIMIT,
+                side=Side.BUY,
+                quantity=1,
+                limit="100",
+                tif=TimeInForce.DAY,
+            )
+        )
+
+        produced = await runner.submit(quote(day_ns, "99", "100"))
+        expired = next(event for event in produced if isinstance(event, OrderExpired))
+        assert expired.ts_ns == day_ns
+        assert not any(isinstance(event, OrderFilled) for event in produced)
+        assert runner.engine.order(OrderId("day-order")) is None
+
+        journal_events = [record.event for record in runner.journal.replay()]
+        sweep_index = next(
+            index
+            for index, event in enumerate(journal_events)
+            if isinstance(event, OrderExpirySweep)
+        )
+        quote_index = next(
+            index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
+        )
+        assert sweep_index < quote_index
+
+    async def test_trigger_risk_rejection_precedes_the_market_quote(
+        self, runner: EngineRunner, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await runner.submit(submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101"))
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+
+        def refuse(*args: object, **kwargs: object) -> RiskDecision:
+            return RiskDecision.refuse("insufficient buying power at trigger")
+
+        monkeypatch.setattr("tengine.runtime.risk_gate.evaluate", refuse)
+        produced = await runner.submit(quote(2, "100", "101"))
+
+        assert any(isinstance(event, OrderRejected) for event in produced)
+        assert not any(isinstance(event, OrderFilled) for event in produced)
+        assert runner.engine.order(OrderId("risk-stop")) is None
+
+        journal_events = [record.event for record in runner.journal.replay()]
+        reject_index = next(
+            index
+            for index, event in enumerate(journal_events)
+            if isinstance(event, OrderTriggerRejectRequested)
+        )
+        quote_index = next(
+            index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
+        )
+        assert reject_index < quote_index
+
+    async def test_sl_trigger_cancels_tp_sibling_and_keeps_partial_stop_active(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(submit(1, "open-leg", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("open-leg")
+        group_id = "protective-group"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+
+        stop_id = OrderId("protective-sl")
+        take_profit_id = OrderId("protective-tp")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=stop_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.STOP,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                stop_price=Price.parse("90"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=take_profit_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.LIMIT,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                limit_price=Price.parse("110"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+
+        produced = await runner.submit(quote(4, "89", "90", bid_size=5))
+        trigger = next(event for event in produced if isinstance(event, OrderTriggered))
+        fill = next(event for event in produced if isinstance(event, OrderFilled))
+        assert trigger.protection_group_id == group_id
+        assert fill.position_id == position_id
+        assert str(fill.quantity) == "5"
+        assert fill.price <= Price.parse("90")
+        assert runner.engine.order(stop_id) is not None
+        assert runner.engine.order(stop_id).leaves_quantity == 5
+        assert runner.engine.order(take_profit_id) is None
+        assert str(runner.books.position_by_id(position_id).quantity) == "5"
+
+    async def test_manual_market_close_retires_active_protection_pair(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(
+            submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("manual-close-open")
+        group_id = "manual-close-protection"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+        stop_id = OrderId("manual-close-sl")
+        take_profit_id = OrderId("manual-close-tp")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=stop_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.STOP,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                stop_price=Price.parse("90"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=take_profit_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.LIMIT,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                limit_price=Price.parse("110"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+
+        close_id = OrderId("manual-close-request")
+        produced = await runner.submit(
+            OrderSubmitted(
+                ts_ns=4,
+                account_id=ALICE,
+                order_id=close_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.MARKET,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.DAY,
+                position_id=position_id,
+            )
+        )
+        assert sum(isinstance(event, OrderCanceled) for event in produced) == 2
+        assert runner.engine.order(stop_id) is None
+        assert runner.engine.order(take_profit_id) is None
+        assert runner.engine.order(close_id) is not None
+
+    async def test_partial_tp_fill_resizes_sl_and_later_closes_remaining_position(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(submit(1, "tp-open-leg", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("tp-open-leg")
+        group_id = "tp-protection-group"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+        stop_id = OrderId("tp-protection-sl")
+        take_profit_id = OrderId("tp-protection-tp")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=stop_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.STOP,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                stop_price=Price.parse("90"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=take_profit_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.LIMIT,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                limit_price=Price.parse("110"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+
+        produced = await runner.submit(quote(4, "110", "111", bid_size=5))
+        assert any(isinstance(event, OrderFilled) for event in produced)
+        assert runner.books.position_by_id(position_id).quantity == Quantity.parse("5")
+        resized_stop = runner.engine.order(stop_id)
+        assert resized_stop is not None
+        assert resized_stop.leaves_quantity == Quantity.parse("5")
+
+        await runner.submit(quote(5, "89", "90", bid_size=5))
+        assert runner.books.position_by_id(position_id).is_flat
+        assert runner.engine.order(stop_id) is None
+        assert runner.engine.order(take_profit_id) is None
 
     async def test_quote_publishes_private_valuation_for_accounts_holding_symbol(
         self, runner: EngineRunner

@@ -273,6 +273,7 @@ async def _execute_close(
         side=side,
         quantity=quantity,
         position_id=position_id,
+        now_ns=_clock.now_ns(),
     )
     if refusal is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
@@ -299,6 +300,7 @@ async def _execute_close(
             side=side,
             quantity=quantity,
             position_id=position_id,
+            now_ns=_clock.now_ns(),
         )
 
     try:

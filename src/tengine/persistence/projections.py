@@ -38,6 +38,7 @@ from tengine.core.events import (
     OrderAmended,
     OrderAmendRequested,
     OrderCanceled,
+    OrderExpired,
     OrderFilled,
     OrderRejected,
     OrderStatus,
@@ -137,6 +138,11 @@ class ProjectionWriter:
                 await self._set_status(event.order_id, OrderStatus.PENDING, event.ts_ns)
             elif isinstance(event, OrderCanceled):
                 await self._set_status(event.order_id, OrderStatus.CANCELED, event.ts_ns)
+            elif isinstance(event, OrderExpired):
+                await self._set_status(event.order_id, OrderStatus.EXPIRED, event.ts_ns)
+
+            elif isinstance(event, OrderRejected):
+                await self._set_status(event.order_id, OrderStatus.REJECTED, event.ts_ns)
 
         for transaction in batch.transactions:
             await self._insert_entries(transaction)
