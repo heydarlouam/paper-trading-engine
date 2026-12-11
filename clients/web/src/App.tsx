@@ -9,6 +9,7 @@ import { OrderTicket } from "./components/OrderTicket";
 import { Blotters } from "./components/Blotters";
 import { AccountPanel } from "./components/AccountPanel";
 import { Admin } from "./components/Admin";
+import { AdminEntry } from "./components/AdminEntry";
 import { UserCenter } from "./components/UserCenter";
 
 /** Depth and feed health have no event that announces every change, so they are polled. */
@@ -119,6 +120,8 @@ export function App() {
   const adminView = params.get("admin") === "1";
   const userView = params.get("user") === "1";
 
+  if (adminView) return <AdminEntry onBack={() => { window.location.href = "/"; }} />;
+
   if (!ready) {
     return (
       <div className="flex h-full items-center justify-center text-[12px] text-ink-3">
@@ -128,7 +131,6 @@ export function App() {
   }
 
   if (!signedIn) return <SignIn />;
-  if (adminView) return <Admin onBack={() => { window.location.href = "/"; }} />;
   if (userView) return <UserCenter onBack={() => { window.location.href = "/"; }} />;
   return <Terminal />;
 }
