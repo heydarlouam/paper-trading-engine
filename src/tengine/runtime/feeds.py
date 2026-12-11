@@ -22,6 +22,7 @@ from tengine.marketdata.adapters.alpaca import (
     subscription_messages,
 )
 from tengine.marketdata.adapters.binance import BinanceFeed, binance_stream_url
+from tengine.marketdata.adapters.biquote import BiquoteFeed, BiquoteSignalRTransport
 from tengine.marketdata.adapters.synthetic import SyntheticFeed
 from tengine.marketdata.canonical import MarketEvent
 from tengine.marketdata.connection import ConnectionStats, WebSocketTransport
@@ -113,7 +114,7 @@ def build_feed(
     """Build a feed whose output sizes are always standard lots."""
     if name == "none":
         return None
-    if name not in ("synthetic", "binance", "alpaca"):
+    if name not in ("synthetic", "binance", "alpaca", "biquote"):
         raise ValueError(f"unknown feed {name!r}")
     if not contract_sizes:
         raise ValueError("active instrument contract_sizes are required for an enabled market feed")
@@ -157,6 +158,20 @@ def build_feed(
         logger.info("binance feed for %s", ", ".join(wanted))
         canonical_symbols = [symbol for symbol in _BINANCE_SYMBOLS if symbol in symbols]
         return FeedSelection(name, events, canonical_symbols, stats)
+
+    if name == "biquote":
+        wanted = list(symbols)
+        if not wanted:
+            raise ValueError("biquote feed needs at least one configured instrument")
+        stats = ConnectionStats()
+        biquote = BiquoteFeed(
+            transport=BiquoteSignalRTransport(symbols=wanted),
+            stats=stats,
+            clock=clock if clock is not None else LiveClock(),
+        )
+        events = standard_lot_events(biquote.stream(), contract_sizes)
+        logger.info("biquote feed for %s", ", ".join(wanted))
+        return FeedSelection(name, events, wanted, stats)
 
     if name == "alpaca":
         wanted = [symbol for symbol in symbols if symbol not in _NON_EQUITY_SYMBOLS]
