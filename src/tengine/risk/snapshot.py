@@ -42,7 +42,6 @@ class PositionExposure:
     marked: bool
     """Whether a live price was available. An unmarked position falls back to cost."""
     position_id: PositionId = field(default_factory=lambda: PositionId("legacy"))
-    position_id: PositionId = PositionId("legacy")
 
 
 @dataclass(frozen=True, slots=True)
