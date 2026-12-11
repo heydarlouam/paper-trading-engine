@@ -338,9 +338,7 @@ async def set_position_protection(
                 (event for event in produced if isinstance(event, OrderAmendRejected)), None
             )
             if rejection is not None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail=rejection.reason
-                )
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=rejection.reason)
             return str(current.order_id)
 
         order_id = OrderId(uuid.uuid4().hex)
