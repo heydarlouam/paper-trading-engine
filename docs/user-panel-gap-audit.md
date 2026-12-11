@@ -45,7 +45,7 @@ The older `docs/user-api-coverage.md` statement that the API has no trader-facin
 - Validate the new total/remaining quantity against instrument lot constraints and re-run pre-trade risk checks for any increase in exposure.
 - Re-run matching/trigger logic safely when price fields change; preserve MARKET/LIMIT/STOP/STOP_LIMIT semantics and reject fields irrelevant to the selected type.
 - Make retries idempotent and reject races with fills, cancels, or another amendment.
-- UI must show original size, filled size, remaining size and amended values; it must not imply that prior fills were changed.
+- UI shows the current total, filled size and exact remaining size; the append-only amendment event preserves the prior terms, and the UI must never imply that prior fills were changed.
 
 ## Hedge Mode dependency
 
