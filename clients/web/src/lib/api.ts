@@ -59,6 +59,28 @@ export interface AdminFinancialRequest {
   updated_at_ns: number;
 }
 
+
+export interface LedgerEntry {
+  id: string; txn_id: string; account_type: string; debit: string; credit: string; created_at_ns: number;
+}
+export interface MarketQuote {
+  symbol: string; bid: string | null; ask: string | null; bid_size?: string | null; ask_size?: string | null; ts_ns: string | null;
+}
+export interface OptionQuote {
+  symbol: string; underlying: string; expiry: string; strike: string; right: "CALL" | "PUT";
+  style: "AMERICAN" | "EUROPEAN"; multiplier: number; theoretical_price: string; intrinsic: string;
+  delta: number; gamma: number; vega: number; theta: number; rho: number; early_exercise_premium: number; days_to_expiry: number;
+}
+export interface OptionChain {
+  underlying: string; spot: string; volatility: number; rate: number; model: "black-scholes" | "binomial"; caveat: string; contracts: OptionQuote[];
+}
+export interface ImpliedVolatilityResult {
+  symbol: string; spot: string; market_price: string; implied_volatility: number; iterations: number; used_bisection: boolean; converged: boolean;
+}
+export interface LeaderboardEntry {
+  rank: number; display_name: string; is_you: boolean; equity: string; total_return: number; sharpe: number; max_drawdown: number; periods: number;
+}
+
 const STORAGE_KEY = "tengine.session";
 
 export class ApiError extends Error {
@@ -194,15 +216,50 @@ export const api = {
   // ---- portfolio ----------------------------------------------------------
 
   balances: (accountId: string) => get<Balances>(`/accounts/${accountId}/balances`),
-  positions: () => get<Position[]>("/positions"),
-  orders: () => get<Order[]>("/orders"),
-  fills: () => get<Fill[]>("/orders/fills"),
+  positions: (accountId?: string) => get<Position[]>(`/positions${accountId ? `?account_id=${encodeURIComponent(accountId)}` : ""}`),
+  orders: (filters: { accountId?: string; openOnly?: boolean; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (filters.accountId) query.set("account_id", filters.accountId);
+    if (filters.openOnly !== undefined) query.set("open_only", String(filters.openOnly));
+    if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+    return get<Order[]>(`/orders${query.size ? `?${query.toString()}` : ""}`);
+  },
+  order: (orderId: string) => get<Order>(`/orders/${encodeURIComponent(orderId)}`),
+  fills: (accountId?: string, limit = 100) => {
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (accountId) query.set("account_id", accountId);
+    return get<Fill[]>(`/orders/fills?${query.toString()}`);
+  },
+  ledger: (accountId: string, limit = 200) =>
+    get<LedgerEntry[]>(`/accounts/${encodeURIComponent(accountId)}/ledger?limit=${limit}`),
   risk: (accountId: string) => get<Risk>(`/accounts/${accountId}/risk`),
   metrics: (accountId: string) => get<Metrics>(`/accounts/${accountId}/metrics`),
 
   // ---- market -------------------------------------------------------------
 
-  book: (symbol: string) => get<Book>(`/market/book/${encodeURIComponent(symbol)}`),
+  quote: (symbol: string) => get<MarketQuote>(`/market/quote/${encodeURIComponent(symbol)}`),
+  book: (symbol: string, levels = 10) =>
+    get<Book>(`/market/book/${encodeURIComponent(symbol)}?levels=${levels}`),
+
+  // ---- options ------------------------------------------------------------
+
+  optionChain: (symbol: string, params: { expiryDays?: number; strikes?: number; volatility?: number; rate?: number; american?: boolean; steps?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (params.expiryDays !== undefined) query.set("expiry_days", String(params.expiryDays));
+    if (params.strikes !== undefined) query.set("strikes", String(params.strikes));
+    if (params.volatility !== undefined) query.set("volatility", String(params.volatility));
+    if (params.rate !== undefined) query.set("rate", String(params.rate));
+    if (params.american !== undefined) query.set("american", String(params.american));
+    if (params.steps !== undefined) query.set("steps", String(params.steps));
+    return get<OptionChain>(`/options/chain/${encodeURIComponent(symbol)}${query.size ? `?${query.toString()}` : ""}`);
+  },
+  optionQuote: (occSymbol: string) => get<OptionQuote>(`/options/quote/${encodeURIComponent(occSymbol)}`),
+  impliedVolatility: (input: { symbol: string; market_price: string; spot?: string; rate?: number }) =>
+    post<ImpliedVolatilityResult>("/options/implied-volatility", input),
+
+  // ---- public ranking -----------------------------------------------------
+
+  leaderboard: (limit = 20) => get<LeaderboardEntry[]>(`/leaderboard?limit=${limit}`),
 
   pushQuote: (symbol: string, bid: string, ask: string, bidSize: string, askSize: string) =>
     post<{ symbol: string }>("/market/quote", {
@@ -257,4 +314,11 @@ export const api = {
 
   cancel: (orderId: string) =>
     request<Order>(`/orders/${encodeURIComponent(orderId)}`, { method: "DELETE" }),
+
+  closePosition: (symbol: string, accountId: string, quantity?: string) =>
+    request<Order>(`/positions/${encodeURIComponent(symbol)}/close`, {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ account_id: accountId, ...(quantity ? { quantity } : {}) }),
+    }),
 };
