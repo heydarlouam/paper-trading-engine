@@ -478,8 +478,10 @@ class EngineRunner:
                 if order.position_id == position_id and order.protection_group_id is not None
             ]
             for order in active:
-                group_id = order.protection_group_id
-                triggered = triggered_groups.get(group_id) if group_id is not None else None
+                order_group_id = order.protection_group_id
+                triggered = (
+                    triggered_groups.get(order_group_id) if order_group_id is not None else None
+                )
                 if triggered is not None and order.order_id != triggered[0]:
                     continue
                 if remaining is None:
