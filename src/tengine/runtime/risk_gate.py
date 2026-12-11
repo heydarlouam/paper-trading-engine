@@ -35,7 +35,6 @@ from tengine.core.events import (
     OrderRiskRejected,
     OrderSubmitted,
     OrderTriggerRejectRequested,
-    OrderType,
 )
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
