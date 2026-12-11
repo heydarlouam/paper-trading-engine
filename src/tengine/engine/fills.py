@@ -146,7 +146,7 @@ class QuoteDrivenFillModel:
                     fills.append(fill)
                     remaining = remaining - fill.quantity
 
-        return MatchResult(triggers=tuple(triggers), fills=tuple(fills))
+        return MatchResult(fills=tuple(fills))
 
     def _live_for_side(
         self,
@@ -191,15 +191,11 @@ class QuoteDrivenFillModel:
         Giving each side its own copy of the printed size would conjure volume that
         never existed.
         """
-        triggers = self._triggers(book, buy_reference=trade.price, sell_reference=trade.price)
-        newly_triggered = frozenset(trigger.order_id for trigger in triggers)
-
+        # A trade print has no executable Bid/Ask. It may prove that a resting
+        # limit traded through its price, but it cannot trigger a stop: stop triggers
+        # must be evaluated against the side the order would actually execute on.
+        # In particular, a buy stop watches Ask and a sell stop watches Bid.
         candidates = [*book.resting(Side.BUY), *book.resting(Side.SELL)]
-        candidates.extend(
-            order.as_triggered()
-            for order in book.pending_stops()
-            if order.order_id in newly_triggered and order.order_type is OrderType.STOP_LIMIT
-        )
         candidates.sort(key=lambda order: self._trade_priority(order, trade.price))
 
         fills: list[Fill] = []
