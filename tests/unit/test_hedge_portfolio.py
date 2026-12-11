@@ -105,7 +105,6 @@ def test_closed_position_is_retained_in_history_but_not_open_list() -> None:
     assert history[0].position.realized_pnl.raw > 0
 
 
-
 def test_legacy_netted_position_becomes_one_stable_hedge_leg() -> None:
     legacy = PortfolioState()
     legacy.apply(fill("legacy-buy", Side.BUY, 10, "100", order_id="legacy-open"))
