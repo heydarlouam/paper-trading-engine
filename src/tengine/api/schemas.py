@@ -23,6 +23,7 @@ __all__ = [
     "AccountOut",
     "AccountRiskOut",
     "AdminAdjustmentIn",
+    "AdminRegistration",
     "AdminAdjustmentOut",
     "AdminAdjustmentRecordOut",
     "AmendOrder",
@@ -229,6 +230,10 @@ class Registration(Base):
     account_name: Annotated[str, Field(min_length=1, max_length=64)] = "main"
     mode: Literal["CASH", "MARGIN"] | None = None
     """Cash cannot borrow, so it cannot be margin-called. None takes the deployment default."""
+
+
+class AdminRegistration(Registration):
+    registration_key: Annotated[str, Field(min_length=1, max_length=256)]
 
 
 class Credentials(Base):
