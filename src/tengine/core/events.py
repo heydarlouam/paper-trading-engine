@@ -58,6 +58,7 @@ __all__ = [
     "OrderCanceled",
     "OrderFilled",
     "OrderId",
+    "PositionId",
     "OrderRejected",
     "OrderRiskRejected",
     "OrderStatus",
@@ -84,6 +85,7 @@ type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 
 AccountId = NewType("AccountId", str)
 OrderId = NewType("OrderId", str)
+PositionId = NewType("PositionId", str)
 FillId = NewType("FillId", str)
 TradeId = NewType("TradeId", str)
 InstrumentId = NewType("InstrumentId", str)
@@ -247,6 +249,8 @@ class OrderSubmitted(Event):
     time_in_force: TimeInForce
     limit_price: Price | None = None
     stop_price: Price | None = None
+    position_id: PositionId | None = None
+    """Target position for an explicit reduce-only order; absent for a new hedge leg."""
 
 
 @register_event
@@ -285,6 +289,8 @@ class OrderFilled(Event):
     fees: Money
     leaves_quantity: Quantity
     """Unfilled remainder after this fill. Zero means the order is now FILLED."""
+    position_id: PositionId | None = None
+    """Position affected by this fill. Opening fills use their order ID as position ID."""
 
 
 @register_event
