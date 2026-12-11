@@ -32,10 +32,12 @@ from tengine.core.events import (
     MarketTrade,
     OrderAmendRequested,
     OrderFilled,
+    OrderId,
     OrderRiskRejected,
     OrderSubmitted,
     OrderTriggerRejectRequested,
     OrderType,
+    PositionId,
 )
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
