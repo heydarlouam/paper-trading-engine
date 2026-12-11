@@ -9,6 +9,7 @@ without carrying an explicit target position on closing orders.
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 from tengine.core.events import AccountId, InstrumentId, OrderFilled, PositionId
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
 
