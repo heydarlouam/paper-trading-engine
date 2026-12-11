@@ -17,11 +17,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.deps import get_runner, get_session, get_tenant
-from tengine.api.schemas import FillOut, OrderOut, PlaceOrder
+from tengine.api.schemas import AmendOrder, FillOut, OrderOut, PlaceOrder
 from tengine.core.clock import LiveClock
 from tengine.core.events import (
     AccountId,
     InstrumentId,
+    OrderAmendRejected,
+    OrderAmendRequested,
     OrderCancelRejected,
     OrderCancelRequested,
     OrderId,
@@ -169,6 +171,49 @@ async def get_order(
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
     return order_out(order)
+
+
+@router.patch("/{order_id}", response_model=OrderOut)
+async def amend_order(
+    order_id: str,
+    body: AmendOrder,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> OrderOut:
+    existing = await OrderRepository(session, tenant).by_id(order_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
+
+    instrument = await InstrumentRepository(session).by_symbol(existing.instrument_id)
+    if instrument is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="order instrument is unavailable"
+        )
+    validate_lot_size(body.parsed_quantity(), instrument.contract_specs)
+
+    produced = await runner.submit(
+        OrderAmendRequested(
+            ts_ns=_clock.now_ns(),
+            account_id=AccountId(existing.account_id),
+            order_id=OrderId(order_id),
+            expected_quantity=existing.quantity,
+            expected_filled_quantity=existing.filled_quantity,
+            expected_limit_price=existing.limit_price,
+            expected_stop_price=existing.stop_price,
+            expected_time_in_force=existing.time_in_force,
+            quantity=body.parsed_quantity(),
+            limit_price=body.parsed_limit(),
+            stop_price=body.parsed_stop(),
+            time_in_force=body.time_in_force,
+        )
+    )
+    rejection = next((event for event in produced if isinstance(event, OrderAmendRejected)), None)
+    if rejection is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=rejection.reason)
+
+    await session.refresh(existing)
+    return order_out(existing)
 
 
 @router.delete("/{order_id}", response_model=OrderOut)
