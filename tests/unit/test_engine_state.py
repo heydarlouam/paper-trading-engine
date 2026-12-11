@@ -538,9 +538,7 @@ class TestTimeInForce:
         assert engine.apply(OrderExpirySweep(ts_ns=3 * day_ns)) == []
         assert engine.order(OrderId("gtc-survives")) is not None
 
-    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(
-        self, engine: EngineState
-    ) -> None:
+    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(self, engine: EngineState) -> None:
         day_ns = 86_400_000_000_000
         accepted_at = day_ns + 3_600_000_000_000
         engine.apply(
