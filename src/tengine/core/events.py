@@ -46,6 +46,7 @@ __all__ = [
     "FinancialDirection",
     "FundsDeposited",
     "FundsWithdrawn",
+    "HedgeModeActivated",
     "InstrumentId",
     "JsonValue",
     "MarginStatusChanged",
@@ -234,6 +235,16 @@ class MarketTrade(Event):
 # --------------------------------------------------------------------------------------
 # Order lifecycle events
 # --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HedgeModeActivated(Event):
+    """Durable cutover from legacy netted positions to independent hedge legs."""
+
+    EVENT_TYPE: ClassVar[str] = "portfolio.hedge_mode_activated"
+
+    mode_version: int = 1
 
 
 @register_event
