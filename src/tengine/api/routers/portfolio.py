@@ -165,7 +165,29 @@ async def close_position(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
     target_id = PositionId(position_id)
     target = books.position_by_id(target_id)
-    if target is None or target.account_id != account or target.is_flat:
+    if target is None:
+        # Backwards-compatible symbol form is accepted only when it resolves to
+        # exactly one open hedge leg. Ambiguous symbols must use position_id.
+        instrument_by_symbol = await InstrumentRepository(session).by_symbol(position_id)
+        if instrument_by_symbol is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown position")
+        matches = [
+            item for item in books.hedge_positions(account)
+            if item.position.instrument_id == InstrumentId(instrument_by_symbol.id)
+        ]
+        if not matches:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"no open position in {instrument_by_symbol.id}",
+            )
+        if len(matches) != 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="multiple hedge positions exist; specify position_id",
+            )
+        target_id = matches[0].position_id
+        target = matches[0].position
+    if target.account_id != account or target.is_flat:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown open position")
     instrument = await session.get(models.Instrument, str(target.instrument_id))
     if instrument is None:
