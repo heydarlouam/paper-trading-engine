@@ -8,9 +8,9 @@ import pytest
 
 from tengine.core.events import HedgeModeActivated, Side
 from tengine.core.fixed import Price, Quantity
+from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.portfolio.hedge import HedgePortfolioState, PositionId
 from tengine.portfolio.state import PortfolioState
-from tengine.ledger.bookkeeper import Bookkeeper
 from tests.support import AAPL, ALICE, fill
 
 
