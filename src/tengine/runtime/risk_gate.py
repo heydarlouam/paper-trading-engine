@@ -43,7 +43,7 @@ from tengine.risk.monitor import MarginAssessment, assess
 from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.risk.pretrade import evaluate
 from tengine.risk.snapshot import AccountSnapshot, snapshot_of
-from tengine.runtime.marks import mark_of, marks_for
+from tengine.runtime.marks import marks_for
 
 __all__ = ["RiskGate"]
 
@@ -105,12 +105,19 @@ class RiskGate:
             pending_cash=pending_cash,
         )
 
-    def _pending_order_price(self, order: Order) -> Price | None:
-        """Conservative price used to reserve buying power for an unfilled order."""
+    def _pending_order_price(self, order: Order | OrderSubmitted) -> Price | None:
+        """Conservative price used consistently by screening and pending reserves.
+
+        Prefer the executable side of a live quote. If there is no quote yet, a last
+        trade is still a defensible reference price; without either, an unpriced market
+        order remains unreserved until market data arrives.
+        """
         quote = self.engine.last_quote(order.instrument_id)
-        market_price = None
-        if quote is not None:
-            market_price = quote.ask if order.side.value == "BUY" else quote.bid
+        market_price = (
+            quote.ask if order.side.value == "BUY" else quote.bid
+            if quote is not None
+            else self.engine.reference_price(order.instrument_id)
+        )
         candidates = [
             price
             for price in (order.limit_price, order.stop_price, market_price)
@@ -234,11 +241,7 @@ class RiskGate:
             snapshot,
             self.policy,
             assessment,
-            reference_price=(
-                amended.limit_price
-                or amended.stop_price
-                or mark_of(self.engine, amended.instrument_id)
-            ),
+            reference_price=self._pending_order_price(amended),
             multiplier=self.books.portfolio.multiplier(amended.instrument_id),
         )
         if decision.allowed:
@@ -296,9 +299,7 @@ class RiskGate:
             snapshot,
             self.policy,
             assessment,
-            reference_price=(
-                order.limit_price or order.stop_price or mark_of(self.engine, order.instrument_id)
-            ),
+            reference_price=self._pending_order_price(order),
             multiplier=self.books.portfolio.multiplier(order.instrument_id),
         )
         if decision.allowed:
