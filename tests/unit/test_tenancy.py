@@ -72,6 +72,7 @@ class TestScopedModels:
         assert set(scoped_models()) == {
             Balance,
             Fill,
+            HedgePositionRecord,
             LedgerEntry,
             Order,
             Position,
@@ -86,6 +87,7 @@ class TestScopedModels:
         [
             Order,
             Fill,
+            HedgePositionRecord,
             LedgerEntry,
             Position,
             Balance,
