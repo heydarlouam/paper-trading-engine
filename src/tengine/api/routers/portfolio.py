@@ -34,11 +34,11 @@ from tengine.core.events import (
     AccountId,
     InstrumentId,
     OrderId,
-    PositionId,
     OrderRejected,
     OrderRiskRejected,
     OrderSubmitted,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
