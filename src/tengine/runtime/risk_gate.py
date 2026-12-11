@@ -161,6 +161,38 @@ class RiskGate:
 
     # ---- screening ----------------------------------------------------------
 
+    def _position_reservations(
+        self,
+        position_id: PositionId,
+        *,
+        protection_group_id: str | None = None,
+        exclude_order_id: OrderId | None = None,
+    ) -> tuple[Quantity, Quantity]:
+        """Return other reservations and the existing reservation for one protection group.
+
+        Ordinary reduce-only orders add together. The SL and TP legs in one protection
+        group reserve the maximum leg size, not their sum, because they are alternatives
+        for closing the same position quantity.
+        """
+        other = Quantity.zero()
+        same_group = Quantity.zero()
+        group_maxima: dict[str, Quantity] = {}
+        for item in self.engine.working_orders():
+            if item.position_id != position_id or item.order_id == exclude_order_id:
+                continue
+            if protection_group_id is not None and item.protection_group_id == protection_group_id:
+                same_group = max(same_group, item.leaves_quantity)
+            elif item.protection_group_id is not None:
+                group_maxima[item.protection_group_id] = max(
+                    group_maxima.get(item.protection_group_id, Quantity.zero()),
+                    item.leaves_quantity,
+                )
+            else:
+                other = other + item.leaves_quantity
+        for reserved in group_maxima.values():
+            other = other + reserved
+        return other, same_group
+
     def screen_amendment(
         self, event: OrderAmendRequested, current: Order
     ) -> OrderRiskRejected | None:
@@ -201,21 +233,15 @@ class RiskGate:
                     required=Money.zero(),
                     available=Money.zero(),
                 )
-            other_reserved = sum(
-                (
-                    item.leaves_quantity
-                    for item in self.engine.working_orders()
-                    if item.order_id != current.order_id
-                    and item.position_id == current.position_id
-                    and not (
-                        current.protection_group_id is not None
-                        and item.protection_group_id == current.protection_group_id
-                    )
-                ),
-                Quantity.zero(),
-            )
             new_leaves = event.quantity - current.filled_quantity
-            if other_reserved + new_leaves > abs(Quantity(target.quantity.raw)):
+            other_reserved, group_reserved = self._position_reservations(
+                current.position_id,
+                protection_group_id=current.protection_group_id,
+                exclude_order_id=current.order_id,
+            )
+            if other_reserved + max(new_leaves, group_reserved) > abs(
+                Quantity(target.quantity.raw)
+            ):
                 return OrderRiskRejected(
                     ts_ns=event.ts_ns,
                     account_id=event.account_id,
@@ -342,22 +368,14 @@ class RiskGate:
                     ),
                     None,
                 )
-                other_reserved = sum(
-                    (
-                        item.leaves_quantity
-                        for item in self.engine.working_orders()
-                        if item.order_id != order.order_id
-                        and item.position_id == order.position_id
-                        and not (
-                            order.protection_group_id is not None
-                            and item.protection_group_id == order.protection_group_id
-                        )
-                    ),
-                    Quantity.zero(),
+                other_reserved, group_reserved = self._position_reservations(
+                    order.position_id,
+                    protection_group_id=order.protection_group_id,
+                    exclude_order_id=order.order_id,
                 )
-                if target is None or other_reserved + order.leaves_quantity > abs(
-                    Quantity(target.quantity.raw)
-                ):
+                if target is None or other_reserved + max(
+                    order.leaves_quantity, group_reserved
+                ) > abs(Quantity(target.quantity.raw)):
                     rejected.append(
                         OrderTriggerRejectRequested(
                             ts_ns=market_event.ts_ns,
@@ -427,19 +445,13 @@ class RiskGate:
                 (item for item in snapshot.positions if item.position_id == order.position_id),
                 None,
             )
-            reserved = sum(
-                (
-                    item.leaves_quantity
-                    for item in self.engine.working_orders()
-                    if item.position_id == order.position_id
-                    and not (
-                        order.protection_group_id is not None
-                        and item.protection_group_id == order.protection_group_id
-                    )
-                ),
-                Quantity.zero(),
+            reserved, group_reserved = self._position_reservations(
+                order.position_id,
+                protection_group_id=order.protection_group_id,
             )
-            if target is None or order.quantity + reserved > abs(Quantity(target.quantity.raw)):
+            if target is None or reserved + max(order.quantity, group_reserved) > abs(
+                Quantity(target.quantity.raw)
+            ):
                 reason = (
                     "target position is missing or close volume exceeds its unreserved quantity"
                 )
