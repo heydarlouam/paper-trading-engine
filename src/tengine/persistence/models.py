@@ -289,6 +289,7 @@ class CloseRequest(AccountScoped, Base):
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
     instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), nullable=False)
+    position_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), nullable=False)
     created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
