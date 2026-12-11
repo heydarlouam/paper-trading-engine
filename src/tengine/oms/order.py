@@ -25,6 +25,7 @@ from tengine.core.events import (
     AccountId,
     InstrumentId,
     OrderId,
+    PositionId,
     OrderStatus,
     OrderType,
     Side,
@@ -54,6 +55,8 @@ class Order:
 
     limit_price: Price | None = None
     stop_price: Price | None = None
+    position_id: PositionId | None = None
+    """Target position for a reduce-only order; absent for a new independent leg."""
     status: OrderStatus = OrderStatus.NEW
     filled_quantity: Quantity = _NOTHING_FILLED
     triggered: bool = False
