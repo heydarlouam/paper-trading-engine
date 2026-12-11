@@ -20,6 +20,7 @@ from tengine.core.events import (
     OrderCancelRequested,
     OrderFilled,
     OrderId,
+    PositionId,
     OrderStatus,
     OrderSubmitted,
     OrderType,
