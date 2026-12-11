@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from tengine.core.events import AccountId, InstrumentId, OrderFilled, PositionId
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
+from tengine.portfolio.state import Marks, PortfolioState
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,10 +42,79 @@ class HedgePortfolioState:
         self._multipliers = dict(multipliers or {})
         self._positions: dict[PositionId, Position] = {}
 
+    @classmethod
+    def from_legacy(cls, legacy: PortfolioState) -> HedgePortfolioState:
+        """Carry each legacy netted holding forward as one explicitly identified leg."""
+        result = cls(dict(legacy._multipliers))
+        for position in legacy.positions_for_migration():
+            key = PositionId(f"legacy:{position.account_id}:{position.instrument_id}")
+            result._positions[key] = position
+        return result
+
+    def position_for(self, position_id: PositionId) -> Position | None:
+        return self._positions.get(position_id)
+
+    def position(self, account_id: AccountId, instrument_id: InstrumentId) -> Position:
+        """Compatibility net view; new close/risk paths must use position_for()."""
+        legs = [
+            value for value in self._positions.values()
+            if value.account_id == account_id and value.instrument_id == instrument_id
+        ]
+        if not legs:
+            return Position.flat(account_id, instrument_id)
+        quantity = sum((leg.quantity for leg in legs), start=legs[0].quantity.zero())
+        cost_basis = sum((leg.cost_basis for leg in legs), start=legs[0].cost_basis.zero())
+        realized = sum((leg.realized_pnl for leg in legs), start=legs[0].realized_pnl.zero())
+        return Position(
+            account_id=account_id,
+            instrument_id=instrument_id,
+            quantity=quantity,
+            cost_basis=cost_basis,
+            realized_pnl=realized,
+        )
+
+    def positions_for_migration(self) -> tuple[Position, ...]:
+        return tuple(self._positions.values())
+
+    def unmarked(self, account_id: AccountId, marks: Marks) -> tuple[InstrumentId, ...]:
+        return tuple(sorted({
+            leg.position.instrument_id
+            for leg in self.positions(account_id)
+            if leg.position.instrument_id not in marks
+        }))
+
+    def market_value(self, account_id: AccountId, marks: Marks):
+        from tengine.core.fixed import Money
+        return sum(
+            (leg.position.market_value(marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id))
+             for leg in self.positions(account_id) if leg.position.instrument_id in marks),
+            Money.zero(),
+        )
+
+    def unrealized_pnl(self, account_id: AccountId, marks: Marks):
+        from tengine.core.fixed import Money
+        return sum(
+            (leg.position.unrealized_pnl(marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id))
+             for leg in self.positions(account_id) if leg.position.instrument_id in marks),
+            Money.zero(),
+        )
+
+    def realized_pnl(self, account_id: AccountId):
+        from tengine.core.fixed import Money
+        return sum((leg.position.realized_pnl for leg in self.positions(account_id, include_closed=True)), Money.zero())
+
+    def cost_basis(self, account_id: AccountId):
+        from tengine.core.fixed import Money
+        return sum((leg.position.cost_basis for leg in self.positions(account_id)), Money.zero())
+
+    def signed_basis(self, account_id: AccountId):
+        from tengine.core.fixed import Money
+        return sum((leg.position.signed_basis for leg in self.positions(account_id)), Money.zero())
+
     def multiplier(self, instrument_id: InstrumentId) -> int:
         return self._multipliers.get(instrument_id, 1)
 
-    def position(self, position_id: PositionId) -> HedgePosition | None:
+    def hedge_position(self, position_id: PositionId) -> HedgePosition | None:
         value = self._positions.get(position_id)
         return None if value is None else HedgePosition(position_id, value)
 
