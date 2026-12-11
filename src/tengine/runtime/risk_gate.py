@@ -33,7 +33,7 @@ from tengine.core.events import (
     OrderRiskRejected,
     OrderSubmitted,
 )
-from tengine.core.fixed import Money, Price, Rounding
+from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.oms.order import Order
@@ -80,7 +80,7 @@ class RiskGate:
         pending_cash = Money.zero()
         is_margin = self.is_margin(account_id)
         for order in self.engine.working_orders():
-            if order.account_id != account_id:
+            if order.account_id != account_id or order.position_id is not None:
                 continue
             price = self._pending_order_price(order)
             if price is None or not order.leaves_quantity.is_positive:
@@ -168,6 +168,34 @@ class RiskGate:
             else:
                 snapshot = replace(snapshot, pending_cash=snapshot.pending_cash - old_notional)
 
+        if current.position_id is not None:
+            target = next(
+                (item for item in snapshot.positions if item.position_id == current.position_id),
+                None,
+            )
+            if target is None:
+                return OrderRiskRejected(
+                    ts_ns=event.ts_ns, account_id=event.account_id, order_id=event.order_id,
+                    instrument_id=current.instrument_id, side=current.side,
+                    order_type=current.order_type, quantity=event.quantity-current.filled_quantity,
+                    reason="target position no longer exists", required=Money.zero(),
+                    available=Money.zero(),
+                )
+            other_reserved = sum(
+                (item.leaves_quantity for item in self.engine.working_orders()
+                 if item.order_id != current.order_id and item.position_id == current.position_id),
+                Quantity.zero(),
+            )
+            new_leaves = event.quantity - current.filled_quantity
+            if other_reserved + new_leaves > abs(Quantity(target.quantity.raw)):
+                return OrderRiskRejected(
+                    ts_ns=event.ts_ns, account_id=event.account_id, order_id=event.order_id,
+                    instrument_id=current.instrument_id, side=current.side,
+                    order_type=current.order_type, quantity=new_leaves,
+                    reason="amended close volume exceeds the unreserved target position",
+                    required=Money.zero(), available=Money.zero(),
+                )
+
         amended = OrderSubmitted(
             ts_ns=event.ts_ns,
             account_id=event.account_id,
@@ -215,6 +243,28 @@ class RiskGate:
         """Refuse an order, or return None to let it through to the engine."""
         snapshot = self.snapshot(order.account_id, order.ts_ns)
         assessment = assess(snapshot, self.policy)
+
+        if order.position_id is not None:
+            target = next(
+                (item for item in snapshot.positions if item.position_id == order.position_id),
+                None,
+            )
+            reserved = sum(
+                (item.leaves_quantity for item in self.engine.working_orders()
+                 if item.position_id == order.position_id),
+                Quantity.zero(),
+            )
+            if (
+                target is None
+                or order.quantity + reserved > abs(Quantity(target.quantity.raw))
+            ):
+                reason = "target position is missing or close volume exceeds its unreserved quantity"
+                return OrderRiskRejected(
+                    ts_ns=order.ts_ns, account_id=order.account_id, order_id=order.order_id,
+                    instrument_id=order.instrument_id, side=order.side,
+                    order_type=order.order_type, quantity=order.quantity, reason=reason,
+                    required=Money.zero(), available=Money.zero(),
+                )
 
         decision = evaluate(
             order,
