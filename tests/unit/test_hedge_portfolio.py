@@ -1,0 +1,98 @@
+"""Hedge Mode domain invariants before runtime integration."""
+
+from __future__ import annotations
+
+import pytest
+
+from tengine.core.events import Side
+from tengine.core.fixed import Quantity
+from tengine.portfolio.hedge import HedgePortfolioState, PositionId
+from tests.support import AAPL, ALICE, fill
+
+
+def test_same_account_can_hold_independent_long_and_short_legs() -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("long-1", Side.BUY, 10, "100", order_id="open-long"))
+    portfolio.apply(fill("short-1", Side.SELL, 7, "101", order_id="open-short"))
+
+    positions = portfolio.positions(ALICE, AAPL)
+    assert len(positions) == 2
+    assert {position.position.quantity for position in positions} == {
+        Quantity.from_int(10),
+        Quantity.from_int(-7),
+    }
+
+
+def test_separate_opening_orders_create_separate_long_positions() -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("buy-1", Side.BUY, 2, "100", order_id="order-1"))
+    portfolio.apply(fill("buy-2", Side.BUY, 3, "105", order_id="order-2"))
+
+    positions = portfolio.positions(ALICE, AAPL)
+    assert len(positions) == 2
+    assert [item.position.quantity for item in positions] == [
+        Quantity.from_int(2),
+        Quantity.from_int(3),
+    ]
+
+
+def test_partial_fills_from_one_order_accumulate_in_one_position() -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("part-1", Side.BUY, 2, "100", order_id="same-order"))
+    portfolio.apply(fill("part-2", Side.BUY, 3, "110", order_id="same-order"))
+
+    positions = portfolio.positions(ALICE, AAPL)
+    assert len(positions) == 1
+    assert positions[0].position.quantity == Quantity.from_int(5)
+    assert positions[0].position.average_cost() == pytest.approx(106)
+
+
+def test_close_targets_only_the_selected_position() -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("long-open", Side.BUY, 10, "100", order_id="long-order"))
+    portfolio.apply(fill("short-open", Side.SELL, 8, "102", order_id="short-order"))
+
+    long_id = PositionId("long-order")
+    portfolio.apply(
+        fill("long-close", Side.SELL, 4, "110", order_id="close-long"),
+        target_position_id=long_id,
+    )
+
+    assert portfolio.position(long_id).position.quantity == Quantity.from_int(6)
+    assert portfolio.position(PositionId("short-order")).position.quantity == Quantity.from_int(-8)
+
+
+@pytest.mark.parametrize(
+    ("side", "quantity", "message"),
+    [
+        (Side.BUY, 1, "close side"),
+        (Side.SELL, 11, "exceeds"),
+    ],
+)
+def test_invalid_targeted_close_is_rejected(
+    side: Side, quantity: int, message: str
+) -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("open", Side.BUY, 10, "100", order_id="long-order"))
+
+    with pytest.raises(ValueError, match=message):
+        portfolio.apply(
+            fill("close", side, quantity, "105", order_id="close-order"),
+            target_position_id=PositionId("long-order"),
+        )
+
+
+def test_closed_position_is_retained_in_history_but_not_open_list() -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("open", Side.BUY, 10, "100", order_id="long-order"))
+    position_id = PositionId("long-order")
+    portfolio.apply(
+        fill("close", Side.SELL, 10, "105", order_id="close-order"),
+        target_position_id=position_id,
+    )
+
+    assert portfolio.positions(ALICE, AAPL) == ()
+    history = portfolio.positions(ALICE, AAPL, include_closed=True)
+    assert len(history) == 1
+    assert history[0].position.is_flat
+    assert history[0].position.realized_pnl.raw > 0
