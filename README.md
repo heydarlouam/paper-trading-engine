@@ -78,6 +78,21 @@ Lint and type-check exactly as CI does:
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
+## Administrator access
+
+The dashboard has a separate administrator entry at `/?admin=1`. Set
+`TENGINE_ADMIN_REGISTRATION_KEY` in the server environment before creating the first
+administrator. The registration screen requires this server-side secret; it is never
+embedded in the frontend bundle. Administrator sign-in uses `/auth/admin/login` and
+rejects ordinary user accounts. Keep the key private and rotate it after administrator
+onboarding; leaving it unset disables administrator registration.
+
+Example for a local shell (choose your own long random value):
+
+```bash
+export TENGINE_ADMIN_REGISTRATION_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+```
+
 ## Run it
 
 Build the dashboard once, then start one process that serves both it and the API:
