@@ -17,7 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.config import Settings
 from tengine.api.deps import get_current_user, get_gate, get_runner, get_session, get_settings
-from tengine.api.schemas import AdminRegistration, Credentials, RefreshRequest, Registration, TokenOut, UserOut
+from tengine.api.schemas import (
+    AdminRegistration,
+    Credentials,
+    RefreshRequest,
+    Registration,
+    TokenOut,
+    UserOut,
+)
 from tengine.api.security import (
     REFRESH,
     TokenError,
