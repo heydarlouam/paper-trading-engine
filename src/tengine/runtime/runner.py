@@ -278,11 +278,23 @@ class EngineRunner:
                 self.processed += 1
                 return [refusal]
 
+        # A pending order is screened again immediately before the market event
+        # can trigger or fill it. These rejection commands are journalled first so
+        # replay removes the order before applying the same quote/print.
+        preflight_produced: list[Event] = []
+        if self.risk is not None and isinstance(event, MarketQuote | MarketTrade):
+            for rejection in self.risk.screen_pending_triggers(event):
+                self.journal.append(rejection)
+                outcomes = self.engine.apply(rejection)
+                if outcomes:
+                    self.journal.append_all(outcomes)
+                    preflight_produced.extend(outcomes)
+
         # 1. Durability first. Everything after this is reconstructible from the journal.
         self.journal.append(event)
 
         # 2. The synchronous core. No await, no I/O, no clock read.
-        produced = self.engine.apply(event)
+        produced = preflight_produced + self.engine.apply(event)
         if produced:
             self.journal.append_all(produced)
 
