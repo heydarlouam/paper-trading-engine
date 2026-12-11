@@ -443,9 +443,7 @@ class EngineState:
         for order in self.working_orders():
             if order.time_in_force is not TimeInForce.DAY:
                 continue
-            expiry_ns = (
-                order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1
-            ) * _NANOS_PER_UTC_DAY
+            expiry_ns = (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
             if event.ts_ns < expiry_ns:
                 continue
             book = self._books.get(order.instrument_id)
