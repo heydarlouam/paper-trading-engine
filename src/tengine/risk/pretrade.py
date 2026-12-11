@@ -27,7 +27,7 @@ from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.risk.buying_power import BuyingPowerKind, buying_power
 from tengine.risk.monitor import MarginAssessment
 from tengine.risk.policy import MarginState, RiskPolicy
-from tengine.risk.snapshot import AccountSnapshot
+from tengine.risk.snapshot import AccountSnapshot, PositionExposure
 
 __all__ = ["RiskDecision", "evaluate", "liquidation_orders"]
 
