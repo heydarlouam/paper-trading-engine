@@ -53,6 +53,27 @@ def upgrade() -> None:
 
     # The migration's persisted fills are from the legacy netted model. The cutover
     # marker and replay seed exactly one legacy leg per account/instrument.
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("ALTER TABLE hedge_positions ENABLE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE hedge_positions FORCE ROW LEVEL SECURITY")
+        op.execute(
+            """
+            CREATE POLICY tengine_tenant_isolation ON hedge_positions
+            USING (
+                current_setting('tengine.unscoped', true) = '1'
+                OR account_id::text = ANY(
+                    string_to_array(coalesce(current_setting('tengine.account_ids', true), ''), ',')
+                )
+            )
+            WITH CHECK (
+                current_setting('tengine.unscoped', true) = '1'
+                OR account_id::text = ANY(
+                    string_to_array(coalesce(current_setting('tengine.account_ids', true), ''), ',')
+                )
+            )
+            """
+        )
+
     op.execute(
         sa.text(
             "UPDATE fills SET position_id = "
@@ -62,6 +83,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP POLICY tengine_tenant_isolation ON hedge_positions")
+        op.execute("ALTER TABLE hedge_positions NO FORCE ROW LEVEL SECURITY")
+        op.execute("ALTER TABLE hedge_positions DISABLE ROW LEVEL SECURITY")
     op.drop_index("ix_hedge_positions_account_instrument", table_name="hedge_positions")
     op.drop_table("hedge_positions")
     with op.batch_alter_table("fills") as batch:
