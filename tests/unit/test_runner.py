@@ -144,7 +144,9 @@ class TestProcessing:
 
         journal_events = [record.event for record in runner.journal.replay()]
         sweep_index = next(
-            index for index, event in enumerate(journal_events) if isinstance(event, OrderExpirySweep)
+            index
+            for index, event in enumerate(journal_events)
+            if isinstance(event, OrderExpirySweep)
         )
         quote_index = next(
             index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
@@ -213,10 +215,10 @@ class TestProcessing:
                 ts_ns=3,
                 account_id=ALICE,
                 order_id=take_profit_id,
-                instrument_id=__import__("tengine.core.events", fromlist=["InstrumentId"]).InstrumentId("AAPL"),
+                instrument_id=InstrumentId("AAPL"),
                 side=Side.SELL,
                 order_type=OrderType.LIMIT,
-                quantity=10,
+                quantity=Quantity.parse("10"),
                 time_in_force=TimeInForce.GTC,
                 limit_price=Price.parse("110"),
                 position_id=position_id,
