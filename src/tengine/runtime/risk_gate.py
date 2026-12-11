@@ -38,6 +38,7 @@ from tengine.core.events import (
     OrderTriggerRejectRequested,
     OrderType,
     PositionId,
+    TimeInForce,
 )
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
@@ -90,7 +91,7 @@ class RiskGate:
                 continue
             if (
                 order.time_in_force is TimeInForce.DAY
-                and now_ns >= (order.accepted_at_ns // 86_400_000_000_000 + 1) * 86_400_000_000_000
+                and now_ns >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
             ):
                 continue
             price = self._pending_order_price(order)
