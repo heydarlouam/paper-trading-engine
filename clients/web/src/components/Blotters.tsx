@@ -256,7 +256,7 @@ function Orders() {
             <button type="button" className="text-ink-3" onClick={() => setEditing(null)}>✕</button>
           </div>
           <p className="text-[11px] text-ink-3">Filled {fmtQuantity(editing.filled_quantity)} · Current total {fmtQuantity(editing.quantity)} · Remaining {fmtQuantity(editing.leaves_quantity)}. Order ID and filled history remain unchanged.</p>
-          <label className="block text-xs text-ink-3">Total quantity (must be at least filled quantity)
+          <label className="block text-xs text-ink-3">Total quantity (must be at least filled quantity; setting it equal cancels the remainder)
             <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" value={editQuantity} onChange={(e) => setEditQuantity(e.target.value)} required />
           </label>
           {(editing.order_type === "LIMIT" || editing.order_type === "STOP_LIMIT") && (
