@@ -430,9 +430,7 @@ class EngineRunner:
         for position_id, ts_ns in affected_times.items():
             position = self.books.position_by_id(position_id)
             remaining = (
-                abs(position.quantity)
-                if position is not None and not position.is_flat
-                else None
+                abs(position.quantity) if position is not None and not position.is_flat else None
             )
             active = [
                 order
