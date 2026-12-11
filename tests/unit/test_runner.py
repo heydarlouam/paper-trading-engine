@@ -113,9 +113,7 @@ class TestProcessing:
     async def test_trigger_risk_rejection_precedes_the_market_quote(
         self, runner: EngineRunner, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        await runner.submit(
-            submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101")
-        )
+        await runner.submit(submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101"))
         runner.risk = RiskGate(engine=runner.engine, books=runner.books)
 
         def refuse(*args: object, **kwargs: object) -> RiskDecision:
