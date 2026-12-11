@@ -18,7 +18,7 @@ This audit distinguishes backend capability from actual trader-facing UI. A rout
 | Risk and metrics | `/accounts/{id}/risk`, `/metrics` | Added in User Center | Risk state, buying power, maintenance, stale marks and performance statistics are displayed separately from the ledger. |
 | Orders | Place, list, get, cancel and event-sourced amend APIs exist | List, edit and cancel are present | Amendments preserve identity/fills, enforce stale-snapshot checks and re-run risk. |
 | Order edit | `PATCH /orders/{id}` plus `OrderAmendRequested` / `OrderAmended` / `OrderAmendRejected` | Added for all four order types | Only working orders; terminal immutable; filled quantity cannot be reduced; instrument lot and risk checks apply. Dedicated retry-idempotency and broader race tests remain release checks. |
-| Position close | Symbol-addressed close endpoint exists | Close button exists | Must be migrated to position-id addressing as Hedge Mode becomes live; current UI is not yet Hedge-safe. |
+| Position close | `POST /positions/{position_id}/close` with a single-position symbol compatibility fallback | Added | UI passes the stable position ID; ambiguous symbol closes are refused. Pending close volume is reserved per position. |
 | Fills/history | `GET /orders/fills` exists | Fills tab exists | Keep append-only; do not edit/delete fills. |
 
 ## Important documentation correction
@@ -49,7 +49,7 @@ The older `docs/user-api-coverage.md` statement that the API has no trader-facin
 
 ## Hedge Mode dependency
 
-The current runtime and trader panel still use the legacy netted position projection and symbol-addressed close. The isolated HedgePortfolioState is not yet integrated with Bookkeeper, persistence, risk/liquidation, API, or UI. Do not advertise Hedge Mode as active or release the branch until these paths use stable `position_id` and the acceptance suite passes.
+Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, independent SQL position projections, gross per-leg risk/liquidation, position-addressed close API, and trader position UI now use stable `position_id`. Legacy open positions are carried forward as one synthetic leg per account/instrument; legacy working orders are cancelled at cutover because they lack explicit reduce-only targets. Do not release until backend integration/property tests and CI pass.
 
 ## Release gate
 
