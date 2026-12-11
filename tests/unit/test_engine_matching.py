@@ -30,9 +30,7 @@ from tests.support import AAPL, ALICE, BOB, MSFT, quote, submit, trade
 @pytest.fixture
 def engine() -> EngineState:
     """Slippage off, so a price in an assertion below came from a maker, not a model."""
-    return EngineState(
-        QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher()
-    )
+    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
 
 
 def kinds(events: list[Event]) -> list[str]:
@@ -220,9 +218,7 @@ class TestSelectingTheModel:
     def test_crossing_can_be_switched_off(self) -> None:
         """Phase 1's behaviour stays selectable, which is what lets a golden-fixture
         diff be attributed to one of the two liquidity sources."""
-        engine = EngineState(
-            QuoteDrivenFillModel(slippage=NoSlippage()), matcher=NoCrossing()
-        )
+        engine = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=NoCrossing())
         engine.apply(rest("ask", Side.SELL, "100", 50, ts=1, account=BOB))
         produced = engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
         assert kinds(produced) == ["OrderAccepted"]
