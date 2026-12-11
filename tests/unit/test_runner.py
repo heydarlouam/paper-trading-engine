@@ -243,8 +243,12 @@ class TestProcessing:
     ) -> None:
         await runner.submit(HedgeModeActivated(ts_ns=0))
         await runner.submit(deposit("100000"))
-        await runner.submit(submit(1, "first-position", OrderType.MARKET, side=Side.BUY, quantity=10))
-        await runner.submit(submit(2, "second-position", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(
+            submit(1, "first-position", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
+        await runner.submit(
+            submit(2, "second-position", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
         await runner.submit(quote(3, "99", "100"))
 
         runner.risk = RiskGate(engine=runner.engine, books=runner.books)
