@@ -69,6 +69,7 @@ __all__ = [
     "OrderStatus",
     "OrderSubmitted",
     "OrderTriggered",
+    "OrderTriggerRejectRequested",
     "OrderType",
     "PositionId",
     "SettlementAction",
@@ -391,6 +392,18 @@ class OrderExpirySweep(Event):
     """Journalled timer command to expire DAY orders at UTC midnight."""
 
     EVENT_TYPE: ClassVar[str] = "order.expiry_sweep"
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderTriggerRejectRequested(Event):
+    """Reject a working pending order that fails risk revalidation at its trigger."""
+
+    EVENT_TYPE: ClassVar[str] = "order.trigger_reject_requested"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
 
 
 @register_event
