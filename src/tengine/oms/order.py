@@ -125,8 +125,9 @@ class Order:
         limit_price: Price | None,
         stop_price: Price | None,
         time_in_force: TimeInForce,
+        arrival: int | None = None,
     ) -> Order:
-        """Replace mutable terms while preserving identity, fills and arrival."""
+        """Replace mutable terms while preserving identity and filled history."""
         if not quantity.is_positive:
             raise ValueError("amended quantity must be positive")
         if quantity < self.filled_quantity:
@@ -149,6 +150,7 @@ class Order:
             limit_price=limit_price,
             stop_price=stop_price,
             time_in_force=time_in_force,
+            arrival=self.arrival if arrival is None else arrival,
         )
 
     def with_fill(self, quantity: Quantity) -> Order:
