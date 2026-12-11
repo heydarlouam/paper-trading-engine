@@ -380,7 +380,6 @@ class TestTriggerRiskRejection:
         assert engine.order(OrderId("risk-stop")) is None
         assert engine.apply(quote(3, "101", "102")) == []
 
-
     def test_partial_order_trigger_rejection_cancels_only_the_residual(
         self, engine: EngineState
     ) -> None:
@@ -466,7 +465,9 @@ class TestTimeInForce:
             engine.apply(quote(ts, "99", "101"))
         assert engine.order(OrderId("o1")) is not None
 
-    def test_day_order_expires_at_first_utc_midnight_after_acceptance(self, engine: EngineState) -> None:
+    def test_day_order_expires_at_first_utc_midnight_after_acceptance(
+        self, engine: EngineState
+    ) -> None:
         day_ns = 86_400_000_000_000
         accepted_at = 10 * day_ns + 23 * 60 * 60 * 1_000_000_000
         engine.apply(
@@ -505,7 +506,9 @@ class TestTimeInForce:
         assert engine.apply(OrderExpirySweep(ts_ns=3 * day_ns)) == []
         assert engine.order(OrderId("gtc-survives")) is not None
 
-    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(self, engine: EngineState) -> None:
+    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(
+        self, engine: EngineState
+    ) -> None:
         day_ns = 86_400_000_000_000
         accepted_at = day_ns + 3_600_000_000_000
         engine.apply(
