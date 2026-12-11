@@ -44,6 +44,8 @@ from tengine.core.events import (
     FundsWithdrawn,
     MarketQuote,
     MarketTrade,
+    OrderAmendRejected,
+    OrderAmendRequested,
     OrderFilled,
     OrderSubmitted,
 )
@@ -247,6 +249,22 @@ class EngineRunner:
                     raise ValueError("withdrawal would consume cash reserved for pending orders")
         if isinstance(event, FundsDeposited):
             self.books.validate_deposit(event)
+
+        if isinstance(event, OrderAmendRequested) and self.risk is not None:
+            current = self.engine.order(event.order_id)
+            if current is not None:
+                refusal = self.risk.screen_amendment(event, current)
+                if refusal is not None:
+                    rejected = OrderAmendRejected(
+                        ts_ns=event.ts_ns,
+                        account_id=event.account_id,
+                        order_id=event.order_id,
+                        reason=refusal.reason,
+                    )
+                    self.journal.append(rejected)
+                    await self.bus.publish(rejected)
+                    self.processed += 1
+                    return [rejected]
 
         # 0. Pre-trade risk, *before* anything is journalled. A refused order is
         #    recorded as a single self-contained OrderRiskRejected and the submission is
