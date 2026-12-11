@@ -56,6 +56,9 @@ class Order:
     accepted_at_ns: int = 0
     """UTC epoch nanoseconds when accepted; anchors deterministic DAY expiry."""
 
+    protection_group_id: str | None = None
+    """Shared identity for the SL/TP pair protecting this position."""
+
     limit_price: Price | None = None
     stop_price: Price | None = None
     position_id: PositionId | None = None
