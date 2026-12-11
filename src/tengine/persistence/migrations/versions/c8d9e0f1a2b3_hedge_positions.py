@@ -27,6 +27,9 @@ def upgrade() -> None:
     with op.batch_alter_table("fills") as batch:
         batch.add_column(sa.Column("position_id", sa.String(length=160), nullable=True))
 
+    with op.batch_alter_table("close_requests") as batch:
+        batch.add_column(sa.Column("position_id", sa.String(length=160), nullable=True))
+
     op.create_table(
         "hedge_positions",
         sa.Column("position_id", sa.String(length=160), nullable=False),
@@ -62,6 +65,8 @@ def downgrade() -> None:
     op.drop_index("ix_hedge_positions_account_instrument", table_name="hedge_positions")
     op.drop_table("hedge_positions")
     with op.batch_alter_table("fills") as batch:
+        batch.drop_column("position_id")
+    with op.batch_alter_table("close_requests") as batch:
         batch.drop_column("position_id")
     with op.batch_alter_table("orders") as batch:
         batch.drop_column("position_id")
