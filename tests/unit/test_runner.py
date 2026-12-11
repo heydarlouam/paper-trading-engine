@@ -229,12 +229,12 @@ class TestProcessing:
         produced = await runner.submit(quote(4, "89", "90", bid_size=5))
         trigger = next(event for event in produced if isinstance(event, OrderTriggered))
         fill = next(event for event in produced if isinstance(event, OrderFilled))
-        assert trigger.protection_group_id == group_id
+        assert trigger.order_id == stop_id
         assert fill.position_id == position_id
         assert str(fill.quantity) == "5"
         assert fill.price <= Price.parse("90")
         assert runner.engine.order(stop_id) is not None
-        assert runner.engine.order(stop_id).leaves_quantity == 5
+        assert runner.engine.order(stop_id).leaves_quantity == Quantity.parse("5")
         assert runner.engine.order(take_profit_id) is None
         assert str(runner.books.position_by_id(position_id).quantity) == "5"
 

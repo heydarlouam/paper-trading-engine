@@ -64,9 +64,9 @@ def stop_orders() -> list[Event]:
         submit(1_100, "buy-stop", OrderType.STOP, side=Side.BUY, stop="102.00", quantity=100),
         # Neither stop is reached.
         quote(2_000, "99.50", "100.50", bid_size=500, ask_size=500),
-        # A print below the sell stop triggers it, but a print cannot fill a market order.
+        # A print below the stop is not a Bid/Ask trigger; the next quote triggers at Bid.
         trade(3_000, "97.90", 500),
-        # The next quote fills it at the bid.
+        # The next quote triggers and fills it at the executable bid.
         quote(4_000, "97.80", "97.90", bid_size=500, ask_size=500),
         # A gap straight through the buy stop: it triggers and fills far above its stop.
         quote(5_000, "108.00", "108.10", bid_size=500, ask_size=500),

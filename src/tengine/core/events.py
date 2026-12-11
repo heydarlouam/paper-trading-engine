@@ -438,12 +438,6 @@ class OrderTriggered(Event):
     trigger_price: Price
     """The market price that crossed the stop, not the stop price itself."""
 
-    position_id: PositionId | None = None
-    """Position addressed by this protective stop, when applicable."""
-
-    protection_group_id: str | None = None
-    """If this is an SL leg, identifies the TP sibling that must be retired."""
-
 
 # --------------------------------------------------------------------------------------
 # The tape

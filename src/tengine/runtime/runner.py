@@ -49,9 +49,11 @@ from tengine.core.events import (
     OrderCancelRequested,
     OrderExpirySweep,
     OrderFilled,
+    OrderId,
     OrderSubmitted,
     OrderTriggered,
     OrderType,
+    PositionId,
     TimeInForce,
 )
 from tengine.core.journal import EventJournal
@@ -346,6 +348,12 @@ class EngineRunner:
                     self.journal.append_all(outcomes)
                     preflight_produced.extend(outcomes)
 
+        protection_metadata = {
+            order.order_id: (order.position_id, order.protection_group_id)
+            for order in self.engine.working_orders()
+            if order.position_id is not None and order.protection_group_id is not None
+        }
+
         # 1. Durability first. Everything after this is reconstructible from the journal.
         self.journal.append(event)
 
@@ -361,7 +369,7 @@ class EngineRunner:
 
         # A partial close changes the remaining size of every protection on that
         # exact hedge leg. Reconcile the sibling before another market event can run.
-        for followup in self._position_protection_followups(produced):
+        for followup in self._position_protection_followups(produced, protection_metadata):
             command: Event = followup
             if isinstance(command, OrderAmendRequested) and self.risk is not None:
                 current = self.engine.order(command.order_id)
@@ -443,15 +451,24 @@ class EngineRunner:
         for outcome in produced:
             await self.bus.publish(outcome)
 
-    def _position_protection_followups(self, produced: Sequence[Event]) -> list[Event]:
+    def _position_protection_followups(
+        self,
+        produced: Sequence[Event],
+        protection_metadata: dict[OrderId, tuple[PositionId, str]],
+    ) -> list[Event]:
         """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
-        triggered_groups = {
-            event.protection_group_id: (event.order_id, event.ts_ns)
-            for event in produced
-            if isinstance(event, OrderTriggered) and event.protection_group_id is not None
-        }
+        triggered_groups: dict[str, tuple[OrderId, int, PositionId]] = {}
+        for event in produced:
+            if not isinstance(event, OrderTriggered):
+                continue
+            metadata = protection_metadata.get(event.order_id)
+            if metadata is None:
+                continue
+            position_id, group_id = metadata
+            triggered_groups[group_id] = (event.order_id, event.ts_ns, position_id)
+
         followups: list[Event] = []
-        for group_id, (triggered_order_id, ts_ns) in triggered_groups.items():
+        for group_id, (triggered_order_id, ts_ns, _) in triggered_groups.items():
             for order in self.engine.working_orders():
                 if order.protection_group_id == group_id and order.order_id != triggered_order_id:
                     followups.append(
@@ -465,8 +482,11 @@ class EngineRunner:
         affected_times = {
             event.position_id: event.ts_ns
             for event in produced
-            if isinstance(event, (OrderFilled, OrderTriggered)) and event.position_id is not None
+            if isinstance(event, OrderFilled) and event.position_id is not None
         }
+        for _, ts_ns, position_id in triggered_groups.values():
+            affected_times[position_id] = ts_ns
+
         for position_id, ts_ns in affected_times.items():
             position = self.books.position_by_id(position_id)
             remaining = (
@@ -478,8 +498,10 @@ class EngineRunner:
                 if order.position_id == position_id and order.protection_group_id is not None
             ]
             for order in active:
-                group_id = order.protection_group_id
-                triggered = triggered_groups.get(group_id) if group_id is not None else None
+                order_group_id = order.protection_group_id
+                triggered = (
+                    triggered_groups.get(order_group_id) if order_group_id is not None else None
+                )
                 if triggered is not None and order.order_id != triggered[0]:
                     continue
                 if remaining is None:

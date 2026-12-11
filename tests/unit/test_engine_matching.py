@@ -161,7 +161,7 @@ class TestCrossingAfterATrigger:
                 account=ALICE,
             )
         )
-        produced = engine.apply(trade(3, "102.50", 10))
+        produced = engine.apply(quote(3, "102.40", "102.50", bid_size=0, ask_size=0))
 
         assert "OrderTriggered" in kinds(produced)
         assert only(produced, TradeExecuted).price == Price.parse("103")
