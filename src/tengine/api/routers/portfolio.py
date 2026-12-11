@@ -172,7 +172,8 @@ async def close_position(
         if instrument_by_symbol is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown position")
         matches = [
-            item for item in books.hedge_positions(account)
+            item
+            for item in books.hedge_positions(account)
             if item.position.instrument_id == InstrumentId(instrument_by_symbol.id)
         ]
         if not matches:
@@ -191,14 +192,25 @@ async def close_position(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown open position")
     instrument = await session.get(models.Instrument, str(target.instrument_id))
     if instrument is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="position instrument is unavailable")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="position instrument is unavailable"
+        )
 
     fingerprint = _close_fingerprint(account=account, position_id=target_id, body=body)
     if idempotency_key is None:
         return await _execute_close(
-            session=session, tenant=tenant, runner=runner, books=books, engine=engine,
-            account=account, position_id=target_id, instrument=instrument, body=body,
-            fingerprint=fingerprint, requests=None, idempotency_key=None,
+            session=session,
+            tenant=tenant,
+            runner=runner,
+            books=books,
+            engine=engine,
+            account=account,
+            position_id=target_id,
+            instrument=instrument,
+            body=body,
+            fingerprint=fingerprint,
+            requests=None,
+            idempotency_key=None,
         )
 
     requests = CloseRequestRepository(session, tenant)
@@ -207,9 +219,18 @@ async def close_position(
         if recorded is not None:
             return await _replay_close(session, tenant, recorded, fingerprint)
         return await _execute_close(
-            session=session, tenant=tenant, runner=runner, books=books, engine=engine,
-            account=account, position_id=target_id, instrument=instrument, body=body,
-            fingerprint=fingerprint, requests=requests, idempotency_key=idempotency_key,
+            session=session,
+            tenant=tenant,
+            runner=runner,
+            books=books,
+            engine=engine,
+            account=account,
+            position_id=target_id,
+            instrument=instrument,
+            body=body,
+            fingerprint=fingerprint,
+            requests=requests,
+            idempotency_key=idempotency_key,
         )
 
 
@@ -230,7 +251,9 @@ async def _execute_close(
 ) -> OrderOut:
     held_position = books.position_by_id(position_id)
     if held_position is None or held_position.account_id != account or held_position.is_flat:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="position is no longer open")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="position is no longer open"
+        )
     instrument_id = InstrumentId(instrument.id)
     held = held_position.quantity
     requested = body.parsed_quantity()
@@ -243,15 +266,25 @@ async def _execute_close(
     quantity = open_quantity if requested is None else requested
     side = Side.SELL if held.is_positive else Side.BUY
     refusal = close_refusal(
-        position=held, working=engine.working_orders(), account=account,
-        instrument_id=instrument_id, side=side, quantity=quantity, position_id=position_id,
+        position=held,
+        working=engine.working_orders(),
+        account=account,
+        instrument_id=instrument_id,
+        side=side,
+        quantity=quantity,
+        position_id=position_id,
     )
     if refusal is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     validate_lot_size(quantity, instrument.contract_specs)
     order_id = OrderId(
-        uuid.uuid4().hex if idempotency_key is None
-        else str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:close:{account}:{position_id}:{idempotency_key}"))
+        uuid.uuid4().hex
+        if idempotency_key is None
+        else str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL, f"tengine:close:{account}:{position_id}:{idempotency_key}"
+            )
+        )
     )
 
     def precondition() -> str | None:
@@ -259,33 +292,52 @@ async def _execute_close(
         if current is None or current.account_id != account:
             return "target position no longer exists"
         return close_refusal(
-            position=current.quantity, working=engine.working_orders(), account=account,
-            instrument_id=instrument_id, side=side, quantity=quantity, position_id=position_id,
+            position=current.quantity,
+            working=engine.working_orders(),
+            account=account,
+            instrument_id=instrument_id,
+            side=side,
+            quantity=quantity,
+            position_id=position_id,
         )
 
     try:
         produced = await runner.submit_checked(
             OrderSubmitted(
-                ts_ns=_clock.now_ns(), account_id=account, order_id=order_id,
-                instrument_id=instrument_id, side=side, order_type=OrderType.MARKET,
-                quantity=quantity, time_in_force=TimeInForce.DAY, position_id=position_id,
+                ts_ns=_clock.now_ns(),
+                account_id=account,
+                order_id=order_id,
+                instrument_id=instrument_id,
+                side=side,
+                order_type=OrderType.MARKET,
+                quantity=quantity,
+                time_in_force=TimeInForce.DAY,
+                position_id=position_id,
             ),
             precondition,
         )
     except SubmissionRefused as refusal_error:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_error.reason) from refusal_error
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=refusal_error.reason
+        ) from refusal_error
 
     for event in produced:
         if isinstance(event, OrderRejected | OrderRiskRejected):
             raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
     stored = await OrderRepository(session, tenant).by_id(str(order_id))
     if stored is None:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
+        )
 
     if requests is not None and idempotency_key is not None:
         requests.add(
-            account_id=account, key=idempotency_key, instrument_id=instrument.id,
-            position_id=str(position_id), fingerprint=fingerprint, order_id=str(order_id),
+            account_id=account,
+            key=idempotency_key,
+            instrument_id=instrument.id,
+            position_id=str(position_id),
+            fingerprint=fingerprint,
+            order_id=str(order_id),
             ts_ns=stored.created_at_ns,
         )
         try:
@@ -295,10 +347,13 @@ async def _execute_close(
     return order_out(stored)
 
 
-def _close_fingerprint(*, account: AccountId, position_id: PositionId, body: ClosePositionIn) -> str:
+def _close_fingerprint(
+    *, account: AccountId, position_id: PositionId, body: ClosePositionIn
+) -> str:
     canonical = json.dumps(
         {"account_id": str(account), "position_id": str(position_id), "quantity": body.quantity},
-        sort_keys=True, separators=(",", ":"),
+        sort_keys=True,
+        separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -383,5 +438,7 @@ def _current_marks(
     for hedge_position in books.hedge_positions(account):
         quote = engine.last_quote(hedge_position.position.instrument_id)
         if quote is not None:
-            marks[hedge_position.position.instrument_id] = Price((quote.bid.raw + quote.ask.raw) // 2)
+            marks[hedge_position.position.instrument_id] = Price(
+                (quote.bid.raw + quote.ask.raw) // 2
+            )
     return marks
