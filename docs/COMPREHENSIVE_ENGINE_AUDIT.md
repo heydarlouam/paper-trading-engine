@@ -69,8 +69,10 @@ Run on the final tree of this phase. Each row is a real run; every one exited 0.
 | format | `ruff format --check src tests` | clean |
 | types | `mypy src` | clean, 102 files |
 
-The 3 skips are the PostgreSQL-only cases in `tests/integration/test_postgres_rls.py`:
-there is no server in this environment, so they stay `NOT VERIFIED` (F-17).
+The 3 skips in this historical local run were PostgreSQL-only cases in
+`tests/integration/test_postgres_rls.py`. They were subsequently exercised against the
+PostgreSQL service in GitHub Actions (follow-up verification above); production
+multi-process deployment remains unverified (F-17).
 
 The baseline these numbers replace, kept so the size of the change is visible:
 
@@ -195,6 +197,7 @@ run in production. Those three are not the same claim, so they are separate colu
 | Pending orders (limit/stop) | yes | yes | yes | unit and golden |
 | SL / TP | no | no | no | F-07; needs a new order event, not a schema change to `OrderSubmitted` |
 | Partial fills | yes | yes | yes | - |
+| Hedge Mode independent positions | yes | yes | yes | two longs and two shorts on one symbol; targeted partial close by `position_id` |
 | Close and partial close | yes | yes | yes | `test_position_close.py` (22), `test_close_concurrency.py` (13) |
 | Concurrent close, close vs. fill | yes | yes | no | atomic inside the single writer; two API processes on one PostgreSQL database are not covered (F-17) |
 | Close idempotency (key + payload) | yes | yes | no | durable record in `close_requests`; replay for the same payload, 409 for a different one |
