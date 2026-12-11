@@ -252,7 +252,7 @@ class TestTheBooksSurviveCrossing:
         two accounts of the same ledger, which is the one failure a double-entry system
         exists to make impossible.
         """
-        engine = EngineState(matcher=PriceTimeMatcher())
+        engine = EngineState(fee_model=ZeroFees(), matcher=PriceTimeMatcher())
         books = Bookkeeper()
         for account in ACCOUNTS:
             books.apply(
