@@ -454,7 +454,7 @@ class EngineRunner:
     def _position_protection_followups(
         self,
         produced: Sequence[Event],
-        protection_metadata: dict[OrderId, tuple[PositionId | None, str]],
+        protection_metadata: dict[OrderId, tuple[PositionId, str]],
     ) -> list[Event]:
         """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
         triggered_groups: dict[str, tuple[OrderId, int, PositionId]] = {}
@@ -465,8 +465,7 @@ class EngineRunner:
             if metadata is None:
                 continue
             position_id, group_id = metadata
-            if position_id is not None:
-                triggered_groups[group_id] = (event.order_id, event.ts_ns, position_id)
+            triggered_groups[group_id] = (event.order_id, event.ts_ns, position_id)
 
         followups: list[Event] = []
         for group_id, (triggered_order_id, ts_ns, _) in triggered_groups.items():
