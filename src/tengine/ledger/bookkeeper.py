@@ -51,7 +51,7 @@ __all__ = ["Bookkeeper"]
 class Bookkeeper:
     """Keeps the ledger and the portfolio in step with the engine's fills."""
 
-    __slots__ = ("ledger", "portfolio", "hedge_portfolio")
+    __slots__ = ("hedge_portfolio", "ledger", "portfolio")
 
     def __init__(self, multipliers: Mapping[InstrumentId, int] | None = None) -> None:
         self.ledger = LedgerState()
