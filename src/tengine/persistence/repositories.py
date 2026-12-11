@@ -317,7 +317,8 @@ class AdminRepository:
             .outerjoin(Account, Account.user_id == User.id)
             .order_by(User.created_at_ns.desc(), Account.created_at_ns.asc())
         )
-        return (await self._session.execute(statement)).all()
+        rows = (await self._session.execute(statement)).all()
+        return [(row[0], row[1]) for row in rows]
 
     async def adjustments(self, account_id: str, *, limit: int = 100) -> Sequence[AdminAdjustment]:
         statement = (
