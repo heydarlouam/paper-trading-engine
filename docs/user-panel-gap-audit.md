@@ -49,7 +49,7 @@ The older `docs/user-api-coverage.md` statement that the API has no trader-facin
 
 ## Hedge Mode dependency
 
-Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, independent SQL position projections, gross per-leg risk/liquidation, position-addressed close API, and trader position UI now use stable `position_id`. Legacy open positions are carried forward as one synthetic leg per account/instrument; legacy working orders are cancelled at cutover because they lack explicit reduce-only targets. Do not release until backend integration/property tests and CI pass.
+Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, independent SQL position projections, gross per-leg risk/liquidation, position-addressed close API, and trader position UI now use stable `position_id`. Legacy open positions are carried forward as one synthetic leg per account/instrument; legacy working orders are cancelled at cutover because they lack explicit reduce-only targets. Backend integration, migration, tenancy, margin-call, and property tests pass in CI; web typecheck and build pass. Keep the PR unmerged pending final product review.
 
 ## Release gate
 
