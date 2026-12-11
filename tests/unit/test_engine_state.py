@@ -464,6 +464,40 @@ class TestTimeInForce:
         assert engine.order(OrderId("gtc-survives")) is not None
 
 
+    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(
+        self, engine: EngineState
+    ) -> None:
+        day_ns = 86_400_000_000_000
+        accepted_at = day_ns + 3_600_000_000_000
+        engine.apply(
+            submit(accepted_at, "amended-to-day", OrderType.LIMIT, limit="50", tif=TimeInForce.GTC)
+        )
+        current = engine.order(OrderId("amended-to-day"))
+        assert current is not None
+        amended_at = 2 * day_ns + 23 * 60 * 60 * 1_000_000_000
+        amended = engine.apply(
+            OrderAmendRequested(
+                ts_ns=amended_at,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=current.quantity,
+                limit_price=current.limit_price,
+                stop_price=current.stop_price,
+                time_in_force=TimeInForce.DAY,
+            )
+        )
+        assert len(amended) == 1
+        assert engine.apply(OrderExpirySweep(ts_ns=3 * day_ns - 1)) == []
+        expired = engine.apply(OrderExpirySweep(ts_ns=3 * day_ns))
+        assert len(expired) == 1
+        assert isinstance(expired[0], OrderExpired)
+
+
 class TestReplayContract:
     """``apply`` must ignore its own output, so a whole journal replays safely."""
 
