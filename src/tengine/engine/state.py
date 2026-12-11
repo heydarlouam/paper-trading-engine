@@ -148,6 +148,7 @@ class EngineState:
         "_fill_seq",
         "_last_quote",
         "_last_trade",
+        "_last_trade_size",
         "_last_trade_ts",
         "_seen",
         "_trade_seq",
@@ -170,6 +171,7 @@ class EngineState:
         self._books: dict[InstrumentId, OrderBook] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}
         self._last_trade: dict[InstrumentId, Price] = {}
+        self._last_trade_size: dict[InstrumentId, Quantity] = {}
         self._last_trade_ts: dict[InstrumentId, int] = {}
         self._seen: dict[OrderId, InstrumentId] = {}
         self._arrival_seq = 0
@@ -486,12 +488,18 @@ class EngineState:
         else:
             previous_ts = self._last_trade_ts.get(event.instrument_id)
             previous_price = self._last_trade.get(event.instrument_id)
+            previous_size = self._last_trade_size.get(event.instrument_id)
             if previous_ts is not None and (
                 event.ts_ns < previous_ts
-                or (event.ts_ns == previous_ts and event.price == previous_price)
+                or (
+                    event.ts_ns == previous_ts
+                    and event.price == previous_price
+                    and event.size == previous_size
+                )
             ):
                 return []
             self._last_trade[event.instrument_id] = event.price
+            self._last_trade_size[event.instrument_id] = event.size
             self._last_trade_ts[event.instrument_id] = event.ts_ns
 
         book = self._books.get(event.instrument_id)
@@ -760,6 +768,10 @@ class EngineState:
                 [str(instrument_id), str(self._last_trade_ts[instrument_id])]
                 for instrument_id in sorted(self._last_trade_ts)
             ],
+            "print_sizes": [
+                [str(instrument_id), str(self._last_trade_size[instrument_id])]
+                for instrument_id in sorted(self._last_trade_size)
+            ],
             "seen": [[str(order_id), str(self._seen[order_id])] for order_id in sorted(self._seen)],
         }
 
@@ -768,6 +780,7 @@ class EngineState:
         self._books = {}
         self._last_quote = {}
         self._last_trade = {}
+        self._last_trade_size = {}
         self._last_trade_ts = {}
         self._seen = {}
         self._arrival_seq = _require_int(snapshot, "arrival_seq")
@@ -787,6 +800,9 @@ class EngineState:
 
         for instrument, timestamp in _optional_pairs(snapshot, "print_timestamps"):
             self._last_trade_ts[InstrumentId(instrument)] = int(timestamp)
+
+        for instrument, size in _optional_pairs(snapshot, "print_sizes"):
+            self._last_trade_size[InstrumentId(instrument)] = Quantity.parse(size)
 
         for order_id, instrument_id in _require_pairs(snapshot, "seen"):
             self._seen[OrderId(order_id)] = InstrumentId(instrument_id)
