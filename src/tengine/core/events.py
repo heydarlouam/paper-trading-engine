@@ -438,6 +438,7 @@ class OrderTriggered(Event):
     trigger_price: Price
     """The market price that crossed the stop, not the stop price itself."""
 
+
 # --------------------------------------------------------------------------------------
 # The tape
 # --------------------------------------------------------------------------------------
