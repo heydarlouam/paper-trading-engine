@@ -9,6 +9,7 @@ import pytest
 from tengine.core.events import (
     HedgeModeActivated,
     OrderExpirySweep,
+    OrderId,
     OrderRiskRejected,
     OrderTriggerRejectRequested,
     OrderType,
