@@ -6,7 +6,7 @@ import pytest
 
 from tengine.core.events import Side
 from tengine.core.fixed import Money, Price, Quantity
-from tengine.engine.fees import BasisPointFees, FeeModel, PerUnitFees, ZeroFees
+from tengine.engine.fees import BasisPointFees, FeeModel, PerLotFees, PerUnitFees, ZeroFees
 
 
 def charge(model: FeeModel, quantity: int = 100, price: str = "50", multiplier: int = 1) -> Money:
@@ -22,12 +22,18 @@ class TestZeroFees:
     def test_costs_nothing(self) -> None:
         assert charge(ZeroFees()).is_zero
 
-    def test_is_the_engine_default(self) -> None:
-        """Commission-free equities is what retail brokers actually offer, so zero is
-        the realistic default rather than a convenient one."""
+    def test_platform_per_lot_fee_is_the_engine_default(self) -> None:
+        """The platform contract charges USD 40 per standard lot on each fill side."""
         from tengine.engine.state import EngineState
 
-        assert isinstance(EngineState().fee_model, ZeroFees)
+        fees = EngineState().fee_model
+        assert isinstance(fees, PerLotFees)
+        assert fees.per_lot == Money.parse("40")
+        assert fees.compute(
+            side=Side.BUY,
+            price=Price.parse("100"),
+            quantity=Quantity.parse("0.25"),
+        ) == Money.parse("10")
 
 
 class TestPerUnitFees:
