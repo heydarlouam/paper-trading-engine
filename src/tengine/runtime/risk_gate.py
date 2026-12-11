@@ -23,11 +23,12 @@ reason, and the buying power at the moment it was refused.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from tengine.core.events import (
     AccountId,
     MarginStatusChanged,
+    OrderAmendRequested,
     OrderFilled,
     OrderRiskRejected,
     OrderSubmitted,
@@ -148,6 +149,69 @@ class RiskGate:
         )
 
     # ---- screening ----------------------------------------------------------
+
+    def screen_amendment(
+        self, event: OrderAmendRequested, current: Order
+    ) -> OrderRiskRejected | None:
+        """Re-screen the amended remaining quantity after releasing its old reserve."""
+        snapshot = self.snapshot(event.account_id, event.ts_ns)
+        old_price = self._pending_order_price(current)
+        if old_price is not None and current.leaves_quantity.is_positive:
+            old_notional = old_price.notional(
+                current.leaves_quantity,
+                Rounding.UP,
+                self.books.portfolio.multiplier(current.instrument_id),
+            )
+            if snapshot.is_margin_account:
+                old_reserve = initial_requirement(old_notional, self.policy)
+                snapshot = replace(
+                    snapshot, pending_margin=snapshot.pending_margin - old_reserve
+                )
+            else:
+                snapshot = replace(snapshot, pending_cash=snapshot.pending_cash - old_notional)
+
+        amended = OrderSubmitted(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            instrument_id=current.instrument_id,
+            side=current.side,
+            order_type=current.order_type,
+            quantity=event.quantity - current.filled_quantity,
+            time_in_force=event.time_in_force,
+            limit_price=event.limit_price,
+            stop_price=event.stop_price,
+            position_id=current.position_id,
+        )
+        if not amended.quantity.is_positive:
+            return None
+        assessment = assess(snapshot, self.policy)
+        decision = evaluate(
+            amended,
+            snapshot,
+            self.policy,
+            assessment,
+            reference_price=(
+                amended.limit_price
+                or amended.stop_price
+                or mark_of(self.engine, amended.instrument_id)
+            ),
+            multiplier=self.books.portfolio.multiplier(amended.instrument_id),
+        )
+        if decision.allowed:
+            return None
+        return OrderRiskRejected(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            instrument_id=current.instrument_id,
+            side=current.side,
+            order_type=current.order_type,
+            quantity=amended.quantity,
+            reason=decision.reason,
+            required=decision.required,
+            available=decision.available,
+        )
 
     def screen(self, order: OrderSubmitted) -> OrderRiskRejected | None:
         """Refuse an order, or return None to let it through to the engine."""
