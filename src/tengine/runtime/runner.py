@@ -49,6 +49,7 @@ from tengine.core.events import (
     OrderCancelRequested,
     OrderFilled,
     OrderSubmitted,
+    OrderTriggered,
 )
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
@@ -382,14 +383,30 @@ class EngineRunner:
         return produced
 
     def _position_protection_followups(self, produced: Sequence[Event]) -> list[Event]:
-        """Keep position-bound SL/TP siblings capped to the remaining hedge quantity."""
-        affected = {
-            event.position_id
+        """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
+        triggered_groups = {
+            event.protection_group_id: (event.order_id, event.ts_ns)
             for event in produced
-            if isinstance(event, OrderFilled) and event.position_id is not None
+            if isinstance(event, OrderTriggered) and event.protection_group_id is not None
         }
         followups: list[Event] = []
-        for position_id in affected:
+        for group_id, (triggered_order_id, ts_ns) in triggered_groups.items():
+            for order in self.engine.working_orders():
+                if order.protection_group_id == group_id and order.order_id != triggered_order_id:
+                    followups.append(
+                        OrderCancelRequested(
+                            ts_ns=ts_ns,
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                        )
+                    )
+
+        affected_times = {
+            event.position_id: event.ts_ns
+            for event in produced
+            if isinstance(event, (OrderFilled, OrderTriggered)) and event.position_id is not None
+        }
+        for position_id, ts_ns in affected_times.items():
             position = self.books.position_by_id(position_id)
             remaining = (
                 abs(position.quantity)
@@ -402,15 +419,13 @@ class EngineRunner:
                 if order.position_id == position_id and order.protection_group_id is not None
             ]
             for order in active:
+                triggered = triggered_groups.get(order.protection_group_id)
+                if triggered is not None and order.order_id != triggered[0]:
+                    continue
                 if remaining is None:
                     followups.append(
                         OrderCancelRequested(
-                            ts_ns=next(
-                                event.ts_ns
-                                for event in produced
-                                if isinstance(event, OrderFilled)
-                                and event.position_id == position_id
-                            ),
+                            ts_ns=ts_ns,
                             account_id=order.account_id,
                             order_id=order.order_id,
                         )
@@ -418,12 +433,7 @@ class EngineRunner:
                 elif order.leaves_quantity > remaining:
                     followups.append(
                         OrderAmendRequested(
-                            ts_ns=next(
-                                event.ts_ns
-                                for event in produced
-                                if isinstance(event, OrderFilled)
-                                and event.position_id == position_id
-                            ),
+                            ts_ns=ts_ns,
                             account_id=order.account_id,
                             order_id=order.order_id,
                             expected_quantity=order.quantity,
