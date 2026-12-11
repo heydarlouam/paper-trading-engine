@@ -176,7 +176,12 @@ class TestTheFullPath:
     ) -> None:
         await alice.place()
         await alice.quote(bid_size="1.00", ask_size="1.00")
-        await alice.place(side="SELL")
+        position = (await client.get("/positions", headers=alice.headers)).json()[0]
+        await client.post(
+            f"/positions/{position['position_id']}/close",
+            headers={**alice.headers, "Idempotency-Key": "round-trip-close-0001"},
+            json={"account_id": alice.account_id},
+        )
         await alice.quote(bid="60390", ask="60410", bid_size="1.00", ask_size="1.00")
 
         balances = (
