@@ -1,6 +1,6 @@
 # ADR-0015: Independent hedge positions as the exchange account model
 
-**Status:** Proposed · implementation tracked by `feature/hedge-mode-exchange-core`
+**Status:** Accepted for staged implementation · implementation tracked by `feature/hedge-mode-exchange-core`
 
 ## Context
 
@@ -60,7 +60,7 @@ Adopt **Hedge Mode** as the sole trader position model. There is no user-selecta
 - Add a new schema migration with a unique position primary key and indexes for account/instrument/status. Use a staged expand/backfill/contract approach; do not drop the old key until the backfill and repository dual-read checks pass.
 - Journal event codec changes must remain replay-compatible. New event fields require explicit versioning or backward-compatible defaults and replay tests against pre-migration journals.
 
-## Acceptance invariants
+## Implementation progress\n\n- [x] Add an isolated domain projection keyed by stable position identity, with separate long/short legs, per-opening-order accumulation, targeted reductions, and no-flip close guards.\n- [x] Add domain tests for independent long/short legs, multiple same-side openings, partial fills, targeted close isolation, invalid close rejection, and closed-position retention.\n- [ ] Carry position identity through order commands, accepted orders, fills, journal replay, and persistence.\n- [ ] Migrate risk and liquidation to per-position exposure.\n- [ ] Add position-addressed close API and durable close idempotency keyed by position.\n- [ ] Migrate trader/admin UI and run full integration/property/CI verification.\n\nThe isolated projection is deliberately not wired into the live Bookkeeper yet. Wiring it before event replay, targeted-close identity, SQL projection and risk migration are complete would create two conflicting sources of financial truth.\n\n## Acceptance invariants
 
 1. One account can hold at least two longs and two shorts on the same instrument simultaneously.
 2. Opening an opposite-side order never changes an existing position unless it explicitly targets that position.
