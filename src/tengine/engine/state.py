@@ -301,12 +301,19 @@ class EngineState:
             or order.time_in_force != event.expected_time_in_force
         ):
             return reject("order changed since it was loaded; refresh and try again")
+        loses_priority = (
+            event.quantity > order.quantity
+            or event.limit_price != order.limit_price
+            or event.stop_price != order.stop_price
+        )
+        arrival = self._arrival if loses_priority else order.arrival
         try:
             amended = order.with_amendment(
                 quantity=event.quantity,
                 limit_price=event.limit_price,
                 stop_price=event.stop_price,
                 time_in_force=event.time_in_force,
+                arrival=arrival,
             )
         except ValueError as error:
             return reject(str(error))
@@ -317,6 +324,8 @@ class EngineState:
             and amended.time_in_force == order.time_in_force
         ):
             return reject("no order terms were changed")
+        if loses_priority:
+            self._arrival += 1
         amendment = OrderAmended(
             ts_ns=event.ts_ns,
             account_id=event.account_id,
