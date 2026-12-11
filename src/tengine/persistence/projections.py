@@ -69,7 +69,7 @@ class ProjectionBatch:
 class ProjectionWriter:
     """Applies engine output to the read-model tables. Internal; never serves a request."""
 
-    __slots__ = ("_session", "_hedge_mode_active")
+    __slots__ = ("_hedge_mode_active", "_session")
 
     def __init__(self, session: AsyncSession) -> None:
         mark_unscoped(session)
