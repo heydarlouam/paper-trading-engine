@@ -35,7 +35,6 @@ from tengine.core.events import (
     AccountId,
     Event,
     OrderId,
-    OrderExpirySweep,
     OrderSubmitted,
     OrderType,
     TimeInForce,
@@ -119,17 +118,6 @@ class MarginWatch:
         self.sweeps += 1
         now = self._clock.now_ns()
         emitted: list[Event] = []
-
-        # Expiry is timer-driven rather than market-driven: closed or illiquid
-        # instruments must not leave DAY orders working after UTC midnight.
-        day_ns = 86_400_000_000_000
-        due_day_order = any(
-            order.time_in_force is TimeInForce.DAY
-            and now >= (order.accepted_at_ns // day_ns + 1) * day_ns
-            for order in self._gate.engine.working_orders()
-        )
-        if due_day_order:
-            emitted.extend(await self._runner.submit(OrderExpirySweep(ts_ns=now)))
 
         for account_id in self._gate.books.account_ids():
             assessment = self._gate.assess(account_id, now)
