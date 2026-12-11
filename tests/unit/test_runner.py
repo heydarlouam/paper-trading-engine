@@ -27,7 +27,7 @@ from tengine.core.events import (
     Side,
     TimeInForce,
 )
-from tengine.core.fixed import Price
+from tengine.core.fixed import Price, Quantity
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -169,7 +169,7 @@ class TestProcessing:
                 instrument_id=InstrumentId("AAPL"),
                 side=Side.SELL,
                 order_type=OrderType.STOP,
-                quantity=10,
+                quantity=Quantity.parse("10"),
                 time_in_force=TimeInForce.GTC,
                 stop_price=Price.parse("90"),
                 position_id=position_id,
