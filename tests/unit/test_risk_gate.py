@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from tengine.core.events import (
+    HedgeModeActivated,
     OrderExpirySweep,
+    OrderRiskRejected,
     OrderTriggerRejectRequested,
     OrderType,
+    PositionId,
     Side,
 )
 from tengine.core.fixed import Money
@@ -98,3 +103,40 @@ def test_stop_order_is_not_revalidated_or_triggered_by_a_trade_print() -> None:
     gate.register_account(ALICE, is_margin=True)
 
     assert gate.screen_pending_triggers(trade(2, "102", 100)) == []
+
+
+
+def test_sl_tp_protection_pair_reserves_position_quantity_once() -> None:
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(HedgeModeActivated(ts_ns=0))
+    books.apply(deposit("100000"))
+    engine.apply(submit(1, "open-leg", OrderType.MARKET, side=Side.BUY, quantity=10))
+    fills = engine.apply(quote(2, "99", "100"))
+    books.apply_all(fills)
+
+    gate = RiskGate(engine=engine, books=books)
+    gate.register_account(ALICE, is_margin=True)
+    position_id = PositionId("open-leg")
+    stop_loss = replace(
+        submit(3, "sl-leg", OrderType.STOP, side=Side.SELL, quantity=10, stop="90"),
+        position_id=position_id,
+        protection_group_id="group-1",
+    )
+    take_profit = replace(
+        submit(4, "tp-leg", OrderType.LIMIT, side=Side.SELL, quantity=10, limit="110"),
+        position_id=position_id,
+        protection_group_id="group-1",
+    )
+
+    assert gate.screen(stop_loss) is None
+    engine.apply(stop_loss)
+    assert gate.screen(take_profit) is None
+    engine.apply(take_profit)
+
+    unrelated_close = replace(
+        submit(5, "manual-close", OrderType.STOP, side=Side.SELL, quantity=1, stop="80"),
+        position_id=position_id,
+    )
+    refusal = gate.screen(unrelated_close)
+    assert isinstance(refusal, OrderRiskRejected)
