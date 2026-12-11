@@ -74,7 +74,10 @@ def account(
 
 
 def order(
-    side: Side, quantity: int, *, instrument: InstrumentId = AAPL,
+    side: Side,
+    quantity: int,
+    *,
+    instrument: InstrumentId = AAPL,
     position_id: PositionId | None = None,
 ) -> OrderSubmitted:
     return OrderSubmitted(
