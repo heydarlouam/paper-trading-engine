@@ -22,12 +22,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from tengine.core.events import InstrumentId, OrderSubmitted, Side
+from tengine.core.events import InstrumentId, OrderSubmitted, PositionId, Side
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.risk.buying_power import BuyingPowerKind, buying_power
 from tengine.risk.monitor import MarginAssessment
 from tengine.risk.policy import MarginState, RiskPolicy
-from tengine.risk.snapshot import AccountSnapshot
+from tengine.risk.snapshot import AccountSnapshot, PositionExposure
 
 __all__ = ["RiskDecision", "evaluate", "liquidation_orders"]
 
@@ -77,6 +77,10 @@ def evaluate(
     catches the account on the next heartbeat if it turns out to be too large.
     """
     reducing = _reduces_risk(order, snapshot)
+    if order.position_id is not None and not reducing:
+        return RiskDecision.refuse(
+            "target position is missing, incompatible, or cannot be reduced by this order"
+        )
 
     if assessment.state.blocks_risk_increasing_orders and not reducing:
         return RiskDecision.refuse(
@@ -117,41 +121,45 @@ def evaluate(
     return RiskDecision.allow()
 
 
-def _position_in(snapshot: AccountSnapshot, instrument_id: InstrumentId) -> Quantity:
-    for exposure in snapshot.positions:
-        if exposure.instrument_id == instrument_id:
-            return Quantity(exposure.quantity.raw)
-    return Quantity.zero()
+def _target_position(order: OrderSubmitted, snapshot: AccountSnapshot) -> PositionExposure | None:
+    if order.position_id is None:
+        return None
+    return next(
+        (
+            exposure
+            for exposure in snapshot.positions
+            if exposure.position_id == order.position_id
+            and exposure.instrument_id == order.instrument_id
+        ),
+        None,
+    )
 
 
 def _reduces_risk(order: OrderSubmitted, snapshot: AccountSnapshot) -> bool:
-    """Whether this order moves the position towards flat.
-
-    A sell against a long reduces; a sell when flat or already short does not, because
-    it opens or deepens a short. Only the portion that closes counts, so an order larger
-    than the position is *not* treated as reducing -- it flips, and the far side is new
-    exposure the account may not be able to carry.
-    """
-    held = _position_in(snapshot, order.instrument_id)
-    if held.is_zero:
+    """Only an explicitly targeted position reduction is risk reducing in Hedge Mode."""
+    if order.position_id is None:
         return False
-
-    closing = (held.is_positive and order.side is Side.SELL) or (
+    target = _target_position(order, snapshot)
+    if target is None or target.quantity.is_zero:
+        return False
+    held = Quantity(target.quantity.raw)
+    correct_side = (held.is_positive and order.side is Side.SELL) or (
         held.is_negative and order.side is Side.BUY
     )
-    return closing and order.quantity <= abs(held)
+    return correct_side and order.quantity <= abs(held)
 
 
 def _opens_a_short(order: OrderSubmitted, snapshot: AccountSnapshot) -> bool:
-    if order.side is not Side.SELL:
-        return False
-    held = _position_in(snapshot, order.instrument_id)
-    return order.quantity > held if held.is_positive else True
+    """A sell opens a new short unless it explicitly targets an existing long leg."""
+    if order.side is not Side.SELL or order.position_id is None:
+        return order.side is Side.SELL
+    target = _target_position(order, snapshot)
+    return target is None or not Quantity(target.quantity.raw).is_positive
 
 
 def liquidation_orders(
     snapshot: AccountSnapshot, assessment: MarginAssessment
-) -> tuple[tuple[InstrumentId, Side, Quantity], ...]:
+) -> tuple[tuple[PositionId, InstrumentId, Side, Quantity], ...]:
     """Positions to close, largest exposure first, until the deficiency is covered.
 
     Largest-first because it reaches the target in the fewest fills, and each fill pays
@@ -166,13 +174,14 @@ def liquidation_orders(
         key=lambda exposure: (-exposure.market_value.raw, str(exposure.instrument_id)),
     )
 
-    closing: list[tuple[InstrumentId, Side, Quantity]] = []
+    closing: list[tuple[PositionId, InstrumentId, Side, Quantity]] = []
     still_needed = assessment.deficiency
     for exposure in ordered:
         if not still_needed.is_positive:
             break
         closing.append(
             (
+                exposure.position_id,
                 exposure.instrument_id,
                 Side.SELL if exposure.is_long else Side.BUY,
                 abs(Quantity(exposure.quantity.raw)),

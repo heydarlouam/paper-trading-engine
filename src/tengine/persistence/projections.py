@@ -33,7 +33,10 @@ from tengine.core.events import (
     Event,
     FundsDeposited,
     FundsWithdrawn,
+    HedgeModeActivated,
     OrderAccepted,
+    OrderAmended,
+    OrderAmendRequested,
     OrderCanceled,
     OrderFilled,
     OrderRejected,
@@ -66,14 +69,19 @@ class ProjectionBatch:
 class ProjectionWriter:
     """Applies engine output to the read-model tables. Internal; never serves a request."""
 
-    __slots__ = ("_session",)
+    __slots__ = ("_hedge_mode_active", "_session")
 
     def __init__(self, session: AsyncSession) -> None:
         mark_unscoped(session)
         self._session = session
+        self._hedge_mode_active = False
 
     async def write(self, batch: ProjectionBatch, books: Bookkeeper) -> None:
         touched: set[AccountId] = set()
+        self._hedge_mode_active = books.hedge_mode_active
+
+        if isinstance(batch.source, HedgeModeActivated):
+            touched.update(books.account_ids())
 
         if isinstance(batch.source, AdminBalanceAdjusted):
             await self._insert_admin_adjustment(batch.source)
@@ -86,6 +94,19 @@ class ProjectionWriter:
         if isinstance(batch.source, FundsDeposited) and batch.source.request_id is not None:
             await self._approve_deposit_request(batch.source)
             touched.add(batch.source.account_id)
+
+        if isinstance(batch.source, OrderAmendRequested):
+            amended = next(
+                (
+                    event
+                    for event in batch.produced
+                    if isinstance(event, OrderAmended) and event.order_id == batch.source.order_id
+                ),
+                None,
+            )
+            if amended is not None:
+                await self._amend_order(amended)
+                touched.add(amended.account_id)
 
         if isinstance(batch.source, OrderSubmitted):
             rejected = any(
@@ -142,11 +163,26 @@ class ProjectionWriter:
                 filled_quantity=Quantity.zero(),
                 limit_price=event.limit_price,
                 stop_price=event.stop_price,
+                position_id=None if event.position_id is None else str(event.position_id),
                 created_at_ns=event.ts_ns,
                 updated_at_ns=event.ts_ns,
             )
         )
         await self._session.flush()
+
+    async def _amend_order(self, event: OrderAmended) -> None:
+        order = await self._session.get(models.Order, str(event.order_id))
+        if order is None:
+            raise ValueError("amended order is missing from the read model")
+        if order.status.is_terminal:
+            raise ValueError("terminal orders cannot be amended")
+        if event.quantity < order.filled_quantity:
+            raise ValueError("amended quantity is below the persisted filled quantity")
+        order.quantity = event.quantity
+        order.limit_price = event.limit_price
+        order.stop_price = event.stop_price
+        order.time_in_force = event.time_in_force
+        order.updated_at_ns = event.ts_ns
 
     async def _insert_fill(self, event: OrderFilled) -> None:
         self._session.add(
@@ -159,6 +195,11 @@ class ProjectionWriter:
                 price=event.price,
                 quantity=event.quantity,
                 fees=event.fees,
+                position_id=(
+                    f"legacy:{event.account_id}:{event.instrument_id}"
+                    if not self._hedge_mode_active
+                    else str(event.position_id or event.order_id)
+                ),
                 executed_at_ns=event.ts_ns,
             )
         )
@@ -300,6 +341,33 @@ class ProjectionWriter:
                 row.cost_basis = position.cost_basis
                 row.realized_pnl = position.realized_pnl
                 row.updated_at_ns = ts_ns
+
+        for hedge_position in books.hedge_positions(account_id, include_closed=True):
+            position = hedge_position.position
+            hedge_row = await self._session.get(
+                models.HedgePositionRecord, str(hedge_position.position_id)
+            )
+            if hedge_row is None:
+                self._session.add(
+                    models.HedgePositionRecord(
+                        position_id=str(hedge_position.position_id),
+                        account_id=str(account_id),
+                        instrument_id=str(position.instrument_id),
+                        quantity=position.quantity,
+                        cost_basis=position.cost_basis,
+                        realized_pnl=position.realized_pnl,
+                        updated_at_ns=ts_ns,
+                    )
+                )
+            else:
+                if hedge_row.account_id != str(account_id) or hedge_row.instrument_id != str(
+                    position.instrument_id
+                ):
+                    raise ValueError("hedge position identity cannot change owner or instrument")
+                hedge_row.quantity = position.quantity
+                hedge_row.cost_basis = position.cost_basis
+                hedge_row.realized_pnl = position.realized_pnl
+                hedge_row.updated_at_ns = ts_ns
 
         cash = books.cash(account_id)
         key = (str(account_id), "USD")

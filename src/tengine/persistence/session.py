@@ -60,7 +60,7 @@ __all__ = [
     "verify_schema",
 ]
 
-_POSTGRES_SCHEMA_REVISION = "b7c8d9e0f1a2"
+_POSTGRES_SCHEMA_REVISION = "c8d9e0f1a2b3"
 """The Alembic revision a PostgreSQL deployment must be on before it serves traffic."""
 
 

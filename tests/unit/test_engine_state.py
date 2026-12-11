@@ -10,6 +10,9 @@ from tengine.core.events import (
     Event,
     MarketQuote,
     OrderAccepted,
+    OrderAmended,
+    OrderAmendRejected,
+    OrderAmendRequested,
     OrderCanceled,
     OrderCancelRejected,
     OrderFilled,
@@ -143,6 +146,216 @@ class TestLifecycle:
         engine.apply(submit(1, "o1", OrderType.MARKET, instrument=AAPL))
         assert engine.apply(quote(2, "99", "101", instrument=MSFT)) == []
         assert engine.order(OrderId("o1")) is not None
+
+
+class TestAmendments:
+    @pytest.mark.parametrize(
+        ("order_type", "old_limit", "old_stop", "new_limit", "new_stop"),
+        [
+            (OrderType.MARKET, None, None, None, None),
+            (OrderType.LIMIT, "50", None, "51", None),
+            (OrderType.STOP, None, "60", None, "61"),
+            (OrderType.STOP_LIMIT, "50", "60", "51", "61"),
+        ],
+    )
+    def test_all_order_types_can_be_amended(
+        self,
+        engine: EngineState,
+        order_type: OrderType,
+        old_limit: str | None,
+        old_stop: str | None,
+        new_limit: str | None,
+        new_stop: str | None,
+    ) -> None:
+        engine.apply(
+            submit(
+                1,
+                "amend-me",
+                order_type,
+                quantity=10,
+                limit=old_limit,
+                stop=old_stop,
+            )
+        )
+        current = engine.order(OrderId("amend-me"))
+        assert current is not None
+        event = OrderAmendRequested(
+            ts_ns=2,
+            account_id=current.account_id,
+            order_id=current.order_id,
+            expected_quantity=current.quantity,
+            expected_filled_quantity=current.filled_quantity,
+            expected_limit_price=current.limit_price,
+            expected_stop_price=current.stop_price,
+            expected_time_in_force=current.time_in_force,
+            quantity=Quantity.from_int(20),
+            limit_price=None if new_limit is None else Price.parse(new_limit),
+            stop_price=None if new_stop is None else Price.parse(new_stop),
+            time_in_force=TimeInForce.GTC,
+        )
+        result = engine.apply(event)
+        assert len(result) == 1 and isinstance(result[0], OrderAmended)
+        amended = engine.order(OrderId("amend-me"))
+        assert amended is not None
+        assert amended.quantity == Quantity.from_int(20)
+        assert amended.filled_quantity.is_zero
+        assert amended.time_in_force is TimeInForce.GTC
+        assert amended.limit_price == (None if new_limit is None else Price.parse(new_limit))
+        assert amended.stop_price == (None if new_stop is None else Price.parse(new_stop))
+
+    def test_price_change_and_size_increase_lose_time_priority(self, engine: EngineState) -> None:
+        engine.apply(submit(1, "priority-amend", OrderType.LIMIT, limit="50"))
+        current = engine.order(OrderId("priority-amend"))
+        assert current is not None
+        amended = engine.apply(
+            OrderAmendRequested(
+                ts_ns=2,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=Quantity.from_int(20),
+                limit_price=Price.parse("51"),
+                stop_price=None,
+                time_in_force=current.time_in_force,
+            )
+        )
+        assert isinstance(amended[0], OrderAmended)
+        updated = engine.order(OrderId("priority-amend"))
+        assert updated is not None
+        assert updated.arrival > current.arrival
+
+    def test_quantity_reduction_keeps_time_priority(self, engine: EngineState) -> None:
+        engine.apply(submit(1, "priority-reduce", OrderType.LIMIT, limit="50"))
+        current = engine.order(OrderId("priority-reduce"))
+        assert current is not None
+        amended = engine.apply(
+            OrderAmendRequested(
+                ts_ns=2,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=Quantity.from_int(5),
+                limit_price=current.limit_price,
+                stop_price=None,
+                time_in_force=current.time_in_force,
+            )
+        )
+        assert isinstance(amended[0], OrderAmended)
+        updated = engine.order(OrderId("priority-reduce"))
+        assert updated is not None
+        assert updated.arrival == current.arrival
+
+    def test_partial_fill_cannot_be_amended_below_filled_quantity(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(submit(1, "partial-amend", OrderType.MARKET, quantity=200))
+        engine.apply(quote(2, "99", "101", ask_size=100))
+        current = engine.order(OrderId("partial-amend"))
+        assert current is not None
+        rejected = engine.apply(
+            OrderAmendRequested(
+                ts_ns=3,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=Quantity.from_int(50),
+                limit_price=None,
+                stop_price=None,
+                time_in_force=current.time_in_force,
+            )
+        )
+        assert len(rejected) == 1
+        rejection = rejected[0]
+        assert isinstance(rejection, OrderAmendRejected)
+        assert "below already-filled" in rejection.reason
+        assert engine.order(OrderId("partial-amend")) == current
+
+    def test_amending_total_to_filled_quantity_cancels_the_remainder(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(submit(1, "reduce-to-filled", OrderType.MARKET, quantity=200))
+        engine.apply(quote(2, "99", "101", ask_size=100))
+        current = engine.order(OrderId("reduce-to-filled"))
+        assert current is not None
+        produced = engine.apply(
+            OrderAmendRequested(
+                ts_ns=3,
+                account_id=current.account_id,
+                order_id=current.order_id,
+                expected_quantity=current.quantity,
+                expected_filled_quantity=current.filled_quantity,
+                expected_limit_price=current.limit_price,
+                expected_stop_price=current.stop_price,
+                expected_time_in_force=current.time_in_force,
+                quantity=current.filled_quantity,
+                limit_price=None,
+                stop_price=None,
+                time_in_force=current.time_in_force,
+            )
+        )
+        assert [type(event) for event in produced] == [OrderAmended, OrderCanceled]
+        assert engine.order(OrderId("reduce-to-filled")) is None
+
+    def test_stale_amendment_is_rejected_after_another_amendment(self, engine: EngineState) -> None:
+        engine.apply(submit(1, "stale-amend", OrderType.LIMIT, limit="50"))
+        current = engine.order(OrderId("stale-amend"))
+        assert current is not None
+        stale = OrderAmendRequested(
+            ts_ns=2,
+            account_id=current.account_id,
+            order_id=current.order_id,
+            expected_quantity=current.quantity,
+            expected_filled_quantity=current.filled_quantity,
+            expected_limit_price=current.limit_price,
+            expected_stop_price=current.stop_price,
+            expected_time_in_force=current.time_in_force,
+            quantity=Quantity.from_int(10),
+            limit_price=Price.parse("51"),
+            stop_price=None,
+            time_in_force=current.time_in_force,
+        )
+        assert isinstance(engine.apply(stale)[0], OrderAmended)
+        rejected = engine.apply(stale)
+        assert len(rejected) == 1
+        rejection = rejected[0]
+        assert isinstance(rejection, OrderAmendRejected)
+        assert "changed since it was loaded" in rejection.reason
+
+    def test_amendment_cannot_change_another_accounts_order(self, engine: EngineState) -> None:
+        engine.apply(submit(1, "tenant-amend", OrderType.LIMIT, limit="50", account=ALICE))
+        current = engine.order(OrderId("tenant-amend"))
+        assert current is not None
+        event = OrderAmendRequested(
+            ts_ns=2,
+            account_id=BOB,
+            order_id=current.order_id,
+            expected_quantity=current.quantity,
+            expected_filled_quantity=current.filled_quantity,
+            expected_limit_price=current.limit_price,
+            expected_stop_price=current.stop_price,
+            expected_time_in_force=current.time_in_force,
+            quantity=Quantity.from_int(10),
+            limit_price=Price.parse("51"),
+            stop_price=None,
+            time_in_force=current.time_in_force,
+        )
+        rejected = engine.apply(event)
+        assert len(rejected) == 1
+        rejection = rejected[0]
+        assert isinstance(rejection, OrderAmendRejected)
+        assert "another account" in rejection.reason
 
 
 class TestCancellation:

@@ -157,7 +157,7 @@ class OrderBook:
             del self._orders[order.order_id]
             return
 
-        if self._placement(existing) != self._placement(order):
+        if self._placement(existing) != self._placement(order) or existing.arrival != order.arrival:
             self._unplace(existing)
             self._place(order)
         self._orders[order.order_id] = order

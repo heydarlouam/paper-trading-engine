@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from tengine.core.events import OrderId, OrderStatus, OrderType, Side
+from tengine.core.events import OrderId, OrderStatus, OrderType, Side, TimeInForce
 from tengine.core.fixed import Price, Quantity
 from tengine.engine.book import OrderBook
 from tengine.oms.order import Order
@@ -124,6 +124,40 @@ class TestMutation:
         assert ids(book.resting(Side.BUY)) == ["first", "second"]
         held = book.get(OrderId("first"))
         assert held is not None and held.filled_quantity == Quantity.from_int(4)
+
+    def test_price_amendment_requeues_at_the_back_of_a_limit_level(self, book: OrderBook) -> None:
+        first = order("first", OrderType.LIMIT, limit="100", arrival=1)
+        second = order("second", OrderType.LIMIT, limit="100", arrival=2)
+        book.add(first)
+        book.add(second)
+
+        amended = first.with_amendment(
+            quantity=Quantity.from_int(20),
+            limit_price=Price.parse("100"),
+            stop_price=None,
+            time_in_force=TimeInForce.DAY,
+            arrival=3,
+        )
+        book.update(amended)
+
+        assert ids(book.resting(Side.BUY)) == ["second", "first"]
+
+    def test_amended_stop_requeues_by_new_arrival(self, book: OrderBook) -> None:
+        first = order("first", OrderType.STOP, stop="98", arrival=1)
+        second = order("second", OrderType.STOP, stop="99", arrival=2)
+        book.add(first)
+        book.add(second)
+
+        amended = first.with_amendment(
+            quantity=first.quantity,
+            limit_price=None,
+            stop_price=Price.parse("97"),
+            time_in_force=TimeInForce.DAY,
+            arrival=3,
+        )
+        book.update(amended)
+
+        assert ids(book.pending_stops()) == ["second", "first"]
 
     def test_a_completed_order_leaves_the_book(self, book: OrderBook) -> None:
         working = order("o1", OrderType.LIMIT, limit="100", quantity=10)

@@ -46,6 +46,7 @@ __all__ = [
     "FinancialDirection",
     "FundsDeposited",
     "FundsWithdrawn",
+    "HedgeModeActivated",
     "InstrumentId",
     "JsonValue",
     "MarginStatusChanged",
@@ -53,6 +54,9 @@ __all__ = [
     "MarketTrade",
     "OptionSettled",
     "OrderAccepted",
+    "OrderAmendRejected",
+    "OrderAmendRequested",
+    "OrderAmended",
     "OrderCancelRejected",
     "OrderCancelRequested",
     "OrderCanceled",
@@ -64,6 +68,7 @@ __all__ = [
     "OrderSubmitted",
     "OrderTriggered",
     "OrderType",
+    "PositionId",
     "SettlementAction",
     "Side",
     "TimeInForce",
@@ -84,6 +89,7 @@ type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 
 AccountId = NewType("AccountId", str)
 OrderId = NewType("OrderId", str)
+PositionId = NewType("PositionId", str)
 FillId = NewType("FillId", str)
 TradeId = NewType("TradeId", str)
 InstrumentId = NewType("InstrumentId", str)
@@ -233,6 +239,16 @@ class MarketTrade(Event):
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
+class HedgeModeActivated(Event):
+    """Durable cutover from legacy netted positions to independent hedge legs."""
+
+    EVENT_TYPE: ClassVar[str] = "portfolio.hedge_mode_activated"
+
+    mode_version: int = 1
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderSubmitted(Event):
     """An order command; quantity is always expressed in standard lots."""
 
@@ -247,6 +263,8 @@ class OrderSubmitted(Event):
     time_in_force: TimeInForce
     limit_price: Price | None = None
     stop_price: Price | None = None
+    position_id: PositionId | None = None
+    """Target position for an explicit reduce-only order; absent for a new hedge leg."""
 
 
 @register_event
@@ -270,6 +288,49 @@ class OrderRejected(Event):
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAmendRequested(Event):
+    """Atomic amendment command for a still-working order."""
+
+    EVENT_TYPE: ClassVar[str] = "order.amend_requested"
+
+    account_id: AccountId
+    order_id: OrderId
+    expected_quantity: Quantity
+    expected_filled_quantity: Quantity
+    expected_limit_price: Price | None
+    expected_stop_price: Price | None
+    expected_time_in_force: TimeInForce
+    quantity: Quantity
+    limit_price: Price | None
+    stop_price: Price | None
+    time_in_force: TimeInForce
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAmended(Event):
+    EVENT_TYPE: ClassVar[str] = "order.amended"
+
+    account_id: AccountId
+    order_id: OrderId
+    quantity: Quantity
+    limit_price: Price | None
+    stop_price: Price | None
+    time_in_force: TimeInForce
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAmendRejected(Event):
+    EVENT_TYPE: ClassVar[str] = "order.amend_rejected"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderFilled(Event):
     """An execution; quantity and leaves_quantity are standard lots."""
 
@@ -285,6 +346,8 @@ class OrderFilled(Event):
     fees: Money
     leaves_quantity: Quantity
     """Unfilled remainder after this fill. Zero means the order is now FILLED."""
+    position_id: PositionId | None = None
+    """Position affected by this fill. Opening fills use their order ID as position ID."""
 
 
 @register_event

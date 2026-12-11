@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from tengine.core.events import AccountId, InstrumentId, Side
+from tengine.core.events import AccountId, InstrumentId, PositionId, Side
 from tengine.core.fixed import Quantity
 from tengine.oms.order import Order
 
@@ -27,6 +27,7 @@ def pending_closing_quantity(
     account: AccountId,
     instrument_id: InstrumentId,
     side: Side,
+    position_id: PositionId | None = None,
 ) -> Quantity:
     """Lots already promised to closing this position by working orders.
 
@@ -40,6 +41,7 @@ def pending_closing_quantity(
             order.account_id == account
             and order.instrument_id == instrument_id
             and order.side is side
+            and (position_id is None or order.position_id == position_id)
         ):
             total = total + order.leaves_quantity
     return total
@@ -53,6 +55,7 @@ def close_refusal(
     instrument_id: InstrumentId,
     side: Side,
     quantity: Quantity,
+    position_id: PositionId | None = None,
 ) -> str | None:
     """Why this close may not be submitted, or None if it may.
 
@@ -70,7 +73,7 @@ def close_refusal(
         return f"close volume {quantity} exceeds the open position of {open_quantity} lots"
 
     already = pending_closing_quantity(
-        working, account=account, instrument_id=instrument_id, side=side
+        working, account=account, instrument_id=instrument_id, side=side, position_id=position_id
     )
     if already + quantity > open_quantity:
         return (

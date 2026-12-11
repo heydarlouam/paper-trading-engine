@@ -8,13 +8,13 @@ The FastAPI OpenAPI document at `/openapi.json` is the source of truth. The web 
 |---|---|
 | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me` | Implemented |
 | `GET /accounts`, `GET /accounts/{id}/balances`, `GET /accounts/{id}/ledger` | Implemented |
-| `GET /instruments`, `GET /positions`, `POST /positions/{symbol}/close` | Implemented; full-position close is available in the Positions blotter |
-| `POST /orders`, `GET /orders`, `GET /orders/{id}`, `DELETE /orders/{id}`, `GET /orders/fills` | Implemented; cancel remains distinct from closing a position |
+| `GET /instruments`, `GET /positions`, `POST /positions/{position_id}/close` | Implemented; full-position close is available in the Positions blotter |
+| `POST /orders`, `GET /orders`, `GET /orders/{id}`, `PATCH /orders/{id}`, `DELETE /orders/{id}`, `GET /orders/fills` | Implemented; working orders support event-sourced amendment, cancellation remains distinct from position close |
 | `GET /market/quote/{symbol}`, `GET /market/book/{symbol}` | Implemented |
 | `GET /accounts/{id}/risk`, `GET /accounts/{id}/metrics`, `GET /leaderboard` | Implemented |
 | `GET /options/chain/{symbol}`, `GET /options/quote/{occ_symbol}`, `POST /options/implied-volatility` | Implemented in the typed API client |
 
-The close action calls the existing server-side close endpoint. It does not submit a normal opposite-side order from the browser. The server derives the closing side and size from the actual position, rejects oversizing/concurrent duplicate closes, and submits a market order through the single-writer engine. The client sends an `Idempotency-Key`, asks for confirmation, and refreshes the server-owned portfolio projections after success.
+The close action calls the position-addressed server endpoint. It does not submit a normal opposite-side order from the browser. The server derives the closing side and size from the exact position, rejects oversizing/concurrent duplicate closes, reserves pending close quantity per position, and submits a reduce-only market order through the single-writer engine. A legacy symbol path is accepted only when exactly one open leg exists for that symbol. The client sends an `Idempotency-Key`, asks for confirmation, and refreshes the server-owned portfolio projections after success.
 
 ## Deliberately not exposed as ordinary user actions
 
@@ -22,6 +22,6 @@ The close action calls the existing server-side close endpoint. It does not subm
 - `/admin/*` routes remain administrator-only and are not part of the trader workflow.
 - `/health` and `/ws` are operational/streaming interfaces; health is already polled by the terminal and the WebSocket is handled by the event-stream client.
 
-## Backend capabilities not currently available to ordinary users
+## Trader UI coverage\n\n- Profile displays stored email, user ID, role, active status, registration timestamp, and account metadata. The user schema has no name, phone, postal address, or date of birth; the UI does not invent these values.\n- Demo deposit and withdrawal forms submit owner-scoped requests with an idempotency key. Request histories and administrator decision states are displayed. These are virtual-funds requests only.\n- Financial activity displays the account ledger with server-returned exact decimal amounts.\n- Working-order editing is exposed for MARKET, LIMIT, STOP, and STOP_LIMIT. The server validates lot size, current working state, filled quantity, and pre-trade risk; terminal orders remain immutable.\n\n## Backend capabilities not currently available to ordinary users
 
-The current API does not define user-facing deposit/withdrawal request endpoints. The existing financial request/decision routes are administrator workflows. A trader-facing funding flow requires dedicated authenticated user endpoints and should not be simulated by calling admin routes from the browser.
+Authenticated user-facing demo funding endpoints already exist and are mounted through the financial-request router: `POST/GET /accounts/{account_id}/deposits` and `POST/GET /accounts/{account_id}/withdrawals`. They are account-owner scoped and create/list simulated requests; administrator approval/rejection remains under `/admin/*`. The web client exposes these user endpoints in the Profile & funds area. Never call administrator decision routes from the trader UI.

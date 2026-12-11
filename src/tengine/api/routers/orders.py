@@ -17,17 +17,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.deps import get_runner, get_session, get_tenant
-from tengine.api.schemas import FillOut, OrderOut, PlaceOrder
+from tengine.api.schemas import AmendOrder, FillOut, OrderOut, PlaceOrder
 from tengine.core.clock import LiveClock
 from tengine.core.events import (
     AccountId,
     InstrumentId,
+    OrderAmendRejected,
+    OrderAmendRequested,
     OrderCancelRejected,
     OrderCancelRequested,
     OrderId,
     OrderRejected,
     OrderRiskRejected,
     OrderSubmitted,
+    PositionId,
 )
 from tengine.persistence import models
 from tengine.persistence.repositories import InstrumentRepository, OrderRepository
@@ -58,10 +61,12 @@ def order_out(order: models.Order) -> OrderOut:
         status=order.status.value,
         quantity=str(order.quantity),
         filled_quantity=str(order.filled_quantity),
+        leaves_quantity=str(order.quantity - order.filled_quantity),
         limit_price=None if order.limit_price is None else str(order.limit_price),
         stop_price=None if order.stop_price is None else str(order.stop_price),
         created_at_ns=order.created_at_ns,
         updated_at_ns=order.updated_at_ns,
+        position_id=order.position_id,
     )
 
 
@@ -99,6 +104,7 @@ async def place_order(
             time_in_force=body.time_in_force,
             limit_price=body.parsed_limit(),
             stop_price=body.parsed_stop(),
+            position_id=None if body.position_id is None else PositionId(body.position_id),
         )
     )
 
@@ -154,6 +160,7 @@ async def list_fills(
             quantity=str(fill.quantity),
             fees=str(fill.fees),
             executed_at_ns=fill.executed_at_ns,
+            position_id=fill.position_id,
         )
         for fill in fills
     ]
@@ -169,6 +176,49 @@ async def get_order(
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
     return order_out(order)
+
+
+@router.patch("/{order_id}", response_model=OrderOut)
+async def amend_order(
+    order_id: str,
+    body: AmendOrder,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> OrderOut:
+    existing = await OrderRepository(session, tenant).by_id(order_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
+
+    instrument = await session.get(models.Instrument, existing.instrument_id)
+    if instrument is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="order instrument is unavailable"
+        )
+    validate_lot_size(body.parsed_quantity(), instrument.contract_specs)
+
+    produced = await runner.submit(
+        OrderAmendRequested(
+            ts_ns=_clock.now_ns(),
+            account_id=AccountId(existing.account_id),
+            order_id=OrderId(order_id),
+            expected_quantity=existing.quantity,
+            expected_filled_quantity=existing.filled_quantity,
+            expected_limit_price=existing.limit_price,
+            expected_stop_price=existing.stop_price,
+            expected_time_in_force=existing.time_in_force,
+            quantity=body.parsed_quantity(),
+            limit_price=body.parsed_limit(),
+            stop_price=body.parsed_stop(),
+            time_in_force=body.time_in_force,
+        )
+    )
+    rejection = next((event for event in produced if isinstance(event, OrderAmendRejected)), None)
+    if rejection is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=rejection.reason)
+
+    await session.refresh(existing)
+    return order_out(existing)
 
 
 @router.delete("/{order_id}", response_model=OrderOut)

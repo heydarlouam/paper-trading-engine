@@ -38,6 +38,7 @@ from tengine.core.events import (
     OrderRiskRejected,
     OrderSubmitted,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
@@ -99,7 +100,9 @@ class Scenario:
             )
         )
 
-    async def order(self, side: Side, quantity: int) -> list[Event]:
+    async def order(
+        self, side: Side, quantity: int, *, position_id: PositionId | None = None
+    ) -> list[Event]:
         return await self.runner.submit(
             OrderSubmitted(
                 ts_ns=self._next_ts(),
@@ -110,6 +113,7 @@ class Scenario:
                 order_type=OrderType.MARKET,
                 quantity=Quantity.from_int(quantity),
                 time_in_force=TimeInForce.DAY,
+                position_id=position_id,
             )
         )
 
@@ -287,7 +291,9 @@ class TestTheGateInTheRunner:
         assert isinstance(blocked[0], OrderRiskRejected)
         assert "may only reduce risk" in blocked[0].reason
 
-        closing = await scenario.order(Side.SELL, 200)
+        closing = await scenario.order(
+            Side.SELL, 200, position_id=PositionId(f"legacy:{ACCOUNT}:{AAPL}")
+        )
         assert not any(isinstance(event, OrderRiskRejected) for event in closing)
 
 

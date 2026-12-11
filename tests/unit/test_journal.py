@@ -16,6 +16,7 @@ from tengine.core.events import (
     FillId,
     InstrumentId,
     MarketQuote,
+    OrderAmendRequested,
     OrderFilled,
     OrderId,
     OrderSubmitted,
@@ -74,6 +75,32 @@ class TestCodec:
     def test_roundtrip_preserves_every_field(self) -> None:
         for event in (make_quote(1, "1.5", "1.6"), make_submit(2, "o1"), make_fill(3, "o1")):
             assert decode_event(encode_event(event)) == event
+
+    def test_order_amendment_command_roundtrips_exactly(self) -> None:
+        event = OrderAmendRequested(
+            ts_ns=4,
+            account_id=AccountId("acct-1"),
+            order_id=OrderId("o1"),
+            expected_quantity=Quantity.from_int(10),
+            expected_filled_quantity=Quantity.zero(),
+            expected_limit_price=Price.parse("187.55"),
+            expected_stop_price=None,
+            expected_time_in_force=TimeInForce.DAY,
+            quantity=Quantity.from_int(12),
+            limit_price=Price.parse("187.56"),
+            stop_price=None,
+            time_in_force=TimeInForce.GTC,
+        )
+        assert decode_event(encode_event(event)) == event
+
+    def test_legacy_fill_records_without_position_id_remain_replayable(self) -> None:
+        record = encode_event(make_fill(3, "o1"))
+        record["payload"].pop("position_id", None)
+
+        restored = decode_event(record)
+
+        assert isinstance(restored, OrderFilled)
+        assert restored.position_id is None
 
     def test_optional_fields_survive_as_none(self) -> None:
         market = OrderSubmitted(
@@ -263,7 +290,23 @@ class TestReplayDeterminism:
     @staticmethod
     def session() -> list[Event]:
         """Input events only -- the engine regenerates its own output on replay."""
-        events: list[Event] = [make_submit(1, "o1")]
+        events: list[Event] = [
+            make_submit(1, "o1"),
+            OrderAmendRequested(
+                ts_ns=2,
+                account_id=AccountId("acct-1"),
+                order_id=OrderId("o1"),
+                expected_quantity=Quantity.from_int(10),
+                expected_filled_quantity=Quantity.zero(),
+                expected_limit_price=Price.parse("187.55"),
+                expected_stop_price=None,
+                expected_time_in_force=TimeInForce.DAY,
+                quantity=Quantity.from_int(12),
+                limit_price=Price.parse("187.56"),
+                stop_price=None,
+                time_in_force=TimeInForce.DAY,
+            ),
+        ]
         events.extend(make_quote(i * 1_000, f"{180 + i}.01", f"{180 + i}.02") for i in range(20))
         return events
 

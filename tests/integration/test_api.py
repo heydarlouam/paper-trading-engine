@@ -176,7 +176,12 @@ class TestTheFullPath:
     ) -> None:
         await alice.place()
         await alice.quote(bid_size="1.00", ask_size="1.00")
-        await alice.place(side="SELL")
+        position = (await client.get("/positions", headers=alice.headers)).json()[0]
+        await client.post(
+            f"/positions/{position['position_id']}/close",
+            headers={**alice.headers, "Idempotency-Key": "round-trip-close-0001"},
+            json={"account_id": alice.account_id},
+        )
         await alice.quote(bid="60390", ask="60410", bid_size="1.00", ask_size="1.00")
 
         balances = (
@@ -196,6 +201,49 @@ class TestOrderLifecycle:
         cancelled = await client.delete(f"/orders/{order_id}", headers=alice.headers)
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "CANCELED"
+
+    async def test_a_working_order_can_be_amended_without_changing_its_identity(
+        self, client: httpx.AsyncClient, alice: Trader
+    ) -> None:
+        placed = await alice.place(order_type="LIMIT", limit_price="59000")
+        original = placed.json()
+
+        amended = await client.patch(
+            f"/orders/{original['id']}",
+            headers=alice.headers,
+            json={
+                "quantity": "0.2",
+                "limit_price": "58900",
+                "stop_price": None,
+                "time_in_force": "GTC",
+            },
+        )
+
+        assert amended.status_code == 200
+        current = amended.json()
+        assert current["id"] == original["id"]
+        assert current["created_at_ns"] == original["created_at_ns"]
+        assert current["quantity"] == "0.2"
+        assert current["leaves_quantity"] == "0.2"
+        assert current["limit_price"] == "58900"
+        assert current["time_in_force"] == "GTC"
+        assert current["updated_at_ns"] >= original["updated_at_ns"]
+
+    async def test_another_user_cannot_amend_an_order(
+        self, client: httpx.AsyncClient, alice: Trader, bob: Trader
+    ) -> None:
+        placed = await alice.place(order_type="LIMIT", limit_price="59000")
+        response = await client.patch(
+            f"/orders/{placed.json()['id']}",
+            headers=bob.headers,
+            json={
+                "quantity": "0.2",
+                "limit_price": "58900",
+                "stop_price": None,
+                "time_in_force": "GTC",
+            },
+        )
+        assert response.status_code == 404
 
     async def test_cancelling_twice_is_a_conflict(
         self, client: httpx.AsyncClient, alice: Trader

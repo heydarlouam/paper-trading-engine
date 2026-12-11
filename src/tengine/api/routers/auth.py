@@ -153,7 +153,13 @@ async def refresh(
 
 @router.get("/me", response_model=UserOut)
 async def me(user: User = Depends(get_current_user)) -> UserOut:
-    return UserOut(id=user.id, email=user.email, is_admin=user.is_admin)
+    return UserOut(
+        id=user.id,
+        email=user.email,
+        is_admin=user.is_admin,
+        is_active=user.is_active,
+        created_at_ns=user.created_at_ns,
+    )
 
 
 def _tokens(settings: Settings, user_id: str) -> TokenOut:

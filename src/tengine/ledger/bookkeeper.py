@@ -27,8 +27,10 @@ from tengine.core.events import (
     Event,
     FundsDeposited,
     FundsWithdrawn,
+    HedgeModeActivated,
     InstrumentId,
     OrderFilled,
+    PositionId,
 )
 from tengine.core.fixed import Money
 from tengine.ledger.accounts import LedgerAccount
@@ -40,6 +42,8 @@ from tengine.ledger.posting import (
     post_withdrawal,
 )
 from tengine.ledger.state import LedgerState
+from tengine.portfolio.hedge import HedgePortfolioState, HedgePosition
+from tengine.portfolio.positions import Position
 from tengine.portfolio.state import Marks, PortfolioState
 
 __all__ = ["Bookkeeper"]
@@ -48,11 +52,12 @@ __all__ = ["Bookkeeper"]
 class Bookkeeper:
     """Keeps the ledger and the portfolio in step with the engine's fills."""
 
-    __slots__ = ("ledger", "portfolio")
+    __slots__ = ("hedge_portfolio", "ledger", "portfolio")
 
     def __init__(self, multipliers: Mapping[InstrumentId, int] | None = None) -> None:
         self.ledger = LedgerState()
         self.portfolio = PortfolioState(multipliers)
+        self.hedge_portfolio: HedgePortfolioState | None = None
 
     # ---- consuming events ---------------------------------------------------
 
@@ -62,6 +67,12 @@ class Bookkeeper:
         Events with no accounting consequence return an empty list, so an entire
         journal can be replayed through here exactly as it can through the engine.
         """
+        if isinstance(event, HedgeModeActivated):
+            if event.mode_version != 1:
+                raise ValueError(f"unsupported Hedge Mode version {event.mode_version}")
+            if self.hedge_portfolio is None:
+                self.hedge_portfolio = HedgePortfolioState.from_legacy(self.portfolio)
+            return []
         if isinstance(event, OrderFilled):
             return self._on_fill(event)
         if isinstance(event, FundsDeposited):
@@ -159,8 +170,43 @@ class Bookkeeper:
 
         # Order matters: the posting needs the basis as it stood *before* this fill,
         # which is exactly what the change object carries.
-        change = self.portfolio.apply(fill)
+        if self.hedge_portfolio is None:
+            change = self.portfolio.apply(fill)
+        else:
+            change = self.hedge_portfolio.apply(fill)
+            # Keep the legacy net projection available to old read-only consumers while
+            # all financial calculations and position-addressed paths use Hedge Mode.
+            self.portfolio.apply(fill)
         return self._post(post_fill(fill, change))
+
+    @property
+    def hedge_mode_active(self) -> bool:
+        return self.hedge_portfolio is not None
+
+    def hedge_positions(
+        self, account_id: AccountId, *, include_closed: bool = False
+    ) -> tuple[HedgePosition, ...]:
+        if self.hedge_portfolio is not None:
+            return self.hedge_portfolio.positions(account_id, include_closed=include_closed)
+        return tuple(
+            HedgePosition(
+                PositionId(f"legacy:{position.account_id}:{position.instrument_id}"),
+                position,
+            )
+            for position in self.portfolio.positions(account_id, include_flat=include_closed)
+        )
+
+    def position_by_id(self, position_id: PositionId) -> Position | None:
+        if self.hedge_portfolio is not None:
+            return self.hedge_portfolio.position_for(position_id)
+        for position in self.portfolio.positions_for_migration():
+            legacy_id = PositionId(f"legacy:{position.account_id}:{position.instrument_id}")
+            if legacy_id == position_id:
+                return position
+        return None
+
+    def multiplier(self, instrument_id: InstrumentId) -> int:
+        return self.portfolio.multiplier(instrument_id)
 
     @staticmethod
     def _post_guard(posted: bool, transaction: Transaction) -> list[Transaction]:
@@ -183,7 +229,7 @@ class Bookkeeper:
         return self.ledger.balance(account_id, LedgerAccount.FEES)
 
     def unrealized_pnl(self, account_id: AccountId, marks: Marks) -> Money:
-        return self.portfolio.unrealized_pnl(account_id, marks)
+        return (self.hedge_portfolio or self.portfolio).unrealized_pnl(account_id, marks)
 
     def equity(self, account_id: AccountId, marks: Marks) -> Money:
         """Cash plus the market value of open positions.
@@ -192,7 +238,9 @@ class Bookkeeper:
         to close them. Equivalently -- and asserted as a property --
         ``equity == deposits + admin adjustments + realised - fees + unrealised``.
         """
-        return self.cash(account_id) + self.portfolio.market_value(account_id, marks)
+        return self.cash(account_id) + (self.hedge_portfolio or self.portfolio).market_value(
+            account_id, marks
+        )
 
     def account_ids(self) -> tuple[AccountId, ...]:
         """Every account known to either projection."""

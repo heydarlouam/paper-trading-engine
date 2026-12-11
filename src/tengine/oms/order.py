@@ -27,6 +27,7 @@ from tengine.core.events import (
     OrderId,
     OrderStatus,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
@@ -54,6 +55,8 @@ class Order:
 
     limit_price: Price | None = None
     stop_price: Price | None = None
+    position_id: PositionId | None = None
+    """Target position for a reduce-only order; absent for a new independent leg."""
     status: OrderStatus = OrderStatus.NEW
     filled_quantity: Quantity = _NOTHING_FILLED
     triggered: bool = False
@@ -114,6 +117,41 @@ class Order:
         if self.triggered:
             raise ValueError(f"{self.order_id} has already been triggered")
         return replace(self, triggered=True)
+
+    def with_amendment(
+        self,
+        *,
+        quantity: Quantity,
+        limit_price: Price | None,
+        stop_price: Price | None,
+        time_in_force: TimeInForce,
+        arrival: int | None = None,
+    ) -> Order:
+        """Replace mutable terms while preserving identity and filled history."""
+        if not quantity.is_positive:
+            raise ValueError("amended quantity must be positive")
+        if quantity < self.filled_quantity:
+            raise ValueError("amended quantity cannot be below already-filled quantity")
+        needs_limit = self.order_type in (OrderType.LIMIT, OrderType.STOP_LIMIT)
+        needs_stop = self.order_type in (OrderType.STOP, OrderType.STOP_LIMIT)
+        if needs_limit != (limit_price is not None):
+            raise ValueError(f"{self.order_type.value} order has invalid limit-price fields")
+        if needs_stop != (stop_price is not None):
+            raise ValueError(f"{self.order_type.value} order has invalid stop-price fields")
+        if limit_price is not None and not limit_price.is_positive:
+            raise ValueError("amended limit price must be positive")
+        if stop_price is not None and not stop_price.is_positive:
+            raise ValueError("amended stop price must be positive")
+        if self.is_stop and self.triggered and stop_price != self.stop_price:
+            raise ValueError("a triggered stop order's trigger price can no longer be amended")
+        return replace(
+            self,
+            quantity=quantity,
+            limit_price=limit_price,
+            stop_price=stop_price,
+            time_in_force=time_in_force,
+            arrival=self.arrival if arrival is None else arrival,
+        )
 
     def with_fill(self, quantity: Quantity) -> Order:
         """Apply a fill of ``quantity``, advancing the status accordingly.

@@ -23,16 +23,17 @@ reason, and the buying power at the moment it was refused.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from tengine.core.events import (
     AccountId,
     MarginStatusChanged,
+    OrderAmendRequested,
     OrderFilled,
     OrderRiskRejected,
     OrderSubmitted,
 )
-from tengine.core.fixed import Money, Price, Rounding
+from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.oms.order import Order
@@ -79,7 +80,7 @@ class RiskGate:
         pending_cash = Money.zero()
         is_margin = self.is_margin(account_id)
         for order in self.engine.working_orders():
-            if order.account_id != account_id:
+            if order.account_id != account_id or order.position_id is not None:
                 continue
             price = self._pending_order_price(order)
             if price is None or not order.leaves_quantity.is_positive:
@@ -149,10 +150,146 @@ class RiskGate:
 
     # ---- screening ----------------------------------------------------------
 
+    def screen_amendment(
+        self, event: OrderAmendRequested, current: Order
+    ) -> OrderRiskRejected | None:
+        """Re-screen the amended remaining quantity after releasing its old reserve."""
+        snapshot = self.snapshot(event.account_id, event.ts_ns)
+        old_price = self._pending_order_price(current)
+        if (
+            current.position_id is None
+            and old_price is not None
+            and current.leaves_quantity.is_positive
+        ):
+            old_notional = old_price.notional(
+                current.leaves_quantity,
+                Rounding.UP,
+                self.books.portfolio.multiplier(current.instrument_id),
+            )
+            if snapshot.is_margin_account:
+                old_reserve = initial_requirement(old_notional, self.policy)
+                snapshot = replace(snapshot, pending_margin=snapshot.pending_margin - old_reserve)
+            else:
+                snapshot = replace(snapshot, pending_cash=snapshot.pending_cash - old_notional)
+
+        if current.position_id is not None:
+            target = next(
+                (item for item in snapshot.positions if item.position_id == current.position_id),
+                None,
+            )
+            if target is None:
+                return OrderRiskRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    instrument_id=current.instrument_id,
+                    side=current.side,
+                    order_type=current.order_type,
+                    quantity=event.quantity - current.filled_quantity,
+                    reason="target position no longer exists",
+                    required=Money.zero(),
+                    available=Money.zero(),
+                )
+            other_reserved = sum(
+                (
+                    item.leaves_quantity
+                    for item in self.engine.working_orders()
+                    if item.order_id != current.order_id and item.position_id == current.position_id
+                ),
+                Quantity.zero(),
+            )
+            new_leaves = event.quantity - current.filled_quantity
+            if other_reserved + new_leaves > abs(Quantity(target.quantity.raw)):
+                return OrderRiskRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    instrument_id=current.instrument_id,
+                    side=current.side,
+                    order_type=current.order_type,
+                    quantity=new_leaves,
+                    reason="amended close volume exceeds the unreserved target position",
+                    required=Money.zero(),
+                    available=Money.zero(),
+                )
+
+        amended = OrderSubmitted(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            instrument_id=current.instrument_id,
+            side=current.side,
+            order_type=current.order_type,
+            quantity=event.quantity - current.filled_quantity,
+            time_in_force=event.time_in_force,
+            limit_price=event.limit_price,
+            stop_price=event.stop_price,
+            position_id=current.position_id,
+        )
+        if not amended.quantity.is_positive:
+            return None
+        assessment = assess(snapshot, self.policy)
+        decision = evaluate(
+            amended,
+            snapshot,
+            self.policy,
+            assessment,
+            reference_price=(
+                amended.limit_price
+                or amended.stop_price
+                or mark_of(self.engine, amended.instrument_id)
+            ),
+            multiplier=self.books.portfolio.multiplier(amended.instrument_id),
+        )
+        if decision.allowed:
+            return None
+        return OrderRiskRejected(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            instrument_id=current.instrument_id,
+            side=current.side,
+            order_type=current.order_type,
+            quantity=amended.quantity,
+            reason=decision.reason,
+            required=decision.required,
+            available=decision.available,
+        )
+
     def screen(self, order: OrderSubmitted) -> OrderRiskRejected | None:
         """Refuse an order, or return None to let it through to the engine."""
         snapshot = self.snapshot(order.account_id, order.ts_ns)
         assessment = assess(snapshot, self.policy)
+
+        if order.position_id is not None:
+            target = next(
+                (item for item in snapshot.positions if item.position_id == order.position_id),
+                None,
+            )
+            reserved = sum(
+                (
+                    item.leaves_quantity
+                    for item in self.engine.working_orders()
+                    if item.position_id == order.position_id
+                ),
+                Quantity.zero(),
+            )
+            if target is None or order.quantity + reserved > abs(Quantity(target.quantity.raw)):
+                reason = (
+                    "target position is missing or close volume exceeds its unreserved quantity"
+                )
+                return OrderRiskRejected(
+                    ts_ns=order.ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    instrument_id=order.instrument_id,
+                    side=order.side,
+                    order_type=order.order_type,
+                    quantity=order.quantity,
+                    reason=reason,
+                    required=Money.zero(),
+                    available=Money.zero(),
+                )
 
         decision = evaluate(
             order,

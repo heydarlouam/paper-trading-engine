@@ -77,6 +77,9 @@ from tengine.core.events import (
     MarketQuote,
     MarketTrade,
     OrderAccepted,
+    OrderAmended,
+    OrderAmendRejected,
+    OrderAmendRequested,
     OrderCanceled,
     OrderCancelRejected,
     OrderCancelRequested,
@@ -87,6 +90,7 @@ from tengine.core.events import (
     OrderSubmitted,
     OrderTriggered,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
     TradeExecuted,
@@ -178,6 +182,8 @@ class EngineState:
             return self._on_submit(event)
         if isinstance(event, OrderCancelRequested):
             return self._on_cancel_request(event)
+        if isinstance(event, OrderAmendRequested):
+            return self._on_amend_request(event)
         if isinstance(event, MarketQuote | MarketTrade):
             return self._on_market(event)
         return []
@@ -216,6 +222,7 @@ class EngineState:
             arrival=self._arrival_seq,
             limit_price=event.limit_price,
             stop_price=event.stop_price,
+            position_id=event.position_id,
             triggered=not is_stop,
         ).with_status(OrderStatus.PENDING)
 
@@ -266,6 +273,82 @@ class EngineState:
         return None
 
     # ---- cancellation -------------------------------------------------------
+
+    def _on_amend_request(self, event: OrderAmendRequested) -> list[Event]:
+        instrument_id = self._seen.get(event.order_id)
+        book = self._books.get(instrument_id) if instrument_id is not None else None
+        order = book.get(event.order_id) if book is not None else None
+
+        def reject(reason: str) -> list[Event]:
+            return [
+                OrderAmendRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason=reason,
+                )
+            ]
+
+        if order is None or book is None:
+            return reject("order is not working and cannot be amended")
+        if order.account_id != event.account_id:
+            return reject("order belongs to another account")
+        if (
+            order.quantity != event.expected_quantity
+            or order.filled_quantity != event.expected_filled_quantity
+            or order.limit_price != event.expected_limit_price
+            or order.stop_price != event.expected_stop_price
+            or order.time_in_force != event.expected_time_in_force
+        ):
+            return reject("order changed since it was loaded; refresh and try again")
+        loses_priority = (
+            event.quantity > order.quantity
+            or event.limit_price != order.limit_price
+            or event.stop_price != order.stop_price
+        )
+        arrival = self._arrival_seq + 1 if loses_priority else order.arrival
+        try:
+            amended = order.with_amendment(
+                quantity=event.quantity,
+                limit_price=event.limit_price,
+                stop_price=event.stop_price,
+                time_in_force=event.time_in_force,
+                arrival=arrival,
+            )
+        except ValueError as error:
+            return reject(str(error))
+        if (
+            amended.quantity == order.quantity
+            and amended.limit_price == order.limit_price
+            and amended.stop_price == order.stop_price
+            and amended.time_in_force == order.time_in_force
+        ):
+            return reject("no order terms were changed")
+        if loses_priority:
+            self._arrival_seq += 1
+        amendment = OrderAmended(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            quantity=amended.quantity,
+            limit_price=amended.limit_price,
+            stop_price=amended.stop_price,
+            time_in_force=amended.time_in_force,
+        )
+        if amended.leaves_quantity.is_zero:
+            amended = amended.with_status(OrderStatus.CANCELED)
+            book.update(amended)
+            return [
+                amendment,
+                OrderCanceled(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason="remaining quantity canceled by amendment",
+                ),
+            ]
+        book.update(amended)
+        return [amendment]
 
     def _on_cancel_request(self, event: OrderCancelRequested) -> list[Event]:
         instrument_id = self._seen.get(event.order_id)
@@ -377,6 +460,7 @@ class EngineState:
                         quantity=fill.quantity,
                     ),
                     leaves_quantity=filled.leaves_quantity,
+                    position_id=order.position_id or PositionId(str(order.order_id)),
                 )
             )
 
@@ -450,6 +534,7 @@ class EngineState:
                 quantity=trade.quantity,
             ),
             leaves_quantity=filled.leaves_quantity,
+            position_id=order.position_id or PositionId(str(order.order_id)),
         )
 
     def _retire_one_shot(self, book: OrderBook, ts_ns: int) -> list[Event]:

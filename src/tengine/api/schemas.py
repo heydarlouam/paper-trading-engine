@@ -25,6 +25,7 @@ __all__ = [
     "AdminAdjustmentIn",
     "AdminAdjustmentOut",
     "AdminAdjustmentRecordOut",
+    "AmendOrder",
     "BalancesOut",
     "BookOut",
     "ClosePositionIn",
@@ -250,6 +251,8 @@ class UserOut(Base):
     id: str
     email: str
     is_admin: bool
+    is_active: bool
+    created_at_ns: int
 
 
 # ---- accounts and instruments ----------------------------------------------
@@ -329,6 +332,39 @@ class PlaceOrder(Base):
     time_in_force: TimeInForce = TimeInForce.DAY
     limit_price: Annotated[str, _DECIMAL] | None = None
     stop_price: Annotated[str, _DECIMAL] | None = None
+    position_id: Annotated[str, Field(min_length=1, max_length=160)] | None = None
+
+    @field_validator("quantity")
+    @classmethod
+    def _positive_quantity(cls, value: str) -> str:
+        if not Quantity.parse(value).is_positive:
+            raise ValueError("quantity must be positive")
+        return value
+
+    @field_validator("limit_price", "stop_price")
+    @classmethod
+    def _positive_price(cls, value: str | None) -> str | None:
+        if value is not None and not Price.parse(value).is_positive:
+            raise ValueError("price must be positive")
+        return value
+
+    def parsed_quantity(self) -> Quantity:
+        return Quantity.parse(self.quantity)
+
+    def parsed_limit(self) -> Price | None:
+        return None if self.limit_price is None else Price.parse(self.limit_price)
+
+    def parsed_stop(self) -> Price | None:
+        return None if self.stop_price is None else Price.parse(self.stop_price)
+
+
+class AmendOrder(Base):
+    """Complete replacement terms for an existing working order."""
+
+    quantity: Annotated[str, Field(pattern=r"^\d+(\.\d+)?$")]
+    time_in_force: TimeInForce
+    limit_price: Annotated[str, _DECIMAL] | None
+    stop_price: Annotated[str, _DECIMAL] | None
 
     @field_validator("quantity")
     @classmethod
@@ -396,10 +432,12 @@ class OrderOut(Base):
     status: str
     quantity: str
     filled_quantity: str
+    leaves_quantity: str
     limit_price: str | None
     stop_price: str | None
     created_at_ns: int
     updated_at_ns: int
+    position_id: str | None = None
 
 
 class FillOut(Base):
@@ -411,9 +449,11 @@ class FillOut(Base):
     quantity: str
     fees: str
     executed_at_ns: int
+    position_id: str | None = None
 
 
 class PositionOut(Base):
+    position_id: str
     account_id: str
     symbol: str
     quantity: str

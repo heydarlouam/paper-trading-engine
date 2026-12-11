@@ -27,6 +27,8 @@ export interface User {
   id: string;
   email: string;
   is_admin: boolean;
+  is_active: boolean;
+  created_at_ns: number;
 }
 
 export interface Account {
@@ -63,6 +65,7 @@ export interface Balances {
 }
 
 export interface Position {
+  position_id: string;
   account_id: string;
   symbol: string;
   quantity: string;
@@ -83,10 +86,12 @@ export interface Order {
   status: string;
   quantity: string;
   filled_quantity: string;
+  leaves_quantity: string;
   limit_price: string | null;
   stop_price: string | null;
   created_at_ns: number;
   updated_at_ns: number;
+  position_id: string | null;
 }
 
 export interface Fill {
@@ -98,6 +103,7 @@ export interface Fill {
   quantity: string;
   fees: string;
   executed_at_ns: number;
+  position_id: string | null;
 }
 
 export interface DepthLevel {
