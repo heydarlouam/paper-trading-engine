@@ -237,9 +237,31 @@ class EngineRunner:
             if precondition_failure is not None:
                 raise SubmissionRefused(precondition_failure)
 
-        # Enforce DAY expiry before every later command or market event, so a delayed
-        # heartbeat can never let an expired order fill or reserve buying power.
         preflight_produced: list[Event] = []
+        preflight_source: Event | None = None
+
+        if isinstance(event, AdminBalanceAdjusted):
+            self.books.validate_admin_adjustment(event)
+        if isinstance(event, FundsWithdrawn):
+            self.books.validate_withdrawal(event)
+            if self.risk is not None:
+                snapshot = self.risk.snapshot(event.account_id, event.ts_ns)
+                if snapshot.is_margin_account:
+                    reserved = (
+                        maintenance_requirement(snapshot, self.risk.policy).total
+                        + snapshot.pending_margin
+                    )
+                    if snapshot.equity - event.amount < reserved:
+                        raise ValueError(
+                            "withdrawal would breach maintenance or pending margin reserves"
+                        )
+                elif snapshot.cash - event.amount < snapshot.pending_cash:
+                    raise ValueError("withdrawal would consume cash reserved for pending orders")
+        if isinstance(event, FundsDeposited):
+            self.books.validate_deposit(event)
+
+        # Enforce DAY expiry after request validation but before risk screening or
+        # market execution. The sweep is journalled so restart reproduces the transition.
         if not isinstance(event, OrderExpirySweep):
             due = any(
                 order.time_in_force is TimeInForce.DAY
@@ -249,15 +271,47 @@ class EngineRunner:
             )
             if due:
                 sweep = OrderExpirySweep(ts_ns=event.ts_ns)
+                preflight_source = sweep
                 self.journal.append(sweep)
                 expired = self.engine.apply(sweep)
                 if expired:
                     self.journal.append_all(expired)
                     preflight_produced.extend(expired)
 
+        if isinstance(event, OrderAmendRequested) and self.risk is not None:
+            current = self.engine.order(event.order_id)
+            if current is not None:
+                refusal = self.risk.screen_amendment(event, current)
+                if refusal is not None:
+                    rejected = OrderAmendRejected(
+                        ts_ns=event.ts_ns,
+                        account_id=event.account_id,
+                        order_id=event.order_id,
+                        reason=refusal.reason,
+                    )
+                    self.journal.append(rejected)
+                    if preflight_source is not None and preflight_produced:
+                        await self._commit_preflight(preflight_source, preflight_produced)
+                    await self.bus.publish(rejected)
+                    self.processed += 1
+                    return [*preflight_produced, rejected]
+
+        # 0. Pre-trade risk, *before* anything is journalled. A refused order is
+        #    recorded as a single self-contained OrderRiskRejected and the submission is
+        #    never written, so a replayed journal cannot hand the engine an order that
+        #    was refused in the live run. See runtime.risk_gate for why that matters.
+        if isinstance(event, OrderSubmitted) and self.risk is not None:
+            refusal = self.risk.screen(event)
+            if refusal is not None:
+                self.journal.append(refusal)
+                if preflight_source is not None and preflight_produced:
+                    await self._commit_preflight(preflight_source, preflight_produced)
+                await self.bus.publish(refusal)
+                self.processed += 1
+                return [*preflight_produced, refusal]
+
         # A manual market close supersedes SL/TP on the same position. Retire
-        # the protection group before risk screening so it cannot reserve the
-        # quantity the user is explicitly asking to close.
+        # the protection group only after the close has passed risk screening.
         if (
             isinstance(event, OrderSubmitted)
             and event.position_id is not None
@@ -280,54 +334,6 @@ class EngineRunner:
                     if canceled:
                         self.journal.append_all(canceled)
                         preflight_produced.extend(canceled)
-
-        if isinstance(event, AdminBalanceAdjusted):
-            self.books.validate_admin_adjustment(event)
-        if isinstance(event, FundsWithdrawn):
-            self.books.validate_withdrawal(event)
-            if self.risk is not None:
-                snapshot = self.risk.snapshot(event.account_id, event.ts_ns)
-                if snapshot.is_margin_account:
-                    reserved = (
-                        maintenance_requirement(snapshot, self.risk.policy).total
-                        + snapshot.pending_margin
-                    )
-                    if snapshot.equity - event.amount < reserved:
-                        raise ValueError(
-                            "withdrawal would breach maintenance or pending margin reserves"
-                        )
-                elif snapshot.cash - event.amount < snapshot.pending_cash:
-                    raise ValueError("withdrawal would consume cash reserved for pending orders")
-        if isinstance(event, FundsDeposited):
-            self.books.validate_deposit(event)
-
-        if isinstance(event, OrderAmendRequested) and self.risk is not None:
-            current = self.engine.order(event.order_id)
-            if current is not None:
-                refusal = self.risk.screen_amendment(event, current)
-                if refusal is not None:
-                    rejected = OrderAmendRejected(
-                        ts_ns=event.ts_ns,
-                        account_id=event.account_id,
-                        order_id=event.order_id,
-                        reason=refusal.reason,
-                    )
-                    self.journal.append(rejected)
-                    await self.bus.publish(rejected)
-                    self.processed += 1
-                    return [rejected]
-
-        # 0. Pre-trade risk, *before* anything is journalled. A refused order is
-        #    recorded as a single self-contained OrderRiskRejected and the submission is
-        #    never written, so a replayed journal cannot hand the engine an order that
-        #    was refused in the live run. See runtime.risk_gate for why that matters.
-        if isinstance(event, OrderSubmitted) and self.risk is not None:
-            refusal = self.risk.screen(event)
-            if refusal is not None:
-                self.journal.append(refusal)
-                await self.bus.publish(refusal)
-                self.processed += 1
-                return [refusal]
 
         # A pending order is screened again immediately before the market event
         # can trigger or fill it. These rejection commands are journalled first so
@@ -429,6 +435,13 @@ class EngineRunner:
 
         self.processed += 1
         return produced
+
+    async def _commit_preflight(self, source: Event, produced: Sequence[Event]) -> None:
+        """Project durable preflight transitions if the following command is refused."""
+        transactions = self.books.apply_all(produced)
+        await self._project(source, produced, transactions)
+        for outcome in produced:
+            await self.bus.publish(outcome)
 
     def _position_protection_followups(self, produced: Sequence[Event]) -> list[Event]:
         """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
