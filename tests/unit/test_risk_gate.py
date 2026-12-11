@@ -67,7 +67,6 @@ def test_expired_day_order_releases_its_pending_margin_reservation() -> None:
     assert after.pending_margin.is_zero
 
 
-
 def test_pending_stop_is_revalidated_against_buying_power_at_quote_trigger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
