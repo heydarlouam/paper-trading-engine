@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from dataclasses import replace
+
+import pytest
 
 from tengine.core.events import Side
 from tengine.core.fixed import Price, Quantity
