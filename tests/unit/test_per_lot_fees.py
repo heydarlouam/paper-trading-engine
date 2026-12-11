@@ -71,6 +71,27 @@ def test_rejects_non_positive_fill_quantity(lots: str) -> None:
         )
 
 
+def test_fractional_nano_fee_rounds_up() -> None:
+    model = PerLotFees(per_lot=Money(1))
+    fee = model.compute(
+        side=Side.BUY,
+        price=Price.parse("100"),
+        quantity=Quantity.parse("0.10"),
+    )
+
+    assert fee == Money(1)
+
+
+def test_engine_default_charges_commission_on_an_actual_fill() -> None:
+    engine = EngineState(fill_model=QuoteDrivenFillModel(slippage=NoSlippage()))
+    engine.apply(market_order("default-fee", "0.01"))
+
+    fills = [event for event in engine.apply(quote(2, "1")) if isinstance(event, OrderFilled)]
+
+    assert len(fills) == 1
+    assert fills[0].fees == Money.parse("0.40")
+
+
 def market_order(order_id: str, lots: str) -> OrderSubmitted:
     return OrderSubmitted(
         ts_ns=1,

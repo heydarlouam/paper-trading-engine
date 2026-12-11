@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Final, Protocol, runtime_checkable
 
 from tengine.core.events import Side
-from tengine.core.fixed import SCALE_FACTOR, Money, Price, Quantity, Rounding
+from tengine.core.fixed import SCALE_FACTOR, Money, Price, Quantity, Rounding, div_round
 
 __all__ = ["BasisPointFees", "FeeModel", "PerLotFees", "PerUnitFees", "ZeroFees"]
 
@@ -85,7 +85,7 @@ class PerLotFees:
     ) -> Money:
         if not quantity.is_positive:
             raise ValueError("commission quantity must be positive")
-        return Money((self.per_lot.raw * quantity.raw) // SCALE_FACTOR)
+        return Money(div_round(self.per_lot.raw * quantity.raw, SCALE_FACTOR, Rounding.UP))
 
 
 @dataclass(frozen=True, slots=True)
