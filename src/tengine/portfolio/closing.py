@@ -31,14 +31,15 @@ def pending_closing_quantity(
 ) -> Quantity:
     """Lots already promised to closing this position by working orders.
 
-    A close that is resting or waiting for the next quote is still committed volume. If
-    it were not counted, a second request would pass the position check and later fill
-    against a position the first close had already taken.
+    A close that is resting or waiting for the next quote is still committed volume. SL/TP
+    protection groups are excluded here because a new market close atomically retires that
+    pair inside the runner before the close is admitted.
     """
     total = Quantity.zero()
     for order in working:
         if (
-            order.account_id == account
+            order.protection_group_id is None
+            and order.account_id == account
             and order.instrument_id == instrument_id
             and order.side is side
             and (position_id is None or order.position_id == position_id)
