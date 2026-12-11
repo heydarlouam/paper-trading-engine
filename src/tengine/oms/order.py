@@ -53,6 +53,9 @@ class Order:
     arrival: int
     """Monotonic sequence assigned at acceptance. The FIFO tiebreaker within a price level."""
 
+    accepted_at_ns: int = 0
+    """UTC epoch nanoseconds when accepted; anchors deterministic DAY expiry."""
+
     limit_price: Price | None = None
     stop_price: Price | None = None
     position_id: PositionId | None = None
