@@ -4,7 +4,8 @@ Phase 1 of the production-hardening mission. This document records what the back
 **actually does**, what it only claims, and what is missing, with the evidence behind
 each statement.
 
-Audit date: 2026-12-11. Upstream branch: `master`; this register is being refreshed against the current tree.
+Audit date: 2026-12-10. Upstream branch: `master` at `6c348c1` (latest commit on
+GitHub: "Delete docs/legal directory").
 
 ## How this audit was run
 
@@ -87,7 +88,7 @@ Severity: **critical** = wrong money or a security hole in normal operation;
 | F-10 | Ops | medium | Only `/health` exists. It mixes liveness with feed stats and database dialect, and there is no readiness endpoint that answers "can this instance serve traffic now" (database reachable, journal writable, feed connected). | `api/app.py` defines `/health` only | **PARTIALLY IMPLEMENTED** |
 | F-11 | Market data | medium | The Alpaca feed can never select an instrument: every configured symbol is in `_NON_EQUITY_SYMBOLS`, so `build_feed("alpaca", ...)` always raises. The adapter is present, documented and dead for this universe. | `runtime/feeds.py`: `wanted = [s for s in symbols if s not in _NON_EQUITY_SYMBOLS]` | **NOT VERIFIED** (no live credentials) |
 | F-12 | Instruments | medium | Instruments are not data-driven. The universe is hardcoded twice (`Settings.symbols`, `_INSTRUMENTS`), seeding **refuses** any other set, and specs carry no tick size, base/quote currency, trading session, provider mapping or volume unit. `min/max/step = 0.01/1.00/0.01` is written inline for all seven. No Forex instrument exists. | `persistence/bootstrap.py`, `api/config.py` | **PARTIALLY IMPLEMENTED** |
-| F-13 | Fees | medium | `EngineState` defaulted to `ZeroFees`, allowing a construction or replay path to silently omit the platform commission. | Default changed to `PerLotFees` (USD 40 per standard lot per fill side); default-fee unit test covers a 0.25-lot charge. | **FIXED IN CODE; CI PENDING** |
+| F-13 | Fees | medium | `EngineState` defaults to `ZeroFees`; commission is only correct because `api/app.py` and `runtime/recovery.py` are passed `PerLotFees()`. Unit tests rely on the zero default (`test_fees.py` asserts `isinstance(EngineState().fee_model, ZeroFees)`), so a new construction path that forgets the argument silently trades without the 40 USD/lot commission. | `engine/state.py:159`, `api/app.py:89` | **OPEN** |
 | F-14 | Orders | medium | Order submission has no client-supplied idempotency key. A retried `POST /orders` after a timeout creates a second order. Deposit, withdrawal, admin adjustment and status change do take `Idempotency-Key`; order placement does not. | `admin.py` headers vs `PlaceOrder` schema | **NOT IMPLEMENTED** |
 | F-15 | Liquidation | low | Liquidation orders are created with `OrderId(f"liq-{uuid.uuid4().hex[:16]}")`, so order ids differ between a live run and any regeneration. Replay is still correct (the journal holds the ids), but ids are not reproducible outside it. | `runtime/margin_watch.py` | **OPEN** (accepted, documented) |
 | F-16 | Docker | high | `docker-compose.yml` runs SQLite only, has no PostgreSQL service, no healthcheck on the API, and no migration ordering. Docker cannot be executed here. | compose file; docker missing in environment | **BLOCKED** |
