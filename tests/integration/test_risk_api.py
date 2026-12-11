@@ -297,7 +297,7 @@ class TestBuyingPowerIsEnforced:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert Decimal(after_amendment["pending_margin"]) < original_reserve
-        assert accepted.json()["quantity"] == "0.40"
+        assert accepted.json()["quantity"] == "0.4"
 
     async def test_partial_fill_moves_reservation_into_open_exposure(
         self, client: httpx.AsyncClient
