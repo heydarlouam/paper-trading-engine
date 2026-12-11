@@ -1,8 +1,8 @@
 {"event_type":"order.accepted","payload":{"account_id":"acct-alice","order_id":"bid-100","ts_ns":1000},"version":1}
 {"event_type":"order.accepted","payload":{"account_id":"acct-alice","order_id":"bid-101","ts_ns":1100},"version":1}
 {"event_type":"order.accepted","payload":{"account_id":"acct-alice","order_id":"ask-105","ts_ns":1200},"version":1}
-{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-1","instrument_id":"AAPL","leaves_quantity":"0","order_id":"bid-101","price":"100.07","quantity":"50","side":"BUY","ts_ns":2000},"version":1}
-{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-2","instrument_id":"AAPL","leaves_quantity":"0","order_id":"bid-100","price":"100","quantity":"50","side":"BUY","ts_ns":3000},"version":1}
-{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-3","instrument_id":"AAPL","leaves_quantity":"0","order_id":"ask-105","price":"105","quantity":"50","side":"SELL","ts_ns":5000},"version":1}
+{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-1","instrument_id":"AAPL","leaves_quantity":"0","order_id":"bid-101","position_id":"bid-101","price":"100.07","quantity":"50","side":"BUY","ts_ns":2000},"version":1}
+{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-2","instrument_id":"AAPL","leaves_quantity":"0","order_id":"bid-100","position_id":"bid-100","price":"100","quantity":"50","side":"BUY","ts_ns":3000},"version":1}
+{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-3","instrument_id":"AAPL","leaves_quantity":"0","order_id":"ask-105","position_id":"ask-105","price":"105","quantity":"50","side":"SELL","ts_ns":5000},"version":1}
 {"event_type":"order.accepted","payload":{"account_id":"acct-alice","order_id":"cross","ts_ns":6000},"version":1}
-{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-4","instrument_id":"AAPL","leaves_quantity":"0","order_id":"cross","price":"105.5733","quantity":"25","side":"BUY","ts_ns":7000},"version":1}
+{"event_type":"order.filled","payload":{"account_id":"acct-alice","fees":"0","fill_id":"fill-4","instrument_id":"AAPL","leaves_quantity":"0","order_id":"cross","position_id":"cross","price":"105.5733","quantity":"25","side":"BUY","ts_ns":7000},"version":1}
