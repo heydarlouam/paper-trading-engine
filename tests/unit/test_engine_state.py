@@ -381,6 +381,31 @@ class TestTriggerRiskRejection:
         assert engine.apply(quote(3, "101", "102")) == []
 
 
+    def test_partial_order_trigger_rejection_cancels_only_the_residual(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(
+            submit(1, "partial-risk-stop", OrderType.STOP, side=Side.BUY, quantity=10, stop="101")
+        )
+        fills = engine.apply(quote(2, "100", "101", ask_size=5))
+        assert any(isinstance(event, OrderFilled) for event in fills)
+        current = engine.order(OrderId("partial-risk-stop"))
+        assert current is not None
+        assert current.filled_quantity == Quantity.parse("5")
+
+        rejected = engine.apply(
+            OrderTriggerRejectRequested(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=OrderId("partial-risk-stop"),
+                reason="buying power fell before residual execution",
+            )
+        )
+        assert len(rejected) == 1
+        assert isinstance(rejected[0], OrderCanceled)
+        assert engine.order(OrderId("partial-risk-stop")) is None
+
+
 class TestCancellation:
     def test_a_working_order_can_be_cancelled(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.LIMIT, limit="50"))
