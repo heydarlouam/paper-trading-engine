@@ -457,7 +457,7 @@ class EngineRunner:
         protection_metadata: dict[OrderId, tuple[PositionId, str]],
     ) -> list[Event]:
         """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
-        triggered_groups: dict[str, tuple[OrderId, int, PositionId]] = {}
+        triggered_groups: dict[tuple[PositionId, str], tuple[OrderId, int]] = {}
         for event in produced:
             if not isinstance(event, OrderTriggered):
                 continue
@@ -465,12 +465,16 @@ class EngineRunner:
             if metadata is None:
                 continue
             position_id, group_id = metadata
-            triggered_groups[group_id] = (event.order_id, event.ts_ns, position_id)
+            triggered_groups[(position_id, group_id)] = (event.order_id, event.ts_ns)
 
         followups: list[Event] = []
-        for group_id, (triggered_order_id, ts_ns, _) in triggered_groups.items():
+        for (position_id, group_id), (triggered_order_id, ts_ns) in triggered_groups.items():
             for order in self.engine.working_orders():
-                if order.protection_group_id == group_id and order.order_id != triggered_order_id:
+                if (
+                    order.position_id == position_id
+                    and order.protection_group_id == group_id
+                    and order.order_id != triggered_order_id
+                ):
                     followups.append(
                         OrderCancelRequested(
                             ts_ns=ts_ns,
@@ -484,7 +488,7 @@ class EngineRunner:
             for event in produced
             if isinstance(event, OrderFilled) and event.position_id is not None
         }
-        for _, ts_ns, position_id in triggered_groups.values():
+        for (position_id, _), (_, ts_ns) in triggered_groups.items():
             affected_times[position_id] = ts_ns
 
         for position_id, ts_ns in affected_times.items():
@@ -500,7 +504,9 @@ class EngineRunner:
             for order in active:
                 order_group_id = order.protection_group_id
                 triggered = (
-                    triggered_groups.get(order_group_id) if order_group_id is not None else None
+                    triggered_groups.get((position_id, order_group_id))
+                    if order_group_id is not None
+                    else None
                 )
                 if triggered is not None and order.order_id != triggered[0]:
                     continue
