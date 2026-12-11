@@ -91,6 +91,7 @@ from tengine.core.events import (
     OrderStatus,
     OrderSubmitted,
     OrderTriggered,
+    OrderTriggerRejectRequested,
     OrderType,
     PositionId,
     Side,
@@ -189,6 +190,8 @@ class EngineState:
             return self._on_amend_request(event)
         if isinstance(event, OrderExpirySweep):
             return self._on_expiry_sweep(event)
+        if isinstance(event, OrderTriggerRejectRequested):
+            return self._on_trigger_reject(event)
         if isinstance(event, MarketQuote | MarketTrade):
             return self._on_market(event)
         return []
@@ -406,6 +409,25 @@ class EngineState:
                 account_id=order.account_id,
                 order_id=order.order_id,
                 reason=reason,
+            )
+        ]
+
+    def _on_trigger_reject(self, event: OrderTriggerRejectRequested) -> list[Event]:
+        """Retire a pending order rejected by the runtime's trigger-time risk gate."""
+        instrument_id = self._seen.get(event.order_id)
+        book = self._books.get(instrument_id) if instrument_id is not None else None
+        order = book.get(event.order_id) if book is not None else None
+        if order is None or book is None:
+            return []
+        if order.account_id != event.account_id:
+            raise ValueError("trigger rejection account does not own the pending order")
+        book.update(order.with_status(OrderStatus.REJECTED))
+        return [
+            OrderRejected(
+                ts_ns=event.ts_ns,
+                account_id=order.account_id,
+                order_id=order.order_id,
+                reason=event.reason,
             )
         ]
 
