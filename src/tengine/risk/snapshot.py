@@ -31,7 +31,6 @@ __all__ = ["AccountSnapshot", "PositionExposure", "snapshot_of"]
 class PositionExposure:
     """One position, valued. Signed quantity, unsigned market value."""
 
-    position_id: PositionId = field(default_factory=lambda: PositionId("legacy"))
     instrument_id: InstrumentId
     quantity: Money
     """Signed size, carried as Money purely so the arithmetic below stays in one type."""
@@ -42,6 +41,7 @@ class PositionExposure:
     is_long: bool
     marked: bool
     """Whether a live price was available. An unmarked position falls back to cost."""
+    position_id: PositionId = field(default_factory=lambda: PositionId("legacy"))
     position_id: PositionId = PositionId("legacy")
 
 
