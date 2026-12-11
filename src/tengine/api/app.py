@@ -44,6 +44,7 @@ from tengine.persistence.bootstrap import (
     load_margin_accounts,
     seed_instruments,
 )
+from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
 from tengine.persistence.session import (
     acquire_postgres_writer_lock,
     create_all,
@@ -92,6 +93,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         books = Bookkeeper(multipliers)
 
         report = recover(engine=engine, books=books, journal=journal)
+        if not books.hedge_mode_active:
+            # One durable cutover point: legacy journal history is first replayed
+            # through the old netted portfolio, then each surviving holding becomes
+            # one explicit legacy hedge leg. New fills are position-addressed.
+            activation = HedgeModeActivated(ts_ns=LiveClock().now_ns(), mode_version=1)
+            journal.append(activation)
+            books.apply(activation)
+            async with session_scope(factory) as session:
+                await ProjectionWriter(session).write(
+                    ProjectionBatch(source=activation), books
+                )
         writer_lock = await acquire_postgres_writer_lock(engine_db)
         logger.info(
             "recovered %d events (seq %d), %d working orders across %d accounts",
