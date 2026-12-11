@@ -34,6 +34,8 @@ from tengine.core.events import (
     FundsDeposited,
     FundsWithdrawn,
     OrderAccepted,
+    OrderAmendRequested,
+    OrderAmended,
     OrderCanceled,
     OrderFilled,
     OrderRejected,
@@ -86,6 +88,19 @@ class ProjectionWriter:
         if isinstance(batch.source, FundsDeposited) and batch.source.request_id is not None:
             await self._approve_deposit_request(batch.source)
             touched.add(batch.source.account_id)
+
+        if isinstance(batch.source, OrderAmendRequested):
+            amended = next(
+                (
+                    event for event in batch.produced
+                    if isinstance(event, OrderAmended)
+                    and event.order_id == batch.source.order_id
+                ),
+                None,
+            )
+            if amended is not None:
+                await self._amend_order(amended)
+                touched.add(amended.account_id)
 
         if isinstance(batch.source, OrderSubmitted):
             rejected = any(
@@ -147,6 +162,20 @@ class ProjectionWriter:
             )
         )
         await self._session.flush()
+
+    async def _amend_order(self, event: OrderAmended) -> None:
+        order = await self._session.get(models.Order, str(event.order_id))
+        if order is None:
+            raise ValueError("amended order is missing from the read model")
+        if order.status.is_terminal:
+            raise ValueError("terminal orders cannot be amended")
+        if event.quantity < order.filled_quantity:
+            raise ValueError("amended quantity is below the persisted filled quantity")
+        order.quantity = event.quantity
+        order.limit_price = event.limit_price
+        order.stop_price = event.stop_price
+        order.time_in_force = event.time_in_force
+        order.updated_at_ns = event.ts_ns
 
     async def _insert_fill(self, event: OrderFilled) -> None:
         self._session.add(
