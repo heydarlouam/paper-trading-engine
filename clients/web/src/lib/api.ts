@@ -60,6 +60,10 @@ export interface AdminFinancialRequest {
 }
 
 
+export interface UserFinancialRequest extends AdminFinancialRequest {
+  idempotency_key: string;
+}
+
 export interface LedgerEntry {
   id: string; txn_id: string; account_type: string; debit: string; credit: string; created_at_ns: number;
 }
@@ -206,6 +210,20 @@ export const api = {
   },
 
   me: () => get<User>("/auth/me"),
+  myDeposits: (accountId: string) => get<UserFinancialRequest[]>(`/accounts/${encodeURIComponent(accountId)}/deposits?limit=200`),
+  myWithdrawals: (accountId: string) => get<UserFinancialRequest[]>(`/accounts/${encodeURIComponent(accountId)}/withdrawals?limit=200`),
+  requestDeposit: (accountId: string, input: { amount: string; reason: string }) =>
+    request<UserFinancialRequest>(`/accounts/${encodeURIComponent(accountId)}/deposits`, {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(input),
+    }),
+  requestWithdrawal: (accountId: string, input: { amount: string; reason: string }) =>
+    request<UserFinancialRequest>(`/accounts/${encodeURIComponent(accountId)}/withdrawals`, {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(input),
+    }),
 
   // ---- reference ----------------------------------------------------------
 
