@@ -308,6 +308,44 @@ class TestShortClose:
         assert Decimal(fills[0]["price"]) > Decimal("60010"), "a buy takes the ask, plus slippage"
 
 
+class TestHedgeModePositionIdentity:
+    async def test_same_symbol_longs_and_shorts_remain_independent(
+        self, client: httpx.AsyncClient, alice: Trader
+    ) -> None:
+        """Two longs and two shorts coexist; closing one ID cannot net another leg."""
+        for side, lots in (
+            ("BUY", "0.10"),
+            ("SELL", "0.20"),
+            ("BUY", "0.30"),
+            ("SELL", "0.40"),
+        ):
+            placed = await alice.place(side=side, quantity=lots)
+            assert placed.status_code == 201, placed.text
+            await alice.quote(bid_size="1.00", ask_size="1.00")
+
+        before = (await client.get("/positions", headers=alice.headers)).json()
+        assert {row["quantity"] for row in before} == {"0.1", "0.3", "-0.2", "-0.4"}
+        short_to_reduce = next(row for row in before if row["quantity"] == "-0.2")
+        untouched_ids = {
+            row["position_id"]
+            for row in before
+            if row["position_id"] != short_to_reduce["position_id"]
+        }
+
+        response = await client.post(
+            f"/positions/{short_to_reduce['position_id']}/close",
+            headers=alice.headers,
+            json={"account_id": alice.account_id, "quantity": "0.10"},
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["side"] == "BUY"
+        await alice.quote(bid_size="1.00", ask_size="1.00")
+
+        after = (await client.get("/positions", headers=alice.headers)).json()
+        assert {row["quantity"] for row in after} == {"0.1", "0.3", "-0.1", "-0.4"}
+        assert untouched_ids <= {row["position_id"] for row in after}
+
+
 class TestTheLotContract:
     async def test_a_close_uses_standard_lots(
         self, client: httpx.AsyncClient, alice: Trader
