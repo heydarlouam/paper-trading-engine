@@ -16,12 +16,16 @@ from tengine.core.events import (
     OrderAccepted,
     OrderFilled,
     OrderId,
+    OrderRejected,
+    OrderTriggerRejectRequested,
     OrderType,
+    Side,
 )
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.runtime.recovery import recover
+from tengine.risk.pretrade import RiskDecision
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
 from tests.support import ALICE, deposit, quote, submit
@@ -105,6 +109,35 @@ class TestProcessing:
         await runner.submit(submit(1, "o1", OrderType.MARKET))
         await runner.submit(quote(2, "99", "101"))
         assert runner.processed == 2
+
+    async def test_trigger_risk_rejection_precedes_the_market_quote(
+        self, runner: EngineRunner, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        await runner.submit(
+            submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101")
+        )
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+
+        def refuse(*args: object, **kwargs: object) -> RiskDecision:
+            return RiskDecision.refuse("insufficient buying power at trigger")
+
+        monkeypatch.setattr("tengine.runtime.risk_gate.evaluate", refuse)
+        produced = await runner.submit(quote(2, "100", "101"))
+
+        assert any(isinstance(event, OrderRejected) for event in produced)
+        assert not any(isinstance(event, OrderFilled) for event in produced)
+        assert runner.engine.order(OrderId("risk-stop")) is None
+
+        journal_events = [record.event for record in runner.journal.replay()]
+        reject_index = next(
+            index
+            for index, event in enumerate(journal_events)
+            if isinstance(event, OrderTriggerRejectRequested)
+        )
+        quote_index = next(
+            index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
+        )
+        assert reject_index < quote_index
 
     async def test_quote_publishes_private_valuation_for_accounts_holding_symbol(
         self, runner: EngineRunner
