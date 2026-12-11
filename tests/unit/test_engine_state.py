@@ -258,9 +258,7 @@ class TestAmendments:
         assert [type(event) for event in produced] == [OrderAmended, OrderCanceled]
         assert engine.order(OrderId("reduce-to-filled")) is None
 
-    def test_stale_amendment_is_rejected_after_another_amendment(
-        self, engine: EngineState
-    ) -> None:
+    def test_stale_amendment_is_rejected_after_another_amendment(self, engine: EngineState) -> None:
         engine.apply(submit(1, "stale-amend", OrderType.LIMIT, limit="50"))
         current = engine.order(OrderId("stale-amend"))
         assert current is not None
@@ -285,9 +283,7 @@ class TestAmendments:
         assert isinstance(rejection, OrderAmendRejected)
         assert "changed since it was loaded" in rejection.reason
 
-    def test_amendment_cannot_change_another_accounts_order(
-        self, engine: EngineState
-    ) -> None:
+    def test_amendment_cannot_change_another_accounts_order(self, engine: EngineState) -> None:
         engine.apply(submit(1, "tenant-amend", OrderType.LIMIT, limit="50", account=ALICE))
         current = engine.order(OrderId("tenant-amend"))
         assert current is not None
