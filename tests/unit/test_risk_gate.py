@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from tengine.core.events import OrderExpirySweep, OrderType
+from tengine.core.events import OrderExpirySweep, OrderTriggerRejectRequested, OrderType
 from tengine.core.fixed import Money
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.risk.pretrade import RiskDecision
 from tengine.runtime.risk_gate import RiskGate
 from tests.support import AAPL, ALICE, deposit, submit, trade
 
@@ -57,3 +58,37 @@ def test_expired_day_order_releases_its_pending_margin_reservation() -> None:
 
     after = gate.snapshot(ALICE, now_ns=day_ns)
     assert after.pending_margin.is_zero
+
+
+
+def test_pending_stop_is_revalidated_against_buying_power_at_quote_trigger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(deposit("100000"))
+    engine.apply(submit(1, "trigger-risk", OrderType.STOP, side=__import__("tengine.core.events", fromlist=["Side"]).Side.BUY, stop="101"))
+    gate = RiskGate(engine=engine, books=books)
+    gate.register_account(ALICE, is_margin=True)
+
+    def refuse(*args: object, **kwargs: object) -> RiskDecision:
+        return RiskDecision.refuse("insufficient buying power at trigger")
+
+    monkeypatch.setattr("tengine.runtime.risk_gate.evaluate", refuse)
+    rejected = gate.screen_pending_triggers(quote(2, "100", "101"))
+
+    assert len(rejected) == 1
+    assert isinstance(rejected[0], OrderTriggerRejectRequested)
+    assert rejected[0].order_id.value == "trigger-risk"
+    assert "at trigger" in rejected[0].reason
+
+
+def test_stop_order_is_not_revalidated_or_triggered_by_a_trade_print() -> None:
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(deposit("100000"))
+    engine.apply(submit(1, "print-cannot-trigger", OrderType.STOP, stop="101"))
+    gate = RiskGate(engine=engine, books=books)
+    gate.register_account(ALICE, is_margin=True)
+
+    assert gate.screen_pending_triggers(trade(2, "102", 100)) == []
