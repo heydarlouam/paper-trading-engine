@@ -11,8 +11,8 @@ import pytest
 
 from tengine.core.events import (
     AccountId,
-    PositionId,
     InstrumentId,
+    PositionId,
     OrderId,
     OrderSubmitted,
     OrderType,
