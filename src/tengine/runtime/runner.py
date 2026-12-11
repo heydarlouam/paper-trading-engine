@@ -51,6 +51,7 @@ from tengine.core.events import (
     OrderFilled,
     OrderSubmitted,
     OrderTriggered,
+    OrderType,
     TimeInForce,
 )
 from tengine.core.journal import EventJournal
@@ -253,6 +254,32 @@ class EngineRunner:
                 if expired:
                     self.journal.append_all(expired)
                     preflight_produced.extend(expired)
+
+        # A manual market close supersedes SL/TP on the same position. Retire
+        # the protection group before risk screening so it cannot reserve the
+        # quantity the user is explicitly asking to close.
+        if (
+            isinstance(event, OrderSubmitted)
+            and event.position_id is not None
+            and event.order_type is OrderType.MARKET
+            and event.protection_group_id is None
+        ):
+            for order in self.engine.working_orders():
+                if (
+                    order.account_id == event.account_id
+                    and order.position_id == event.position_id
+                    and order.protection_group_id is not None
+                ):
+                    cancel = OrderCancelRequested(
+                        ts_ns=event.ts_ns,
+                        account_id=order.account_id,
+                        order_id=order.order_id,
+                    )
+                    self.journal.append(cancel)
+                    canceled = self.engine.apply(cancel)
+                    if canceled:
+                        self.journal.append_all(canceled)
+                        preflight_produced.extend(canceled)
 
         if isinstance(event, AdminBalanceAdjusted):
             self.books.validate_admin_adjustment(event)
