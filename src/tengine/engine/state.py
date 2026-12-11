@@ -84,6 +84,8 @@ from tengine.core.events import (
     OrderCancelRejected,
     OrderCancelRequested,
     OrderFilled,
+    OrderExpired,
+    OrderExpirySweep,
     OrderId,
     OrderRejected,
     OrderStatus,
@@ -107,6 +109,7 @@ from tengine.oms.order import Order
 __all__ = ["BookDepth", "DepthLevel", "EngineState"]
 
 _ONE_SHOT_TIF = frozenset({TimeInForce.IOC, TimeInForce.FOK})
+_NANOS_PER_UTC_DAY = 86_400_000_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +187,8 @@ class EngineState:
             return self._on_cancel_request(event)
         if isinstance(event, OrderAmendRequested):
             return self._on_amend_request(event)
+        if isinstance(event, OrderExpirySweep):
+            return self._on_expiry_sweep(event)
         if isinstance(event, MarketQuote | MarketTrade):
             return self._on_market(event)
         return []
@@ -220,6 +225,7 @@ class EngineState:
             quantity=event.quantity,
             time_in_force=event.time_in_force,
             arrival=self._arrival_seq,
+            accepted_at_ns=event.ts_ns,
             limit_price=event.limit_price,
             stop_price=event.stop_price,
             position_id=event.position_id,
@@ -396,6 +402,37 @@ class EngineState:
                 reason=reason,
             )
         ]
+
+    # ---- time-in-force expiry ----------------------------------------------
+
+    def _on_expiry_sweep(self, event: OrderExpirySweep) -> list[Event]:
+        """Expire DAY orders at the first UTC midnight strictly after acceptance.
+
+        The sweep is an explicit journal input, so replay and restart reproduce the
+        exact same terminal transitions without consulting the machine clock.
+        """
+        expired: list[Event] = []
+        for order in self.working_orders():
+            if order.time_in_force is not TimeInForce.DAY:
+                continue
+            expiry_ns = (
+                order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1
+            ) * _NANOS_PER_UTC_DAY
+            if event.ts_ns < expiry_ns:
+                continue
+            book = self._books.get(order.instrument_id)
+            if book is None or book.get(order.order_id) is None:
+                continue
+            book.update(order.with_status(OrderStatus.EXPIRED))
+            expired.append(
+                OrderExpired(
+                    ts_ns=event.ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    reason="DAY order expired at 00:00 UTC",
+                )
+            )
+        return expired
 
     # ---- market data --------------------------------------------------------
 
@@ -711,6 +748,7 @@ def _encode_order(order: Order) -> dict[str, JsonValue]:
         "quantity": str(order.quantity),
         "time_in_force": order.time_in_force.value,
         "arrival": order.arrival,
+        "accepted_at_ns": order.accepted_at_ns,
         "limit_price": None if order.limit_price is None else str(order.limit_price),
         "stop_price": None if order.stop_price is None else str(order.stop_price),
         "position_id": None if order.position_id is None else str(order.position_id),
@@ -734,6 +772,7 @@ def _decode_order(raw: JsonValue) -> Order:
         quantity=Quantity.parse(_text(fields, "quantity")),
         time_in_force=TimeInForce(_text(fields, "time_in_force")),
         arrival=_require_int(fields, "arrival"),
+        accepted_at_ns=_optional_int(fields, "accepted_at_ns", default=0),
         limit_price=None if limit is None else Price.parse(limit),
         stop_price=None if stop is None else Price.parse(stop),
         position_id=None if position_id is None else PositionId(position_id),
@@ -776,6 +815,15 @@ def _require_int(source: Mapping[str, JsonValue], key: str) -> int:
     value = source.get(key)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"snapshot field {key!r} must be an int, got {value!r}")
+    return value
+
+
+def _optional_int(source: Mapping[str, JsonValue], key: str, *, default: int) -> int:
+    value = source.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"snapshot field {key!r} must be an int or null, got {value!r}")
     return value
 
 
