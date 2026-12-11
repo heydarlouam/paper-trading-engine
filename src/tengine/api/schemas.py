@@ -21,6 +21,7 @@ from tengine.core.fixed import Money, Price, Quantity
 
 __all__ = [
     "AccountOut",
+    "AmendOrder",
     "AccountRiskOut",
     "AdminAdjustmentIn",
     "AdminAdjustmentOut",
@@ -331,6 +332,38 @@ class PlaceOrder(Base):
     time_in_force: TimeInForce = TimeInForce.DAY
     limit_price: Annotated[str, _DECIMAL] | None = None
     stop_price: Annotated[str, _DECIMAL] | None = None
+
+    @field_validator("quantity")
+    @classmethod
+    def _positive_quantity(cls, value: str) -> str:
+        if not Quantity.parse(value).is_positive:
+            raise ValueError("quantity must be positive")
+        return value
+
+    @field_validator("limit_price", "stop_price")
+    @classmethod
+    def _positive_price(cls, value: str | None) -> str | None:
+        if value is not None and not Price.parse(value).is_positive:
+            raise ValueError("price must be positive")
+        return value
+
+    def parsed_quantity(self) -> Quantity:
+        return Quantity.parse(self.quantity)
+
+    def parsed_limit(self) -> Price | None:
+        return None if self.limit_price is None else Price.parse(self.limit_price)
+
+    def parsed_stop(self) -> Price | None:
+        return None if self.stop_price is None else Price.parse(self.stop_price)
+
+
+class AmendOrder(Base):
+    """Complete replacement terms for an existing working order."""
+
+    quantity: Annotated[str, Field(pattern=r"^\\d+(\\.\\d+)?$")]
+    time_in_force: TimeInForce
+    limit_price: Annotated[str, _DECIMAL] | None
+    stop_price: Annotated[str, _DECIMAL] | None
 
     @field_validator("quantity")
     @classmethod
