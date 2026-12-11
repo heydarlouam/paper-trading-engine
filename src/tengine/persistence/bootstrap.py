@@ -23,6 +23,7 @@ __all__ = [
 _READ_MODEL: Sequence[type[models.Base]] = (
     models.Balance,
     models.Position,
+    models.HedgePositionRecord,
     models.LedgerEntry,
     models.Fill,
     models.Order,
