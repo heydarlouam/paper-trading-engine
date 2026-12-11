@@ -77,6 +77,8 @@ def evaluate(
     catches the account on the next heartbeat if it turns out to be too large.
     """
     reducing = _reduces_risk(order, snapshot)
+    if order.position_id is not None and not reducing:
+        return RiskDecision.refuse("target position is missing, incompatible, or cannot be reduced by this order")
 
     if assessment.state.blocks_risk_increasing_orders and not reducing:
         return RiskDecision.refuse(
