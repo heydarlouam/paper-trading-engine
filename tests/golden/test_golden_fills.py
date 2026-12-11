@@ -63,7 +63,9 @@ class TestGoldenFills:
         """Two fresh engines over the same inputs must agree, in the same process."""
         inputs = load(FIXTURES / f"{name}.input.jsonl")
         replay_inputs = load(FIXTURES / f"{name}.input.jsonl")
-        assert encode(run_scenario(name, inputs)) == encode(run_scenario(name, replay_inputs))
+        assert encode(run_scenario(name, inputs)) == encode(
+            run_scenario(name, replay_inputs)
+        )
 
 
 class TestCoverage:

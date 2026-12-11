@@ -30,7 +30,9 @@ from tests.support import AAPL, ALICE, BOB, MSFT, quote, submit, trade
 @pytest.fixture
 def engine() -> EngineState:
     """Slippage off, so a price in an assertion below came from a maker, not a model."""
-    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
+    return EngineState(
+        QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher()
+    )
 
 
 def kinds(events: list[Event]) -> list[str]:
@@ -192,7 +194,9 @@ class TestDeterminism:
             journal.append(event)
             journal.extend(engine.apply(event))
 
-        replayed = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
+        replayed = EngineState(
+            QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher()
+        )
         regenerated = replayed.apply_all(journal)
 
         assert regenerated == [e for e in journal if e not in inputs]
@@ -203,7 +207,9 @@ class TestDeterminism:
         engine.apply(rest("ask", Side.SELL, "100", 50, ts=1, account=BOB))
         engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
 
-        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
+        restored = EngineState(
+            QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher()
+        )
         restored.restore(engine.to_snapshot())
         restored.apply(rest("ask2", Side.SELL, "100", 10, ts=3, account=BOB))
         produced = restored.apply(rest("bid2", Side.BUY, "101", 10, ts=4, account=ALICE))
@@ -214,7 +220,9 @@ class TestSelectingTheModel:
     def test_crossing_can_be_switched_off(self) -> None:
         """Phase 1's behaviour stays selectable, which is what lets a golden-fixture
         diff be attributed to one of the two liquidity sources."""
-        engine = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=NoCrossing())
+        engine = EngineState(
+            QuoteDrivenFillModel(slippage=NoSlippage()), matcher=NoCrossing()
+        )
         engine.apply(rest("ask", Side.SELL, "100", 50, ts=1, account=BOB))
         produced = engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
         assert kinds(produced) == ["OrderAccepted"]
