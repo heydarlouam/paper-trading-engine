@@ -37,7 +37,6 @@ from tengine.core.events import (
     MarketQuote,
     MarketTrade,
     OrderId,
-    OrderType,
     Side,
     TimeInForce,
 )
