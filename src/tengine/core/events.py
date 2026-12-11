@@ -39,6 +39,7 @@ from tengine.core.fixed import Fixed, Money, Price, Quantity
 
 __all__ = [
     "AccountId",
+    "AccountValuationUpdated",
     "AdminBalanceAdjusted",
     "Event",
     "FillId",
@@ -422,6 +423,33 @@ class MarginStatusChanged(Event):
     equity: Money
     requirement: Money
     ratio_bps: int
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AccountValuationUpdated(Event):
+    """Ephemeral, account-private mark-to-market update.
+
+    This event is published to the WebSocket bus after a quote has been applied. It is
+    deliberately not appended to the journal: the journal records business facts,
+    while this is a derived view that can always be rebuilt from the ledger and marks.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "account.valuation_updated"
+
+    account_id: AccountId
+    cash: Money
+    equity: Money
+    unrealized_pnl: Money
+    realized_pnl: Money
+    fees: Money
+    maintenance_requirement: Money
+    excess: Money
+    deficiency: Money
+    margin_ratio_bps: int
+    stale_marks: bool
+    pending_margin: Money
+    pending_cash: Money
 
 
 # --------------------------------------------------------------------------------------

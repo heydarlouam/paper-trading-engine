@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tengine.core.bus import Bus
 from tengine.core.events import (
+    AccountValuationUpdated,
     AdminBalanceAdjusted,
     Event,
     FundsDeposited,
@@ -53,6 +54,8 @@ from tengine.ledger.entries import Transaction
 from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
 from tengine.persistence.session import session_scope
 from tengine.risk.margin import maintenance_requirement
+from tengine.risk.monitor import assess
+from tengine.runtime.marks import marks_for
 from tengine.runtime.risk_gate import RiskGate
 
 __all__ = ["EngineRunner", "RunnerStopped", "SubmissionRefused"]
@@ -292,6 +295,36 @@ class EngineRunner:
             for outcome in produced:
                 if isinstance(outcome, OrderFilled):
                     self.risk.observe(outcome)
+
+        # A quote changes the mark-to-market value of every account holding that
+        # instrument. Publish a compact, private valuation after fills from this same
+        # quote have been applied. This is derived state, not a journalled business fact.
+        if isinstance(event, MarketQuote) and self.risk is not None:
+            for account_id in self.books.account_ids():
+                positions = self.books.portfolio.positions(account_id)
+                if not any(position.instrument_id == event.instrument_id for position in positions):
+                    continue
+                snapshot = self.risk.snapshot(account_id, event.ts_ns)
+                assessment = assess(snapshot, self.risk.policy)
+                marks = marks_for(self.engine, self.books, account_id)
+                await self.bus.publish(
+                    AccountValuationUpdated(
+                        ts_ns=event.ts_ns,
+                        account_id=account_id,
+                        cash=self.books.cash(account_id),
+                        equity=assessment.equity,
+                        unrealized_pnl=self.books.unrealized_pnl(account_id, marks),
+                        realized_pnl=self.books.realized_pnl(account_id),
+                        fees=self.books.fees_paid(account_id),
+                        maintenance_requirement=assessment.requirement.total,
+                        excess=assessment.excess,
+                        deficiency=assessment.deficiency,
+                        margin_ratio_bps=assessment.margin_ratio_bps,
+                        stale_marks=assessment.stale_marks,
+                        pending_margin=snapshot.pending_margin,
+                        pending_cash=snapshot.pending_cash,
+                    )
+                )
 
         self.processed += 1
         return produced

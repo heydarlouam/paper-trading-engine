@@ -7,7 +7,6 @@ import hashlib
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -143,14 +142,7 @@ async def list_users_for_admin(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="administrator access required",
         )
-    mark_unscoped(session)
-    rows = (
-        await session.execute(
-            select(models.User, models.Account)
-            .outerjoin(models.Account, models.Account.user_id == models.User.id)
-            .order_by(models.User.created_at_ns.desc(), models.Account.created_at_ns.asc())
-        )
-    ).all()
+    rows = await AdminRepository(session).users_with_accounts()
     grouped: dict[str, dict[str, object]] = {}
     for member, account in rows:
         item = grouped.setdefault(

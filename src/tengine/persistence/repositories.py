@@ -310,6 +310,16 @@ class AdminRepository:
         mark_unscoped(session)
         self._session = session
 
+    async def users_with_accounts(self) -> Sequence[tuple[User, Account | None]]:
+        """List users and optional paper accounts for the administrator console."""
+        statement = (
+            select(User, Account)
+            .outerjoin(Account, Account.user_id == User.id)
+            .order_by(User.created_at_ns.desc(), Account.created_at_ns.asc())
+        )
+        rows = (await self._session.execute(statement)).all()
+        return [(row[0], row[1]) for row in rows]
+
     async def adjustments(self, account_id: str, *, limit: int = 100) -> Sequence[AdminAdjustment]:
         statement = (
             select(AdminAdjustment)

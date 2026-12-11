@@ -208,6 +208,15 @@ re-read from the server. Reimplementing the engine's bookkeeping in TypeScript t
 round trip is how two systems end up disagreeing about a position, and only one of them
 has a ledger behind it.
 
+**Account valuation is pushed on every relevant quote.** After the engine applies a
+market quote and any fills it caused, it publishes an account-private
+`account.valuation_updated` message for each account holding that instrument. Cash,
+equity, unrealised and realised PnL, fees, and margin figures are calculated by the
+server from the ledger, portfolio and current marks; the browser applies those exact
+decimal strings without doing financial arithmetic. The event is derived and is not
+journalled. Order and position details continue to refresh after structural order events,
+rather than being reloaded on every price tick.
+
 ## The books balance, and that is tested rather than asserted
 
 Fills post to a real double-entry ledger. Every transaction balances *by construction* —
