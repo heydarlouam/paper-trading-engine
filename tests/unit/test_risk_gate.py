@@ -94,6 +94,28 @@ def test_pending_stop_is_revalidated_against_buying_power_at_quote_trigger(
     assert "at trigger" in rejected[0].reason
 
 
+def test_trigger_rejection_releases_pending_margin_reservation() -> None:
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(deposit("100000"))
+    engine.apply(submit(1, "reject-reserve", OrderType.STOP, side=Side.BUY, stop="101"))
+    gate = RiskGate(engine=engine, books=books)
+    gate.register_account(ALICE, is_margin=True)
+
+    before = gate.snapshot(ALICE, now_ns=1)
+    assert before.pending_margin.is_positive
+    engine.apply(
+        OrderTriggerRejectRequested(
+            ts_ns=2,
+            account_id=ALICE,
+            order_id=OrderId("reject-reserve"),
+            reason="insufficient buying power at trigger",
+        )
+    )
+    after = gate.snapshot(ALICE, now_ns=2)
+    assert after.pending_margin.is_zero
+
+
 def test_stop_order_is_not_revalidated_or_triggered_by_a_trade_print() -> None:
     engine = EngineState()
     books = Bookkeeper({AAPL: 1})
