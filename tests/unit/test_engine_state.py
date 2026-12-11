@@ -228,6 +228,30 @@ class TestAmendments:
         assert "below already-filled" in rejection.reason
         assert engine.order(OrderId("partial-amend")) == current
 
+    def test_amending_total_to_filled_quantity_cancels_the_remainder(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(submit(1, "reduce-to-filled", OrderType.MARKET, quantity=200))
+        engine.apply(quote(2, "99", "101", ask_size=100))
+        current = engine.order(OrderId("reduce-to-filled"))
+        assert current is not None
+        produced = engine.apply(OrderAmendRequested(
+            ts_ns=3,
+            account_id=current.account_id,
+            order_id=current.order_id,
+            expected_quantity=current.quantity,
+            expected_filled_quantity=current.filled_quantity,
+            expected_limit_price=current.limit_price,
+            expected_stop_price=current.stop_price,
+            expected_time_in_force=current.time_in_force,
+            quantity=current.filled_quantity,
+            limit_price=None,
+            stop_price=None,
+            time_in_force=current.time_in_force,
+        ))
+        assert [type(event) for event in produced] == [OrderAmended, OrderCanceled]
+        assert engine.order(OrderId("reduce-to-filled")) is None
+
     def test_stale_amendment_is_rejected_after_another_amendment(
         self, engine: EngineState
     ) -> None:
