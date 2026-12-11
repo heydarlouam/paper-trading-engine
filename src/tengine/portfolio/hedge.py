@@ -1,9 +1,8 @@
 """Independent long/short legs for the Hedge Mode portfolio.
 
-This is the position-identity layer used by the staged Hedge Mode migration. The
-existing netted PortfolioState remains available until event, risk, persistence and API
-consumers have all migrated; do not silently route production fills through this class
-without carrying an explicit target position on closing orders.
+This is the active position-identity projection after the durable Hedge Mode cutover.
+The legacy PortfolioState remains only as a compatibility projection for historical
+account views; all new fills are applied to independent position IDs.
 """
 
 from __future__ import annotations
