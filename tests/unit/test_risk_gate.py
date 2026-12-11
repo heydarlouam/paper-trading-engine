@@ -8,6 +8,7 @@ import pytest
 
 from tengine.core.events import (
     HedgeModeActivated,
+    InstrumentId,
     OrderExpirySweep,
     OrderId,
     OrderRiskRejected,
@@ -126,6 +127,43 @@ def test_stop_order_is_not_revalidated_or_triggered_by_a_trade_print() -> None:
     gate.register_account(ALICE, is_margin=True)
 
     assert gate.screen_pending_triggers(trade(2, "102", 100)) == []
+
+
+def test_reduce_only_order_cannot_reverse_or_target_another_instrument() -> None:
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(HedgeModeActivated(ts_ns=0))
+    books.apply(deposit("100000"))
+    engine.apply(submit(1, "bound-open", OrderType.MARKET, side=Side.BUY, quantity=10))
+    books.apply_all(engine.apply(quote(2, "99", "100")))
+
+    gate = RiskGate(engine=engine, books=books)
+    gate.register_account(ALICE, is_margin=True)
+    position_id = PositionId("bound-open")
+
+    wrong_side = replace(
+        submit(3, "wrong-side-close", OrderType.STOP, side=Side.BUY, quantity=1, stop="101"),
+        position_id=position_id,
+    )
+    wrong_instrument = replace(
+        submit(
+            4,
+            "wrong-instrument-close",
+            OrderType.STOP,
+            side=Side.SELL,
+            quantity=1,
+            stop="90",
+        ),
+        instrument_id=InstrumentId("MSFT"),
+        position_id=position_id,
+    )
+
+    side_refusal = gate.screen(wrong_side)
+    instrument_refusal = gate.screen(wrong_instrument)
+    assert isinstance(side_refusal, OrderRiskRejected)
+    assert "unreserved quantity" in side_refusal.reason
+    assert isinstance(instrument_refusal, OrderRiskRejected)
+    assert "unreserved quantity" in instrument_refusal.reason
 
 
 def test_sl_tp_protection_pair_reserves_position_quantity_once() -> None:
