@@ -16,6 +16,8 @@ from tengine.core.events import (
     InstrumentId,
     MarketQuote,
     OrderAccepted,
+    OrderExpired,
+    OrderExpirySweep,
     OrderFilled,
     OrderId,
     OrderRejected,
@@ -116,6 +118,37 @@ class TestProcessing:
         await runner.submit(submit(1, "o1", OrderType.MARKET))
         await runner.submit(quote(2, "99", "101"))
         assert runner.processed == 2
+
+    async def test_expired_day_order_is_removed_before_a_late_market_quote(
+        self, runner: EngineRunner
+    ) -> None:
+        day_ns = 86_400_000_000_000
+        await runner.submit(
+            submit(
+                1,
+                "day-order",
+                OrderType.LIMIT,
+                side=Side.BUY,
+                quantity=1,
+                limit="100",
+                tif=TimeInForce.DAY,
+            )
+        )
+
+        produced = await runner.submit(quote(day_ns, "99", "100"))
+        expired = next(event for event in produced if isinstance(event, OrderExpired))
+        assert expired.ts_ns == day_ns
+        assert not any(isinstance(event, OrderFilled) for event in produced)
+        assert runner.engine.order(OrderId("day-order")) is None
+
+        journal_events = [record.event for record in runner.journal.replay()]
+        sweep_index = next(
+            index for index, event in enumerate(journal_events) if isinstance(event, OrderExpirySweep)
+        )
+        quote_index = next(
+            index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
+        )
+        assert sweep_index < quote_index
 
     async def test_trigger_risk_rejection_precedes_the_market_quote(
         self, runner: EngineRunner, monkeypatch: pytest.MonkeyPatch
