@@ -35,6 +35,7 @@ from tengine.core.events import (
     TradeExecuted,
 )
 from tengine.core.fixed import Money, Price, Quantity
+from tengine.engine.matching import PriceTimeMatcher
 from tengine.engine.state import EngineState
 from tengine.ledger.accounts import LedgerAccount
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -106,7 +107,8 @@ def sessions(draw: st.DrawFn) -> list[Event]:
 
 
 def run(events: list[Event]) -> tuple[EngineState, list[Event]]:
-    engine = EngineState()
+    # This property suite verifies the internal matcher, so opt in explicitly.
+    engine = EngineState(matcher=PriceTimeMatcher())
     produced: list[Event] = []
     for event in events:
         produced.extend(engine.apply(event))
@@ -249,7 +251,7 @@ class TestTheBooksSurviveCrossing:
         two accounts of the same ledger, which is the one failure a double-entry system
         exists to make impossible.
         """
-        engine = EngineState()
+        engine = EngineState(matcher=PriceTimeMatcher())
         books = Bookkeeper()
         for account in ACCOUNTS:
             books.apply(
