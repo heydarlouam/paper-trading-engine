@@ -365,9 +365,7 @@ class TestAmendments:
 
 
 class TestTriggerRiskRejection:
-    def test_a_trigger_rejected_pending_order_cannot_fill_later(
-        self, engine: EngineState
-    ) -> None:
+    def test_a_trigger_rejected_pending_order_cannot_fill_later(self, engine: EngineState) -> None:
         engine.apply(submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101"))
         rejected = engine.apply(
             OrderTriggerRejectRequested(
@@ -450,7 +448,9 @@ class TestTimeInForce:
         day_ns = 86_400_000_000_000
         accepted_at = 10 * day_ns + 23 * 60 * 60 * 1_000_000_000
         engine.apply(
-            submit(accepted_at, "expires-at-midnight", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY)
+            submit(
+                accepted_at, "expires-at-midnight", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY
+            )
         )
 
         before_midnight = engine.apply(OrderExpirySweep(ts_ns=11 * day_ns - 1))
@@ -484,9 +484,7 @@ class TestTimeInForce:
         assert engine.order(OrderId("gtc-survives")) is not None
 
 
-    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(
-        self, engine: EngineState
-    ) -> None:
+    def test_amending_gtc_to_day_starts_a_new_utc_expiry_window(self, engine: EngineState) -> None:
         day_ns = 86_400_000_000_000
         accepted_at = day_ns + 3_600_000_000_000
         engine.apply(
