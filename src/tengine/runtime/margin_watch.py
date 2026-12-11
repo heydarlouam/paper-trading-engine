@@ -155,7 +155,7 @@ class MarginWatch:
         assessment = self._gate.assess(account_id, now_ns)
 
         produced: list[Event] = []
-        for instrument_id, side, quantity in liquidation_orders(snapshot, assessment):
+        for position_id, instrument_id, side, quantity in liquidation_orders(snapshot, assessment):
             order = OrderSubmitted(
                 ts_ns=now_ns,
                 account_id=account_id,
@@ -165,6 +165,7 @@ class MarginWatch:
                 order_type=OrderType.MARKET,
                 quantity=quantity,
                 time_in_force=TimeInForce.DAY,
+                position_id=position_id,
             )
             logger.warning(
                 "liquidating %s: %s %s %s", account_id, side.value, quantity, instrument_id
