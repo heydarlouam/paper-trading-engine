@@ -49,6 +49,7 @@ from tengine.core.events import (
     OrderCancelRequested,
     OrderFilled,
     OrderSubmitted,
+    OrderExpirySweep,
     OrderTriggered,
 )
 from tengine.core.journal import EventJournal
@@ -63,6 +64,8 @@ from tengine.runtime.marks import marks_for
 from tengine.runtime.risk_gate import RiskGate
 
 __all__ = ["EngineRunner", "RunnerStopped", "SubmissionRefused"]
+
+_NANOS_PER_UTC_DAY = 86_400_000_000_000
 
 
 class RunnerStopped(RuntimeError):
@@ -232,6 +235,24 @@ class EngineRunner:
             if precondition_failure is not None:
                 raise SubmissionRefused(precondition_failure)
 
+        # Enforce DAY expiry before every later command or market event, so a delayed
+        # heartbeat can never let an expired order fill or reserve buying power.
+        preflight_produced: list[Event] = []
+        if not isinstance(event, OrderExpirySweep):
+            due = any(
+                order.time_in_force is TimeInForce.DAY
+                and event.ts_ns
+                >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
+                for order in self.engine.working_orders()
+            )
+            if due:
+                sweep = OrderExpirySweep(ts_ns=event.ts_ns)
+                self.journal.append(sweep)
+                expired = self.engine.apply(sweep)
+                if expired:
+                    self.journal.append_all(expired)
+                    preflight_produced.extend(expired)
+
         if isinstance(event, AdminBalanceAdjusted):
             self.books.validate_admin_adjustment(event)
         if isinstance(event, FundsWithdrawn):
@@ -283,7 +304,6 @@ class EngineRunner:
         # A pending order is screened again immediately before the market event
         # can trigger or fill it. These rejection commands are journalled first so
         # replay removes the order before applying the same quote/print.
-        preflight_produced: list[Event] = []
         if self.risk is not None and isinstance(event, MarketQuote | MarketTrade):
             for rejection in self.risk.screen_pending_triggers(event):
                 self.journal.append(rejection)
