@@ -53,6 +53,9 @@ __all__ = [
     "MarketTrade",
     "OptionSettled",
     "OrderAccepted",
+    "OrderAmendRejected",
+    "OrderAmendRequested",
+    "OrderAmended",
     "OrderCancelRejected",
     "OrderCancelRequested",
     "OrderCanceled",
@@ -266,6 +269,49 @@ class OrderAccepted(Event):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OrderRejected(Event):
     EVENT_TYPE: ClassVar[str] = "order.rejected"
+
+    account_id: AccountId
+    order_id: OrderId
+    reason: str
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAmendRequested(Event):
+    """Atomic amendment command for a still-working order."""
+
+    EVENT_TYPE: ClassVar[str] = "order.amend_requested"
+
+    account_id: AccountId
+    order_id: OrderId
+    expected_quantity: Quantity
+    expected_filled_quantity: Quantity
+    expected_limit_price: Price | None
+    expected_stop_price: Price | None
+    expected_time_in_force: TimeInForce
+    quantity: Quantity
+    limit_price: Price | None
+    stop_price: Price | None
+    time_in_force: TimeInForce
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAmended(Event):
+    EVENT_TYPE: ClassVar[str] = "order.amended"
+
+    account_id: AccountId
+    order_id: OrderId
+    quantity: Quantity
+    limit_price: Price | None
+    stop_price: Price | None
+    time_in_force: TimeInForce
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OrderAmendRejected(Event):
+    EVENT_TYPE: ClassVar[str] = "order.amend_rejected"
 
     account_id: AccountId
     order_id: OrderId
