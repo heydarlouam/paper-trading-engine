@@ -206,7 +206,7 @@ class TestStops:
         assert result.fills == ()
         assert len(book) == 1, "a print cannot supply the executable quote needed by a stop"
 
-    def test_a_stop_limit_triggered_by_a_print_can_fill_on_it(
+    def test_a_stop_limit_does_not_trigger_from_a_trade_print(
         self, model: QuoteDrivenFillModel
     ) -> None:
         book = booked(
