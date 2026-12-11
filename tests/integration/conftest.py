@@ -40,6 +40,7 @@ MID = "60000"  # the mid of BID/ASK, which is what a mark and a reference price 
 def settings(tmp_path: Path) -> Settings:
     return Settings(
         secret_key="test-signing-key-not-a-real-one-but-long-enough-for-hs256",
+        admin_registration_key="test-admin-registration-key",
         database_path=tmp_path / "test.db",
         journal_path=tmp_path / "journal.jsonl",
         # Every path the app writes to belongs under tmp_path, this one included.
