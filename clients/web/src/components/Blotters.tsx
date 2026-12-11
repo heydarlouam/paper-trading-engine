@@ -68,12 +68,12 @@ function Positions() {
   const raise = useStore((state) => state.raise);
   const [closing, setClosing] = useState<string | null>(null);
 
-  async function close(symbol: string) {
+  async function close(positionId: string, symbol: string) {
     if (!accountId || closing) return;
     if (!window.confirm(`Close the entire ${symbol} position at market? The engine will apply the executable bid/ask and closing fee.`)) return;
-    setClosing(symbol);
+    setClosing(positionId);
     try {
-      await api.closePosition(symbol, accountId);
+      await api.closePosition(positionId, accountId);
       await refresh();
     } catch (error) {
       raise(error instanceof ApiError ? error.message : String(error));
@@ -99,7 +99,7 @@ function Positions() {
       </thead>
       <tbody>
         {positions.map((position) => (
-          <tr key={position.symbol} className="border-t border-hairline/60 hover:bg-white/[0.03]">
+          <tr key={position.position_id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
             <Td className="font-medium">{position.symbol}</Td>
             <Td right className={`tnum ${directionClass(position.quantity)}`}>
               {Number(position.quantity) > 0 ? "+" : ""}
@@ -121,9 +121,9 @@ function Positions() {
               <Button
                 variant="ghost"
                 disabled={!accountId || closing !== null}
-                onClick={() => void close(position.symbol)}
+                onClick={() => void close(position.position_id, position.symbol)}
               >
-                {closing === position.symbol ? "Closing…" : "Close"}
+                {closing === position.position_id ? "Closing…" : "Close"}
               </Button>
             </Td>
           </tr>
