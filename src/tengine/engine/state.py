@@ -497,6 +497,7 @@ class EngineState:
                     account_id=order.account_id,
                     order_id=order.order_id,
                     trigger_price=trigger.trigger_price,
+                    protection_group_id=order.protection_group_id,
                 )
             )
 
