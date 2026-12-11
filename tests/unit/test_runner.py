@@ -243,9 +243,7 @@ class TestProcessing:
     ) -> None:
         await runner.submit(HedgeModeActivated(ts_ns=0))
         await runner.submit(deposit("100000"))
-        await runner.submit(
-            submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10)
-        )
+        await runner.submit(submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10))
         await runner.submit(quote(2, "99", "100"))
 
         position_id = PositionId("manual-close-open")
