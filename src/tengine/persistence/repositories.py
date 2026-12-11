@@ -37,6 +37,7 @@ from tengine.persistence.models import (
     CloseRequest,
     DepositRequest,
     Fill,
+    HedgePositionRecord,
     Instrument,
     LedgerEntry,
     Order,
@@ -199,6 +200,22 @@ class PortfolioRepository(ScopedRepository):
         if account_id is not None:
             statement = statement.where(
                 Position.account_id == str(self._tenant.require(account_id))
+            )
+        return (await self._session.execute(self._scoped(statement))).scalars().all()
+
+    async def hedge_positions(
+        self, account_id: AccountId | None = None, *, include_closed: bool = False
+    ) -> Sequence[HedgePositionRecord]:
+        statement = select(HedgePositionRecord).order_by(
+            HedgePositionRecord.account_id,
+            HedgePositionRecord.instrument_id,
+            HedgePositionRecord.position_id,
+        )
+        if not include_closed:
+            statement = statement.where(HedgePositionRecord.quantity != Quantity.zero())
+        if account_id is not None:
+            statement = statement.where(
+                HedgePositionRecord.account_id == str(self._tenant.require(account_id))
             )
         return (await self._session.execute(self._scoped(statement))).scalars().all()
 
