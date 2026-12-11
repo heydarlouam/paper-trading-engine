@@ -38,6 +38,7 @@ from tengine.core.events import (
     OrderTriggerRejectRequested,
     OrderType,
     PositionId,
+    Side,
     TimeInForce,
 )
 from tengine.core.fixed import Money, Price, Quantity, Rounding
@@ -230,10 +231,17 @@ class RiskGate:
 
         if current.position_id is not None:
             target = next(
-                (item for item in snapshot.positions if item.position_id == current.position_id),
+                (
+                    item
+                    for item in snapshot.positions
+                    if item.position_id == current.position_id
+                    and item.instrument_id == current.instrument_id
+                ),
                 None,
             )
-            if target is None:
+            if target is None or current.side is not (
+                Side.SELL if target.is_long else Side.BUY
+            ):
                 return OrderRiskRejected(
                     ts_ns=event.ts_ns,
                     account_id=event.account_id,
@@ -381,14 +389,20 @@ class RiskGate:
                     ),
                     None,
                 )
+                side_matches = target is not None and order.side is (
+                    Side.SELL if target.is_long else Side.BUY
+                )
                 other_reserved, group_reserved = self._position_reservations(
                     order.position_id,
                     protection_group_id=order.protection_group_id,
                     exclude_order_id=order.order_id,
                 )
-                if target is None or other_reserved + max(
-                    order.leaves_quantity, group_reserved
-                ) > abs(Quantity(target.quantity.raw)):
+                if (
+                    not side_matches
+                    or target is None
+                    or other_reserved + max(order.leaves_quantity, group_reserved)
+                    > abs(Quantity(target.quantity.raw))
+                ):
                     rejected.append(
                         OrderTriggerRejectRequested(
                             ts_ns=market_event.ts_ns,
@@ -455,8 +469,16 @@ class RiskGate:
 
         if order.position_id is not None:
             target = next(
-                (item for item in snapshot.positions if item.position_id == order.position_id),
+                (
+                    item
+                    for item in snapshot.positions
+                    if item.position_id == order.position_id
+                    and item.instrument_id == order.instrument_id
+                ),
                 None,
+            )
+            side_matches = target is not None and order.side is (
+                Side.SELL if target.is_long else Side.BUY
             )
             reserved, group_reserved = self._position_reservations(
                 order.position_id,
@@ -465,8 +487,11 @@ class RiskGate:
                     order.order_type is OrderType.MARKET and order.protection_group_id is None
                 ),
             )
-            if target is None or reserved + max(order.quantity, group_reserved) > abs(
-                Quantity(target.quantity.raw)
+            if (
+                not side_matches
+                or target is None
+                or reserved + max(order.quantity, group_reserved)
+                > abs(Quantity(target.quantity.raw))
             ):
                 reason = (
                     "target position is missing or close volume exceeds its unreserved quantity"
