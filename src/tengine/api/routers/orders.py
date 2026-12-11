@@ -26,6 +26,7 @@ from tengine.api.schemas import (
     PositionProtectionOut,
 )
 from tengine.core.clock import LiveClock
+from tengine.core.fixed import Price
 from tengine.core.events import (
     AccountId,
     InstrumentId,
@@ -46,6 +47,7 @@ from tengine.core.events import (
 from tengine.engine.state import EngineState
 from tengine.persistence import models
 from tengine.persistence.repositories import InstrumentRepository, OrderRepository
+from tengine.oms.order import Order
 from tengine.runtime.runner import EngineRunner, SubmissionRefused
 from tengine.tenancy.context import TenantContext
 
@@ -246,9 +248,7 @@ async def set_position_protection(
 
     instrument_id = InstrumentId(position.instrument_id)
     quote = runner.engine.last_quote(instrument_id)
-    reference = (
-        quote.bid if position.is_long else quote.ask
-    ) if quote is not None else runner.engine.reference_price(instrument_id)
+    reference = (quote.bid if position.is_long else quote.ask) if quote is not None else None
     if reference is None and (body.stop_loss is not None or body.take_profit is not None):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -311,7 +311,7 @@ async def set_position_protection(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=rejection.reason)
 
     async def upsert_leg(
-        order_type: OrderType, level: object, current: object | None
+        order_type: OrderType, level: Price | None, current: Order | None
     ) -> str | None:
         if level is None:
             await cancel_leg(order_type)
