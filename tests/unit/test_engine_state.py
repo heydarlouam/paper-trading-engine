@@ -18,6 +18,8 @@ from tengine.core.events import (
     OrderCanceled,
     OrderCancelRejected,
     OrderFilled,
+    OrderExpired,
+    OrderExpirySweep,
     OrderId,
     PositionId,
     OrderRejected,
@@ -421,6 +423,46 @@ class TestTimeInForce:
         for ts in range(2, 6):
             engine.apply(quote(ts, "99", "101"))
         assert engine.order(OrderId("o1")) is not None
+
+
+    def test_day_order_expires_at_first_utc_midnight_after_acceptance(
+        self, engine: EngineState
+    ) -> None:
+        day_ns = 86_400_000_000_000
+        accepted_at = 10 * day_ns + 23 * 60 * 60 * 1_000_000_000
+        engine.apply(
+            submit(accepted_at, "expires-at-midnight", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY)
+        )
+
+        before_midnight = engine.apply(OrderExpirySweep(ts_ns=11 * day_ns - 1))
+        assert before_midnight == []
+        assert engine.order(OrderId("expires-at-midnight")) is not None
+
+        expired = engine.apply(OrderExpirySweep(ts_ns=11 * day_ns))
+        assert len(expired) == 1
+        event = only(expired, OrderExpired)
+        assert event.order_id == OrderId("expires-at-midnight")
+        assert "00:00 UTC" in event.reason
+        assert engine.order(OrderId("expires-at-midnight")) is None
+
+    def test_day_expiry_sweep_is_idempotent(self, engine: EngineState) -> None:
+        day_ns = 86_400_000_000_000
+        engine.apply(
+            submit(day_ns, "expires-once", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY)
+        )
+        sweep = OrderExpirySweep(ts_ns=2 * day_ns)
+        first = engine.apply(sweep)
+        second = engine.apply(sweep)
+        assert len(first) == 1
+        assert second == []
+
+    def test_gtc_orders_do_not_expire_on_utc_sweep(self, engine: EngineState) -> None:
+        day_ns = 86_400_000_000_000
+        engine.apply(
+            submit(day_ns, "gtc-survives", OrderType.LIMIT, limit="50", tif=TimeInForce.GTC)
+        )
+        assert engine.apply(OrderExpirySweep(ts_ns=3 * day_ns)) == []
+        assert engine.order(OrderId("gtc-survives")) is not None
 
 
 class TestReplayContract:
