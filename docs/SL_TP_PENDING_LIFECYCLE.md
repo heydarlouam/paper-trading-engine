@@ -29,7 +29,7 @@ The expiry decision is driven by an explicit, journalled engine event and an ind
 - A stop-market protection executes at the available executable quote after a gap; it must not pretend to fill at the stop price.
 - A limit TP must never fill worse than its limit price.
 - Once one protection closes/reduces the reserved quantity, competing protection for that same reserved quantity must be retired atomically before another fill can be applied.
-- Duplicate market observations, replay, and retries must not produce duplicate close fills.
+- Duplicate or out-of-order market observations are ignored per instrument and event stream; the last quote/print deduplication key is snapshot-persisted so replay and restart cannot consume the same displayed liquidity twice.
 
 ### Position protection API
 
