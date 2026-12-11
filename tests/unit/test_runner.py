@@ -10,6 +10,7 @@ import pytest_asyncio
 
 from tengine.core.bus import InProcessBus
 from tengine.core.events import (
+    AccountValuationUpdated,
     Event,
     MarketQuote,
     OrderAccepted,
@@ -21,6 +22,7 @@ from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.runtime.recovery import recover
+from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
 from tests.support import ALICE, deposit, quote, submit
 
@@ -103,6 +105,29 @@ class TestProcessing:
         await runner.submit(submit(1, "o1", OrderType.MARKET))
         await runner.submit(quote(2, "99", "101"))
         assert runner.processed == 2
+
+    async def test_quote_publishes_private_valuation_for_accounts_holding_symbol(
+        self, runner: EngineRunner
+    ) -> None:
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        seen: list[Event] = []
+
+        async def collect(event: Event) -> None:
+            seen.append(event)
+
+        runner.bus.subscribe(collect)
+        await runner.submit(submit(1, "o1", OrderType.MARKET, quantity=1))
+        await runner.submit(quote(2, "99", "101"))
+        journal_before = runner.journal.last_seq
+        await runner.submit(quote(3, "100", "102"))
+
+        updates = [event for event in seen if isinstance(event, AccountValuationUpdated)]
+        assert len(updates) == 1
+        assert updates[0].account_id == ALICE
+        assert updates[0].equity == runner.risk.snapshot(ALICE, 3).equity
+        assert runner.journal.last_seq == journal_before + 1, (
+            "derived valuation pushes must not be journalled"
+        )
 
 
 class TestOrdering:
