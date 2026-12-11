@@ -135,7 +135,7 @@ export interface Risk {
   pending_cash: string;
   excess: string;
   deficiency: string;
-  margin_ratio_bps: number;
+  margin_ratio_bps: number | null;
   cash_buying_power: string;
   overnight_buying_power: string;
   day_trade_buying_power: string;

@@ -77,12 +77,35 @@ the $25,000 pattern-day-trader minimum-equity requirement on 4 June 2026 via Reg
 Notice 26-10, replacing it with an intraday-margin framework. That date falls after the
 knowledge cutoff of the assistant that helped build this, so it is **unverified**.
 
-The day-trading regime is therefore implemented as a configuration flag
-(`legacy_pdt` | `intraday_margin` | `unrestricted`) rather than a hardcoded rule, and the
-**default is `legacy_pdt`** — the long-standing FINRA 4210 rule, which is the one that
-can actually be confirmed. Verify the current regulation before presenting either as
-current. Building it as a pluggable regime is better design regardless, and means a wrong
-premise costs a config change rather than a rewrite.
+**Update (phase 1):** the claim is now verified. FINRA Regulatory Notice 26-10 (published
+20 April 2026) replaces the pattern-day-trader rule and the $25,000 minimum with intraday
+margin standards under FINRA Rule 4210. The SEC approved the amendments on 14 April 2026;
+they take effect on 4 June 2026, with an optional phase-in to 20 October 2027. Source:
+https://www.finra.org/rules-guidance/notices/26-10
+
+The engine's default is therefore `intraday_margin`. `legacy_pdt` and `unrestricted`
+remain selectable as configuration. What is and is not implemented:
+
+- **Order acceptance never uses the day-trade figure.** It uses overnight buying power,
+  so the regime does not block any order. The regime changes only the reported
+  `day_trade_buying_power`, and it changes that for pattern-day-trader-flagged accounts
+  under $25,000 only.
+- **The intraday margin test is not modelled.** FINRA's rule is an *intraday margin
+  deficit*: after an IML-reducing transaction, the margin required must be compared with
+  equity at that point, with the deficit satisfied within a deadline and a 90-day freeze
+  for repeated failures. The engine has no IML, no intraday deficit tracking, and no
+  freeze.
+- **The 4x multiple under `intraday_margin` is a simulator approximation.** It is the
+  old day-trade multiple, applied to every margin account as a display figure. It is not
+  a figure the rule prescribes.
+
+A faithful implementation of the intraday deficit test is a separate piece of work that
+needs its own design decision.
+
+In the UI the figure is labelled **Demo Intraday Buying Power**, with the note that it is not
+the FINRA Rule 4210 intraday margin test. The API field name `day_trade_buying_power` is
+unchanged. The label is the place a reader would otherwise infer compliance, so it states the
+opposite.
 
 Three further approximations in the Phase 4 risk work, stated rather than hidden:
 

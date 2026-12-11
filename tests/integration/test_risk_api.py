@@ -83,11 +83,11 @@ class TestRiskEndpoint:
         assert risk["day_trade_buying_power"] == "400000"
 
     async def test_the_regime_is_reported(self, client: httpx.AsyncClient, alice: Trader) -> None:
-        """The PDT claim is unverified, so which rule is in force is part of the answer."""
+        """Which day-trading rule is in force is part of the answer, so it is reported."""
         risk = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
-        assert risk["regime"] == "legacy_pdt"
+        assert risk["regime"] == "intraday_margin"
 
     async def test_holding_a_position_creates_a_requirement(
         self, client: httpx.AsyncClient

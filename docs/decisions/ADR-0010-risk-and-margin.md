@@ -93,11 +93,13 @@ The source material states that FINRA ended the \$25,000 minimum-equity requirem
 4 June 2026 via Regulatory Notice 26-10. That is after the knowledge cutoff of the
 assistant that helped build this, so it is **unverified** — see `docs/data-caveats.md`.
 
-Both readings are implemented as `DayTradingRegime`, and the default is `LEGACY_PDT`: the
-long-standing FINRA 4210 rule, which is the one that can actually be confirmed. Building
-it as a pluggable regime is better design regardless, and means a wrong premise costs a
-config change rather than a rewrite. **Verify the current regulation before presenting
-either as current.**
+Both readings are implemented as `DayTradingRegime`. The default was `LEGACY_PDT` when this
+ADR was written, because the successor rule could not then be confirmed.
+
+**Amendment (phase 1):** FINRA Regulatory Notice 26-10 confirmed the successor rule,
+effective 4 June 2026. The default is now `INTRADAY_MARGIN`. The engine approximates that
+standard and does not implement its intraday deficit test; see `docs/data-caveats.md`.
+Order acceptance is unaffected by the regime, because it uses overnight buying power.
 
 ## Consequences
 

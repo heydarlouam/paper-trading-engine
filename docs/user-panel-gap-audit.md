@@ -45,6 +45,8 @@ The older `docs/user-api-coverage.md` statement that the API has no trader-facin
 - Validate the new total/remaining quantity against instrument lot constraints and re-run pre-trade risk checks for any increase in exposure.
 - Re-run matching/trigger logic safely when price fields change; preserve MARKET/LIMIT/STOP/STOP_LIMIT semantics and reject fields irrelevant to the selected type.
 - Make retries idempotent and reject races with fills, cancels, or another amendment.
+
+**Phase 1 status:** order placement now accepts an optional `Idempotency-Key`; see `docs/order-idempotency.md`. With an Idempotency-Key, a retry never reaches the engine twice. Races with fills, cancels and amendments are a separate question and are not claimed here.
 - UI shows the current total, filled size and exact remaining size; the append-only amendment event preserves the prior terms, and the UI must never imply that prior fills were changed.
 
 ## Hedge Mode dependency
@@ -54,3 +56,25 @@ Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, ind
 ## Release gate
 
 CI gate passed for backend lint/format/type-check, PostgreSQL RLS integration tests, the complete backend test suite, web typecheck, and web build. Remaining release checks are local smoke tests of migration/cutover, multi-leg Hedge Mode trading, order amendments, and the complete trader/admin funding workflow. Amendment commands are serialized and stale snapshots are rejected; duplicate retries are not promised to be idempotent. No trader-facing page may invoke administrator decision routes. All funding remains virtual/demo-only.
+
+
+## Phase 1: risk presentation and placement (current)
+
+- **Day-trading regime:** the default is `intraday_margin` (FINRA Notice 26-10). The engine
+  approximates the rule and does not implement the intraday deficit test. Details in
+  `docs/data-caveats.md`. The regime does not change order acceptance.
+- **Margin ratio:** `margin_ratio_bps` is `null` when undefined (no exposure), in the risk
+  API, the valuation and status events, and the UI, which shows `—`. Zero now means a
+  defined ratio of zero.
+- **Performance:** Sharpe, Sortino and annualised return show `—` when the sample is below
+  30 periods, on both the dashboard and the User Center, through one helper
+  (`gatedByThisSample`). Observed figures (total return, drawdown) are not gated. The
+  numbers come from the same backend metrics endpoint in both places.
+- **Idempotency:** see `docs/order-idempotency.md`.
+- **Demo labelling:** both pages show "Demo Intraday Buying Power" with the FINRA disclaimer,
+  and the regime label says "demo intraday · not FINRA 4210".
+- **Buying power card:** shows overnight buying power on a margin account, which is the figure
+  the pre-trade gate checks against. It previously showed cash with a title that said the gate
+  used it, which was wrong.
+- **Not done in phase 1:** Add to Position UI, partial close UI, SL/TP and OCO, and the
+  intraday deficit test. Those belong to later phases.

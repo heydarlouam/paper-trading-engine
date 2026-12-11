@@ -49,8 +49,9 @@ class MarginAssessment:
     excess: Money
     """Equity less the requirement. Negative is a deficiency, and is the call amount."""
 
-    margin_ratio_bps: int
-    """Equity over gross exposure, in basis points. Reported, never branched on."""
+    margin_ratio_bps: int | None
+    """Equity over gross exposure, in basis points. None when there is no exposure, because
+    a ratio over nothing is undefined and must not read as zero. Reported, never branched on."""
 
     stale_marks: bool
     """Whether any position was valued at cost because no quote was available."""
@@ -104,10 +105,10 @@ def _classify(equity: Money, requirement: Money, policy: RiskPolicy) -> MarginSt
     return MarginState.HEALTHY
 
 
-def _ratio_bps(equity: Money, exposure: Money) -> int:
-    """Equity over exposure in basis points. A flat book has no ratio, reported as 0."""
+def _ratio_bps(equity: Money, exposure: Money) -> int | None:
+    """Equity over exposure in basis points, or None when exposure is zero (undefined)."""
     if not exposure.is_positive:
-        return 0
+        return None
     return div_round(equity.raw * _BPS, exposure.raw, Rounding.DOWN)
 
 

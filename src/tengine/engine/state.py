@@ -565,6 +565,14 @@ class EngineState:
             self._books[instrument_id] = book
         return book
 
+    def knows_order(self, order_id: OrderId) -> bool:
+        """Whether this id was ever accepted, including orders now terminal.
+
+        Used to refuse a duplicate submission before it reaches the journal. ``order``
+        returns None for terminal orders, so it cannot answer this question.
+        """
+        return order_id in self._seen
+
     def order(self, order_id: OrderId) -> Order | None:
         """The working order with this id, or None if unknown or already terminal."""
         instrument_id = self._seen.get(order_id)

@@ -57,7 +57,11 @@ class TestRegistrationAndAuth:
 
         created = await client.post(
             "/auth/admin/register",
-            json={"email": "root@example.com", "password": PASSWORD, "registration_key": "test-admin-registration-key"},
+            json={
+                "email": "root@example.com",
+                "password": PASSWORD,
+                "registration_key": "test-admin-registration-key",
+            },
         )
         assert created.status_code == 201
         token = created.json()["access_token"]
@@ -78,7 +82,11 @@ class TestRegistrationAndAuth:
     ) -> None:
         await client.post(
             "/auth/admin/register",
-            json={"email": "root@example.com", "password": PASSWORD, "registration_key": "test-admin-registration-key"},
+            json={
+                "email": "root@example.com",
+                "password": PASSWORD,
+                "registration_key": "test-admin-registration-key",
+            },
         )
         response = await client.post(
             "/auth/admin/login", json={"email": "root@example.com", "password": PASSWORD}

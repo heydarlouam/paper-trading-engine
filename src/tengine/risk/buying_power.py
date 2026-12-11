@@ -83,6 +83,11 @@ def day_trade_buying_power(snapshot: AccountSnapshot, policy: RiskPolicy) -> Mon
     equity; below that it gets no day-trade leverage at all, which is the restriction
     the rule exists to impose. Under ``INTRADAY_MARGIN`` there is no flat minimum and
     the multiple applies to any margin account.
+
+    This figure is **display only**. Order acceptance uses ``OVERNIGHT`` buying power
+    (see ``risk.pretrade``), so the regime never changes whether an order is accepted.
+    The 4x multiple is a simulator approximation: FINRA's intraday-margin test (an
+    intraday deficit after an IML-reducing transaction) is not modelled.
     """
     if not snapshot.is_margin_account:
         return cash_buying_power(snapshot)

@@ -13,10 +13,11 @@ intraday-margin framework. That date is after the knowledge cutoff of the assist
 helped build this, so it is recorded as unverified in ``docs/data-caveats.md`` and
 neither reading is hardcoded.
 
-The default is ``LEGACY_PDT`` -- the long-standing rule under FINRA 4210, which is the
-one that can actually be confirmed. Switching regimes is a configuration change, so if
-the premise turns out to be right it costs a flag rather than a rewrite. **Verify the
-current regulation before presenting either as current.**
+The default is ``INTRADAY_MARGIN``. FINRA Regulatory Notice 26-10 replaced the
+pattern-day-trader rule, and its $25,000 minimum equity requirement, with intraday margin
+standards effective 4 June 2026 (phase-in to 20 October 2027). ``LEGACY_PDT`` remains
+available as configuration for comparison. **What the engine implements under
+``INTRADAY_MARGIN`` is an approximation, not the rule text.** See ``docs/data-caveats.md``.
 """
 
 from __future__ import annotations
@@ -39,7 +40,9 @@ class DayTradingRegime(Enum):
     """FINRA 4210: a pattern day trader must hold $25,000 minimum equity."""
 
     INTRADAY_MARGIN = "intraday_margin"
-    """The claimed successor framework: no flat minimum, intraday requirements instead."""
+    """FINRA 4210 intraday margin standards (Notice 26-10). No flat minimum. The engine
+    approximates them with a display-only multiple of maintenance excess; the intraday
+    deficit test itself is not modelled. See ``docs/data-caveats.md``."""
 
     UNRESTRICTED = "unrestricted"
     """No day-trading restriction at all. For tests and for non-US venues."""
@@ -106,7 +109,7 @@ class RiskPolicy:
 
     # ---- day trading ----------------------------------------------------------
 
-    regime: DayTradingRegime = DayTradingRegime.LEGACY_PDT
+    regime: DayTradingRegime = DayTradingRegime.INTRADAY_MARGIN
     pdt_minimum_equity: Money = field(default_factory=lambda: Money.from_int(25_000))
     pdt_day_trade_limit: int = 3
     """Day trades allowed in a rolling five business days before the label applies."""

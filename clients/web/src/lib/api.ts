@@ -331,6 +331,7 @@ export const api = {
 
   // ---- trading ------------------------------------------------------------
 
+  /** Pass one key per user action. A retry with the same key is answered from the first order. */
   place: (order: {
     account_id: string;
     symbol: string;
@@ -340,7 +341,12 @@ export const api = {
     time_in_force: TimeInForce;
     limit_price?: string;
     stop_price?: string;
-  }) => post<Order>("/orders", order),
+  }, idempotencyKey: string) =>
+    request<Order>("/orders", {
+      method: "POST",
+      body: JSON.stringify(order),
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
 
   cancel: (orderId: string) =>
     request<Order>(`/orders/${encodeURIComponent(orderId)}`, { method: "DELETE" }),

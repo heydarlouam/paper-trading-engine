@@ -25,6 +25,7 @@
 import { create } from "zustand";
 import { api, ApiError, currentToken, isSignedIn, signOut as clearSession } from "./lib/api";
 import { EventStream, type StreamStatus } from "./lib/ws";
+import { mergeValuation, valuationPatch } from "./lib/valuation";
 import type {
   Account,
   Balances,
@@ -255,47 +256,11 @@ export const useStore = create<State>((set, get) => {
       }
 
       case "account.valuation_updated": {
-        // This payload is private to the owning tenant. Apply exact decimal strings
-        // from the server; the browser never reimplements ledger or margin arithmetic.
-        const accountId = text(payload, "account_id");
-        if (!accountId || accountId !== get().accountId) return;
-        const cash = text(payload, "cash");
-        const equity = text(payload, "equity");
-        const unrealized = text(payload, "unrealized_pnl");
-        const realized = text(payload, "realized_pnl");
-        const fees = text(payload, "fees");
-        const requirement = text(payload, "maintenance_requirement");
-        const excess = text(payload, "excess");
-        const deficiency = text(payload, "deficiency");
-        const ratio = number(payload, "margin_ratio_bps");
-        const stale = payload.stale_marks;
-        const pendingMargin = text(payload, "pending_margin");
-        const pendingCash = text(payload, "pending_cash");
-        set((state) => ({
-          balances: state.balances
-            ? {
-                ...state.balances,
-                ...(cash !== null ? { cash } : {}),
-                ...(equity !== null ? { equity } : {}),
-                ...(unrealized !== null ? { unrealized_pnl: unrealized } : {}),
-                ...(realized !== null ? { realized_pnl: realized } : {}),
-                ...(fees !== null ? { fees } : {}),
-              }
-            : state.balances,
-          risk: state.risk
-            ? {
-                ...state.risk,
-                ...(equity !== null ? { equity } : {}),
-                ...(requirement !== null ? { maintenance_requirement: requirement } : {}),
-                ...(excess !== null ? { excess } : {}),
-                ...(deficiency !== null ? { deficiency } : {}),
-                ...(ratio !== null ? { margin_ratio_bps: ratio } : {}),
-                ...(typeof stale === "boolean" ? { stale_marks: stale } : {}),
-                ...(pendingMargin !== null ? { pending_margin: pendingMargin } : {}),
-                ...(pendingCash !== null ? { pending_cash: pendingCash } : {}),
-              }
-            : state.risk,
-        }));
+        // This payload is private to the owning tenant. The fields and their null rules
+        // live in lib/valuation.ts, so they can be tested without a socket.
+        const patch = valuationPatch(payload);
+        if (!patch || patch.accountId !== get().accountId) return;
+        set((state) => mergeValuation(state.balances, state.risk, patch));
         return;
       }
 

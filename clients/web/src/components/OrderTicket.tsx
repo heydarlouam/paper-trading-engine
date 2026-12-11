@@ -12,8 +12,9 @@
  * fixed-point integers precisely so this boundary stays exact.
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
+import { fingerprintOrder, IntentBook } from "../lib/orderIntent";
 import { useStore } from "../store";
 import type { OrderType, Side, TimeInForce } from "../lib/types";
 import { Button, Field, inputClass, Panel } from "./ui";
@@ -38,6 +39,10 @@ export function OrderTicket({ limitPrice, onLimitPrice }: {
   const [quantity, setQuantity] = useState("10");
   const [stopPrice, setStopPrice] = useState("");
   const [pending, setPending] = useState<Side | null>(null);
+  // Unresolved order intents. A timeout or network failure keeps its key, so a retry of the
+  // same order reuses it and the server answers from the first attempt. A new order (new
+  // fingerprint) gets a new key. See lib/orderIntent.ts for the rules.
+  const intents = useRef(new IntentBook());
   const [note, setNote] = useState<string | null>(null);
 
   async function submit(side: Side) {
@@ -51,25 +56,43 @@ export function OrderTicket({ limitPrice, onLimitPrice }: {
       return;
     }
 
+    const request = {
+      account_id: accountId,
+      symbol,
+      side,
+      order_type: orderType,
+      quantity,
+      time_in_force: tif,
+      ...(NEEDS_LIMIT.has(orderType) ? { limit_price: limitPrice } : {}),
+      ...(NEEDS_STOP.has(orderType) ? { stop_price: stopPrice } : {}),
+    };
+    const fingerprint = fingerprintOrder(request);
     setPending(side);
     setNote(null);
+    const idempotencyKey = intents.current.keyFor(fingerprint, () => crypto.randomUUID());
+    let placed: Awaited<ReturnType<typeof api.place>>;
     try {
-      const placed = await api.place({
-        account_id: accountId,
-        symbol,
-        side,
-        order_type: orderType,
-        quantity,
-        time_in_force: tif,
-        ...(NEEDS_LIMIT.has(orderType) ? { limit_price: limitPrice } : {}),
-        ...(NEEDS_STOP.has(orderType) ? { stop_price: stopPrice } : {}),
-      });
-      setNote(`${placed.side} ${placed.quantity} ${placed.symbol} — ${placed.status.toLowerCase()}`);
-      await refresh();
+      placed = await api.place(request, idempotencyKey);
     } catch (error) {
+      // Only the failure path can leave an intent unresolved. settle() keeps the key when
+      // the outcome is unknown (network, timeout, 5xx) and drops it on a definite refusal.
+      intents.current.settle(fingerprint, error);
       // A refusal from the risk gate is the most interesting thing this panel can show,
       // so it is surfaced verbatim rather than flattened into "order failed".
       raise(error instanceof ApiError ? error.message : String(error));
+      setPending(null);
+      return;
+    }
+    // Success clears the intent before anything else, so a later failure to refresh the
+    // views cannot leave a settled order's key pending and replay it for the next order.
+    intents.current.settle(fingerprint);
+    setNote(`${placed.side} ${placed.quantity} ${placed.symbol} — ${placed.status.toLowerCase()}`);
+    try {
+      await refresh();
+    } catch (error) {
+      // The order is placed; only the views failed to update. Say so, rather than implying
+      // the order itself failed.
+      raise(`Order placed, but the views could not refresh: ${String(error)}`);
     } finally {
       setPending(null);
     }

@@ -156,20 +156,32 @@ class TestBuyingPower:
 
 
 class TestDayTradingRegimes:
-    """The PDT rule is a config flag because the claim behind it is unverified.
+    """FINRA Notice 26-10 replaced the PDT rule; the default follows it.
 
-    See ``docs/data-caveats.md``: the source says FINRA ended the $25,000 minimum on
-    4 June 2026, which is after the assistant's knowledge cutoff. Both readings are
-    implemented; the default is the one that can be confirmed.
+    The engine's intraday regime is an approximation (see ``docs/data-caveats.md``), and
+    LEGACY_PDT stays selectable for comparison.
     """
 
-    def test_the_default_is_the_verifiable_rule(self) -> None:
-        assert RiskPolicy().regime is DayTradingRegime.LEGACY_PDT
-        assert RiskPolicy().enforces_pdt_minimum
+    def test_the_default_follows_finra_notice_26_10(self) -> None:
+        assert RiskPolicy().regime is DayTradingRegime.INTRADAY_MARGIN
+        assert not RiskPolicy().enforces_pdt_minimum
+
+    def test_the_legacy_rule_is_still_selectable(self) -> None:
+        legacy = RiskPolicy(regime=DayTradingRegime.LEGACY_PDT)
+        assert legacy.enforces_pdt_minimum
+
+    def test_the_regime_does_not_change_overnight_buying_power(self) -> None:
+        """Order acceptance uses overnight buying power, so the regime cannot block an order."""
+        small = account("10000", day_trades=10)
+        legacy = RiskPolicy(regime=DayTradingRegime.LEGACY_PDT)
+        intraday = RiskPolicy(regime=DayTradingRegime.INTRADAY_MARGIN)
+        assert overnight_buying_power(small, legacy) == overnight_buying_power(small, intraday)
 
     def test_a_small_pattern_day_trader_loses_day_trade_leverage(self) -> None:
+        """This is the LEGACY_PDT behaviour, so the policy is stated rather than defaulted."""
         small = account("10000", day_trades=10)
-        assert day_trade_buying_power(small, POLICY) == overnight_buying_power(small, POLICY)
+        legacy = RiskPolicy(regime=DayTradingRegime.LEGACY_PDT)
+        assert day_trade_buying_power(small, legacy) == overnight_buying_power(small, legacy)
 
     def test_a_large_pattern_day_trader_keeps_it(self) -> None:
         large = account("30000", day_trades=10)
@@ -271,7 +283,13 @@ class TestTheMarginMachine:
         assert assess(self.at("100"), POLICY).margin_ratio_bps == 5_000  # 50%
 
     def test_a_flat_account_has_no_ratio(self) -> None:
-        assert assess(account("10000"), POLICY).margin_ratio_bps == 0
+        """No exposure means the ratio is undefined. It must not read as zero."""
+        assert assess(account("10000"), POLICY).margin_ratio_bps is None
+
+    def test_an_account_with_exposure_and_no_equity_has_a_zero_ratio(self) -> None:
+        """Defined and genuinely zero, which is different from undefined."""
+        # Cash of -20000 against 20000 of longs leaves equity at zero with exposure present.
+        assert assess(account("-20000", longs="20000"), POLICY).margin_ratio_bps == 0
 
     def test_only_the_called_states_block_new_risk(self) -> None:
         assert not MarginState.HEALTHY.blocks_risk_increasing_orders

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type AdminFinancialRequest, type LedgerEntry } from "../lib/api";
 import type { Account, Balances, Metrics, Risk, User } from "../lib/types";
-import { money } from "../lib/format";
+import { marginRatio, money } from "../lib/format";
+import { performanceFigures } from "../lib/performance";
+import { DEMO_INTRADAY_LABEL, DEMO_INTRADAY_NOTE, regimeLabel } from "../lib/risk";
 import { Badge, Button, Empty, Field, Panel, inputClass } from "./ui";
 
 type Tab = "profile" | "deposit" | "withdrawal" | "activity" | "risk";
@@ -17,6 +19,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
   const [balances, setBalances] = useState<Balances | null>(null);
   const [risk, setRisk] = useState<Risk | null>(null);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const figures = metrics ? performanceFigures(metrics) : null;
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -145,26 +148,29 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
           <Panel title="Live account risk" bodyClassName="space-y-3 p-4">
             {risk ? <>
               <Info label="Risk state" value={risk.state} />
-              <Info label="Regime" value={risk.regime} />
+              <Info label="Regime" value={regimeLabel(risk.regime)} />
               <Info label="Equity" value={money(risk.equity)} />
               <Info label="Maintenance requirement" value={money(risk.maintenance_requirement)} />
               <Info label="Pending margin" value={money(risk.pending_margin)} />
               <Info label="Excess / deficiency" value={`${money(risk.excess)} / ${money(risk.deficiency)}`} />
-              <Info label="Margin ratio" value={`${(risk.margin_ratio_bps / 100).toFixed(2)}%`} />
+              <Info label="Margin ratio" value={marginRatio(risk.margin_ratio_bps)} />
               <Info label="Cash buying power" value={money(risk.cash_buying_power)} />
-              <Info label="Overnight / day-trade buying power" value={`${money(risk.overnight_buying_power)} / ${money(risk.day_trade_buying_power)}`} />
+              <Info label="Overnight buying power" value={money(risk.overnight_buying_power)} />
+              <Info label={DEMO_INTRADAY_LABEL} value={money(risk.day_trade_buying_power)} />
+              <p className="text-[11px] text-ink-3">{DEMO_INTRADAY_NOTE}</p>
               <Info label="Stale marks" value={risk.stale_marks ? "Yes — valuation may be stale" : "No"} />
             </> : <Empty>Risk data is not available.</Empty>}
           </Panel>
           <Panel title="Performance metrics" bodyClassName="space-y-3 p-4">
             {metrics ? <>
-              <Info label="Observation periods" value={`${metrics.periods}${metrics.is_significant ? " · significant sample" : " · limited sample"}`} />
-              <Info label="Total return" value={`${(metrics.total_return * 100).toFixed(2)}%`} />
-              <Info label="Annualised return" value={`${(metrics.annualized_return * 100).toFixed(2)}%`} />
-              <Info label="Volatility" value={`${(metrics.volatility * 100).toFixed(2)}%`} />
-              <Info label="Sharpe / Sortino" value={`${metrics.sharpe.toFixed(2)} / ${metrics.sortino.toFixed(2)}`} />
-              <Info label="Maximum drawdown" value={`${(metrics.max_drawdown * 100).toFixed(2)}% · ${money(metrics.max_drawdown_amount)}`} />
-              <Info label="Win rate" value={`${(metrics.win_rate * 100).toFixed(2)}%`} />
+              <Info label="Observation periods" value={figures!.sample} />
+              <Info label="Total return" value={figures!.totalReturn} />
+              <Info label="Annualised return" value={figures!.annualisedReturn} />
+              <Info label="Volatility" value={figures!.volatility} />
+              <Info label="Sharpe" value={figures!.sharpe} />
+              <Info label="Sortino" value={figures!.sortino} />
+              <Info label="Maximum drawdown" value={`${figures!.maxDrawdown} · ${money(figures!.maxDrawdownAmount)}`} />
+              <Info label="Win rate" value={figures!.winRate} />
               <Info label="Starting / ending equity" value={`${money(metrics.starting_equity)} / ${money(metrics.ending_equity)}`} />
             </> : <Empty>Performance metrics are not available.</Empty>}
             <p className="text-[11px] text-ink-3">Performance statistics are estimates derived from available history, not ledger balances or guaranteed future results.</p>

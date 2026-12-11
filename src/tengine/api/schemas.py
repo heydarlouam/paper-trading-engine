@@ -633,7 +633,7 @@ class AccountRiskOut(Base):
     maintenance_requirement: str
     excess: str
     deficiency: str
-    margin_ratio_bps: int
+    margin_ratio_bps: int | None
     cash_buying_power: str
     pending_margin: str
     pending_cash: str

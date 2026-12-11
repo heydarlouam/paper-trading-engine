@@ -13,10 +13,10 @@ from __future__ import annotations
 import json
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tengine.api.deps import get_runner, get_session, get_tenant
+from tengine.api.deps import get_engine, get_runner, get_session, get_tenant
 from tengine.api.schemas import AmendOrder, FillOut, OrderOut, PlaceOrder
 from tengine.core.clock import LiveClock
 from tengine.core.events import (
@@ -29,12 +29,14 @@ from tengine.core.events import (
     OrderId,
     OrderRejected,
     OrderRiskRejected,
+    OrderStatus,
     OrderSubmitted,
     PositionId,
 )
+from tengine.engine.state import EngineState
 from tengine.persistence import models
 from tengine.persistence.repositories import InstrumentRepository, OrderRepository
-from tengine.runtime.runner import EngineRunner
+from tengine.runtime.runner import EngineRunner, SubmissionRefused
 from tengine.tenancy.context import TenantContext
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -48,6 +50,55 @@ is not.
 """
 
 _clock = LiveClock()
+
+_ORDER_KEY_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://tengine.local/orders/idempotency")
+"""Fixed namespace so the same (account, key) always names the same order id.
+
+The id is the idempotency record. A retry with the same key derives the same id, so the
+engine can recognise it as a duplicate; no separate table is needed. The price is that
+the id reveals nothing about the request, so the request's own fields are compared
+against the stored order before a replay is returned (see ``_same_request``).
+"""
+
+_DUPLICATE_REASON = "idempotency: this order id was already submitted"
+"""Refusal text the writer returns for a duplicate. The handler matches it exactly."""
+
+
+def _order_id_for(account_id: AccountId, key: str) -> OrderId:
+    return OrderId(uuid.uuid5(_ORDER_KEY_NAMESPACE, f"{account_id}\x1f{key}").hex)
+
+
+def _same_request(order: models.Order, body: PlaceOrder, instrument_id: str) -> bool:
+    """Whether a stored order is exactly what this request asked for.
+
+    Compared field by field on the stored, normalised values, so ``0.10`` and ``0.1``
+    count as the same quantity and a retry that changed the size does not.
+    """
+    return (
+        order.instrument_id == instrument_id
+        and order.side == body.side
+        and order.order_type == body.order_type
+        and order.time_in_force == body.time_in_force
+        and order.quantity == body.parsed_quantity()
+        and order.limit_price == body.parsed_limit()
+        and order.stop_price == body.parsed_stop()
+        and order.position_id == body.position_id
+    )
+
+
+def _replay(order: models.Order, body: PlaceOrder, instrument_id: str) -> OrderOut:
+    """Answer a repeated request from the record of the first one, without re-executing."""
+    if not _same_request(order, body, instrument_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key was already used for a different order",
+        )
+    if order.status is OrderStatus.REJECTED:
+        raise HTTPException(
+            status_code=_UNPROCESSABLE,
+            detail="this request was rejected earlier; send it with a new Idempotency-Key",
+        )
+    return order_out(order)
 
 
 def order_out(order: models.Order) -> OrderOut:
@@ -73,10 +124,21 @@ def order_out(order: models.Order) -> OrderOut:
 @router.post("", response_model=OrderOut, status_code=status.HTTP_201_CREATED)
 async def place_order(
     body: PlaceOrder,
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=8, max_length=96
+    ),
     tenant: TenantContext = Depends(get_tenant),
     session: AsyncSession = Depends(get_session),
     runner: EngineRunner = Depends(get_runner),
+    engine: EngineState = Depends(get_engine),
 ) -> OrderOut:
+    """Place an order.
+
+    With an ``Idempotency-Key`` header, a repeated request returns the order from the first
+    one and never reaches the engine again: no second order, fill, fee, or balance change.
+    Without the header the request is not deduplicated. A refused request (422) records
+    nothing, so the same key may be used again after the cause is fixed.
+    """
     account_id = AccountId(body.account_id)
     if not tenant.owns(account_id):
         # 404, not 403: confirming that an account exists but is not yours is an
@@ -91,22 +153,53 @@ async def place_order(
 
     validate_lot_size(body.parsed_quantity(), instrument.contract_specs)
 
-    order_id = OrderId(uuid.uuid4().hex)
-    produced = await runner.submit(
-        OrderSubmitted(
-            ts_ns=_clock.now_ns(),
-            account_id=account_id,
-            order_id=order_id,
-            instrument_id=InstrumentId(instrument.id),
-            side=body.side,
-            order_type=body.order_type,
-            quantity=body.parsed_quantity(),
-            time_in_force=body.time_in_force,
-            limit_price=body.parsed_limit(),
-            stop_price=body.parsed_stop(),
-            position_id=None if body.position_id is None else PositionId(body.position_id),
-        )
+    orders = OrderRepository(session, tenant)
+    if idempotency_key is None:
+        order_id = OrderId(uuid.uuid4().hex)
+    else:
+        order_id = _order_id_for(account_id, idempotency_key)
+        recorded = await orders.by_id(str(order_id))
+        if recorded is not None:
+            return _replay(recorded, body, instrument.id)
+
+    submission = OrderSubmitted(
+        ts_ns=_clock.now_ns(),
+        account_id=account_id,
+        order_id=order_id,
+        instrument_id=InstrumentId(instrument.id),
+        side=body.side,
+        order_type=body.order_type,
+        quantity=body.parsed_quantity(),
+        time_in_force=body.time_in_force,
+        limit_price=body.parsed_limit(),
+        stop_price=body.parsed_stop(),
+        position_id=None if body.position_id is None else PositionId(body.position_id),
     )
+    try:
+        if idempotency_key is None:
+            produced = await runner.submit(submission)
+        else:
+            # The duplicate check runs inside the single writer, so two identical requests
+            # racing each other cannot both be accepted: the second is refused there.
+            produced = await runner.submit_checked(
+                submission,
+                lambda: _DUPLICATE_REASON if engine.knows_order(order_id) else None,
+            )
+    except SubmissionRefused as refusal:
+        if refusal.reason != _DUPLICATE_REASON:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=refusal.reason
+            ) from refusal
+        recorded = await orders.by_id(str(order_id))
+        if recorded is None:
+            # Accepted by the engine but not yet visible to this session. The client
+            # should retry the same key; the order exists and will be replayed.
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="ORDER_PROJECTION_PENDING: this accepted order is still being recorded; retry with the same Idempotency-Key",
+                headers={"Retry-After": "1"},
+            ) from refusal
+        return _replay(recorded, body, instrument.id)
 
     for event in produced:
         # Two refusals, both 422 and both carrying the reason. The engine rejects an
@@ -116,7 +209,7 @@ async def place_order(
         if isinstance(event, OrderRejected | OrderRiskRejected):
             raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
 
-    stored = await OrderRepository(session, tenant).by_id(str(order_id))
+    stored = await orders.by_id(str(order_id))
     if stored is None:  # pragma: no cover - the projection is written before we return
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"

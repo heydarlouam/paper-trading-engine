@@ -14,7 +14,9 @@
  */
 
 import { useStore } from "../store";
-import { directionClass, money, percent, ratio, signedMoney } from "../lib/format";
+import { directionClass, marginRatio, money, signedMoney } from "../lib/format";
+import { performanceFigures } from "../lib/performance";
+import { DEMO_INTRADAY_LABEL, DEMO_INTRADAY_NOTE, regimeLabel } from "../lib/risk";
 import { Badge, Empty, Panel, Stat } from "./ui";
 
 const MARGIN_TONE: Record<string, { tone: string; icon: string }> = {
@@ -28,6 +30,7 @@ export function AccountPanel() {
   const balances = useStore((state) => state.balances);
   const risk = useStore((state) => state.risk);
   const metrics = useStore((state) => state.metrics);
+  const figures = metrics ? performanceFigures(metrics) : null;
 
   const state = risk?.state ?? "HEALTHY";
   const badge = MARGIN_TONE[state] ?? MARGIN_TONE.HEALTHY!;
@@ -66,11 +69,14 @@ export function AccountPanel() {
 
           {risk && (
             <div className="grid grid-cols-2 gap-3 border-t border-hairline pt-3">
+              {/* The pre-trade gate spends overnight buying power on a margin account, so that
+                  is the figure shown. Showing cash here would mislabel what orders are checked
+                  against. */}
               <Stat
                 label="Buying power"
-                value={money(risk.cash_buying_power)}
-                sub={risk.mode === "MARGIN" ? `${money(risk.overnight_buying_power)} overnight` : undefined}
-                title="What the pre-trade gate will let this account spend"
+                value={money(risk.mode === "MARGIN" ? risk.overnight_buying_power : risk.cash_buying_power)}
+                sub={risk.mode === "MARGIN" ? `${money(risk.cash_buying_power)} cash` : undefined}
+                title="What the pre-trade gate checks an order against"
               />
               <Stat
                 label="Maintenance"
@@ -85,13 +91,14 @@ export function AccountPanel() {
               <Stat
                 label="Day trades"
                 value={`${risk.day_trades_used}`}
-                sub={risk.regime.toLowerCase().replace("_", " ")}
+                sub={regimeLabel(risk.regime)}
               />
+              <p className="col-span-2 text-[11px] text-ink-3" title={DEMO_INTRADAY_NOTE}>
+                {DEMO_INTRADAY_LABEL}: {money(risk.day_trade_buying_power)}. {DEMO_INTRADAY_NOTE}
+              </p>
               <Stat
                 label="Margin ratio"
-                value={
-                  risk.margin_ratio_bps > 0 ? `${(risk.margin_ratio_bps / 100).toFixed(1)}%` : "—"
-                }
+                value={marginRatio(risk.margin_ratio_bps)}
                 sub={risk.stale_marks ? "some marks stale" : undefined}
                 tone={risk.stale_marks ? "text-warning" : ""}
                 title={
@@ -124,14 +131,14 @@ export function AccountPanel() {
               <div className="grid grid-cols-2 gap-3">
                 <Stat
                   label="Return"
-                  value={percent(metrics.total_return)}
+                  value={figures!.totalReturn}
                   tone={directionClass(metrics.total_return)}
                 />
-                <Stat label="Sharpe" value={ratio(metrics.sharpe)} />
-                <Stat label="Sortino" value={ratio(metrics.sortino)} />
+                <Stat label="Sharpe" value={figures!.sharpe} />
+                <Stat label="Sortino" value={figures!.sortino} />
                 <Stat
                   label="Max DD"
-                  value={percent(-Math.abs(metrics.max_drawdown))}
+                  value={figures!.maxDrawdown}
                   tone={metrics.max_drawdown > 0 ? "down" : ""}
                 />
               </div>

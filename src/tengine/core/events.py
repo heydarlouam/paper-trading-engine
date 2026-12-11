@@ -485,7 +485,7 @@ class MarginStatusChanged(Event):
     current: str
     equity: Money
     requirement: Money
-    ratio_bps: int
+    ratio_bps: int | None
 
 
 @register_event
@@ -509,7 +509,7 @@ class AccountValuationUpdated(Event):
     maintenance_requirement: Money
     excess: Money
     deficiency: Money
-    margin_ratio_bps: int
+    margin_ratio_bps: int | None
     stale_marks: bool
     pending_margin: Money
     pending_cash: Money

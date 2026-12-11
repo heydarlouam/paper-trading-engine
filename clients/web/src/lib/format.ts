@@ -48,6 +48,21 @@ export function quantity(value: string | null | undefined): string {
   return Number.isFinite(parsed) ? QUANTITY.format(parsed) : value;
 }
 
+/** Margin ratio in percent. Null means undefined (no exposure) and shows as an em dash. */
+export function marginRatio(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) return "—";
+  return `${(bps / 100).toFixed(2)}%`;
+}
+
+/**
+ * Show a figure only when the sample is large enough to mean something.
+ * Applied to Sharpe, Sortino and annualised return, which are extrapolations, so every
+ * page gates them the same way. Observed figures (total return, drawdown) are not gated.
+ */
+export function gatedByThisSample(value: number, significant: boolean, format: (v: number) => string): string {
+  return significant && Number.isFinite(value) ? format(value) : "—";
+}
+
 export function percent(value: number, digits = 2): string {
   const sign = value > 0 ? "+" : value < 0 ? "−" : "";
   return `${sign}${Math.abs(value * 100).toFixed(digits)}%`;

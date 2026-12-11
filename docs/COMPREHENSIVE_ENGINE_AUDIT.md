@@ -89,7 +89,7 @@ Severity: **critical** = wrong money or a security hole in normal operation;
 | F-11 | Market data | medium | The Alpaca feed can never select an instrument: every configured symbol is in `_NON_EQUITY_SYMBOLS`, so `build_feed("alpaca", ...)` always raises. The adapter is present, documented and dead for this universe. | `runtime/feeds.py`: `wanted = [s for s in symbols if s not in _NON_EQUITY_SYMBOLS]` | **NOT VERIFIED** (no live credentials) |
 | F-12 | Instruments | medium | Instruments are not data-driven. The universe is hardcoded twice (`Settings.symbols`, `_INSTRUMENTS`), seeding **refuses** any other set, and specs carry no tick size, base/quote currency, trading session, provider mapping or volume unit. `min/max/step = 0.01/1.00/0.01` is written inline for all seven. No Forex instrument exists. | `persistence/bootstrap.py`, `api/config.py` | **PARTIALLY IMPLEMENTED** |
 | F-13 | Fees | medium | `EngineState` defaults to `ZeroFees`; commission is only correct because `api/app.py` and `runtime/recovery.py` are passed `PerLotFees()`. Unit tests rely on the zero default (`test_fees.py` asserts `isinstance(EngineState().fee_model, ZeroFees)`), so a new construction path that forgets the argument silently trades without the 40 USD/lot commission. | `engine/state.py:159`, `api/app.py:89` | **OPEN** |
-| F-14 | Orders | medium | Order submission has no client-supplied idempotency key. A retried `POST /orders` after a timeout creates a second order. Deposit, withdrawal, admin adjustment and status change do take `Idempotency-Key`; order placement does not. | `admin.py` headers vs `PlaceOrder` schema | **NOT IMPLEMENTED** |
+| F-14 | Orders | medium | Order submission had no client-supplied idempotency key. A retried `POST /orders` after a timeout created a second order. | `admin.py` headers vs `PlaceOrder` schema | **DONE (phase 1)**. `Idempotency-Key` is optional. The order id is derived from `(account, key)`, so a retry finds the first order. The duplicate check runs inside the single writer. A repeated request with a different body returns 409. A refused (422) request records nothing. See `docs/order-idempotency.md`. |
 | F-15 | Liquidation | low | Liquidation orders are created with `OrderId(f"liq-{uuid.uuid4().hex[:16]}")`, so order ids differ between a live run and any regeneration. Replay is still correct (the journal holds the ids), but ids are not reproducible outside it. | `runtime/margin_watch.py` | **OPEN** (accepted, documented) |
 | F-16 | Docker | high | `docker-compose.yml` runs SQLite only, has no PostgreSQL service, no healthcheck on the API, and no migration ordering. Docker cannot be executed here. | compose file; docker missing in environment | **BLOCKED** |
 | F-17 | PostgreSQL | high | PostgreSQL support is implemented in code (asyncpg, Alembic head check, advisory writer lock, RLS), and `ADR-0014` itself says "implementation is in progress and requires the final PostgreSQL integration test pass". No real database was available to confirm it. | `ADR-0014`, `persistence/session.py`, `tests/integration/test_postgres_rls.py` | **NOT VERIFIED** |
@@ -151,7 +151,7 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 |---|---|---|
 | 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01 **done**; F-04 **partially done** (option pinned, no lockfile); timeout guard still open |
 | 3 | Move admin queries into repositories | F-02 — **done** |
-| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**, including the race and retry guarantees; F-07 and F-14 **open** |
+| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**, including the race and retry guarantees; F-14 **done (phase 1)**; F-07 (SL/TP and OCO) **open** |
 | 5 | Make `PerLotFees` the only default and remove the zero-fee fallback | F-13 |
 | 6 | Data-driven instrument registry (tick size, sessions, provider mapping, Forex) | F-12, F-11 |
 | 7 | Readiness endpoint, rate limiting, structured request ids | F-09, F-10 |
@@ -180,7 +180,7 @@ run in production. Those three are not the same claim, so they are separate colu
 | Close and partial close | yes | yes | yes | `test_position_close.py` (22), `test_close_concurrency.py` (13) |
 | Concurrent close, close vs. fill | yes | yes | no | atomic inside the single writer; two API processes on one PostgreSQL database are not covered (F-17) |
 | Close idempotency (key + payload) | yes | yes | no | durable record in `close_requests`; replay for the same payload, 409 for a different one |
-| Order idempotency for `POST /orders` | no | no | no | F-14 |
+| Order idempotency for `POST /orders` | yes | yes | yes | F-14; optional header, deterministic order id, 409 on a different body |
 | Ledger/admin idempotency | yes | yes | yes | - |
 | Volume conversion | yes | yes | yes | unit |
 | Instrument specifications | partial | yes | yes | F-12: a hard-coded registry |
