@@ -156,7 +156,11 @@ class RiskGate:
         """Re-screen the amended remaining quantity after releasing its old reserve."""
         snapshot = self.snapshot(event.account_id, event.ts_ns)
         old_price = self._pending_order_price(current)
-        if current.position_id is None and old_price is not None and current.leaves_quantity.is_positive:
+        if (
+            current.position_id is None
+            and old_price is not None
+            and current.leaves_quantity.is_positive
+        ):
             old_notional = old_price.notional(
                 current.leaves_quantity,
                 Rounding.UP,
@@ -175,25 +179,38 @@ class RiskGate:
             )
             if target is None:
                 return OrderRiskRejected(
-                    ts_ns=event.ts_ns, account_id=event.account_id, order_id=event.order_id,
-                    instrument_id=current.instrument_id, side=current.side,
-                    order_type=current.order_type, quantity=event.quantity-current.filled_quantity,
-                    reason="target position no longer exists", required=Money.zero(),
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    instrument_id=current.instrument_id,
+                    side=current.side,
+                    order_type=current.order_type,
+                    quantity=event.quantity - current.filled_quantity,
+                    reason="target position no longer exists",
+                    required=Money.zero(),
                     available=Money.zero(),
                 )
             other_reserved = sum(
-                (item.leaves_quantity for item in self.engine.working_orders()
-                 if item.order_id != current.order_id and item.position_id == current.position_id),
+                (
+                    item.leaves_quantity
+                    for item in self.engine.working_orders()
+                    if item.order_id != current.order_id and item.position_id == current.position_id
+                ),
                 Quantity.zero(),
             )
             new_leaves = event.quantity - current.filled_quantity
             if other_reserved + new_leaves > abs(Quantity(target.quantity.raw)):
                 return OrderRiskRejected(
-                    ts_ns=event.ts_ns, account_id=event.account_id, order_id=event.order_id,
-                    instrument_id=current.instrument_id, side=current.side,
-                    order_type=current.order_type, quantity=new_leaves,
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    instrument_id=current.instrument_id,
+                    side=current.side,
+                    order_type=current.order_type,
+                    quantity=new_leaves,
                     reason="amended close volume exceeds the unreserved target position",
-                    required=Money.zero(), available=Money.zero(),
+                    required=Money.zero(),
+                    available=Money.zero(),
                 )
 
         amended = OrderSubmitted(
@@ -250,20 +267,28 @@ class RiskGate:
                 None,
             )
             reserved = sum(
-                (item.leaves_quantity for item in self.engine.working_orders()
-                 if item.position_id == order.position_id),
+                (
+                    item.leaves_quantity
+                    for item in self.engine.working_orders()
+                    if item.position_id == order.position_id
+                ),
                 Quantity.zero(),
             )
-            if (
-                target is None
-                or order.quantity + reserved > abs(Quantity(target.quantity.raw))
-            ):
-                reason = "target position is missing or close volume exceeds its unreserved quantity"
+            if target is None or order.quantity + reserved > abs(Quantity(target.quantity.raw)):
+                reason = (
+                    "target position is missing or close volume exceeds its unreserved quantity"
+                )
                 return OrderRiskRejected(
-                    ts_ns=order.ts_ns, account_id=order.account_id, order_id=order.order_id,
-                    instrument_id=order.instrument_id, side=order.side,
-                    order_type=order.order_type, quantity=order.quantity, reason=reason,
-                    required=Money.zero(), available=Money.zero(),
+                    ts_ns=order.ts_ns,
+                    account_id=order.account_id,
+                    order_id=order.order_id,
+                    instrument_id=order.instrument_id,
+                    side=order.side,
+                    order_type=order.order_type,
+                    quantity=order.quantity,
+                    reason=reason,
+                    required=Money.zero(),
+                    available=Money.zero(),
                 )
 
         decision = evaluate(
