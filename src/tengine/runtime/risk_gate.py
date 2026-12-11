@@ -27,9 +27,9 @@ from dataclasses import dataclass, field, replace
 
 from tengine.core.events import (
     AccountId,
+    MarginStatusChanged,
     MarketQuote,
     MarketTrade,
-    MarginStatusChanged,
     OrderAmendRequested,
     OrderFilled,
     OrderRiskRejected,
