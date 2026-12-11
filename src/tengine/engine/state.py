@@ -320,6 +320,12 @@ class EngineState:
                 stop_price=event.stop_price,
                 time_in_force=event.time_in_force,
                 arrival=arrival,
+                accepted_at_ns=(
+                    event.ts_ns
+                    if event.time_in_force is TimeInForce.DAY
+                    and order.time_in_force is not TimeInForce.DAY
+                    else None
+                ),
             )
         except ValueError as error:
             return reject(str(error))
