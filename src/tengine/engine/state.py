@@ -58,9 +58,9 @@ Deliberate simplifications, each pessimistic
 * **IOC and FOK get exactly one attempt** -- the next market event after submission --
   and are cancelled immediately after it. In a discrete-event simulator "immediately"
   can only mean "at the next observation of the market".
-* **Fees default to zero**, via ``ZeroFees``. That is the realistic number for
-  commission-free US equities rather than a simplification; options and crypto pass a
-  different ``FeeModel``. See ``tengine.engine.fees``.
+* **Fees default to USD 40 per standard lot per side**, via ``PerLotFees``. The
+  fee is computed on each actual fill, so partial executions pay only for executed
+  volume. A zero-fee or alternate model must be selected explicitly by a caller.
 """
 
 from __future__ import annotations
@@ -98,7 +98,7 @@ from tengine.core.events import (
 )
 from tengine.core.fixed import Price, Quantity, Rounding, div_round
 from tengine.engine.book import OrderBook
-from tengine.engine.fees import FeeModel, ZeroFees
+from tengine.engine.fees import FeeModel, PerLotFees
 from tengine.engine.fills import FillModel, MatchResult, QuoteDrivenFillModel
 from tengine.engine.matching import Matcher, NoCrossing, Trade
 from tengine.marketdata.canonical import MarketEvent
@@ -160,7 +160,7 @@ class EngineState:
         self.fill_model: FillModel = (
             fill_model if fill_model is not None else QuoteDrivenFillModel()
         )
-        self.fee_model: FeeModel = fee_model if fee_model is not None else ZeroFees()
+        self.fee_model: FeeModel = fee_model if fee_model is not None else PerLotFees()
         self.matcher: Matcher = matcher if matcher is not None else NoCrossing()
         self._books: dict[InstrumentId, OrderBook] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}

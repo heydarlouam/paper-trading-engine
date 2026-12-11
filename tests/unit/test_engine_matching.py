@@ -21,6 +21,7 @@ from tengine.core.events import (
 )
 from tengine.core.fixed import Price, Quantity
 from tengine.engine.fills import QuoteDrivenFillModel
+from tengine.engine.fees import ZeroFees
 from tengine.engine.matching import NoCrossing, PriceTimeMatcher
 from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState
@@ -30,7 +31,11 @@ from tests.support import AAPL, ALICE, BOB, MSFT, quote, submit, trade
 @pytest.fixture
 def engine() -> EngineState:
     """Slippage off, so a price in an assertion below came from a maker, not a model."""
-    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
+    return EngineState(
+        QuoteDrivenFillModel(slippage=NoSlippage()),
+        fee_model=ZeroFees(),
+        matcher=PriceTimeMatcher(),
+    )
 
 
 def kinds(events: list[Event]) -> list[str]:

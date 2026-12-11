@@ -35,6 +35,7 @@ from tengine.core.events import (
     TradeExecuted,
 )
 from tengine.core.fixed import Money, Price, Quantity
+from tengine.engine.fees import ZeroFees
 from tengine.engine.matching import PriceTimeMatcher
 from tengine.engine.state import EngineState
 from tengine.ledger.accounts import LedgerAccount
@@ -108,7 +109,7 @@ def sessions(draw: st.DrawFn) -> list[Event]:
 
 def run(events: list[Event]) -> tuple[EngineState, list[Event]]:
     # This property suite verifies the internal matcher, so opt in explicitly.
-    engine = EngineState(matcher=PriceTimeMatcher())
+    engine = EngineState(fee_model=ZeroFees(), matcher=PriceTimeMatcher())
     produced: list[Event] = []
     for event in events:
         produced.extend(engine.apply(event))

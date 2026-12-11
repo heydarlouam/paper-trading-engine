@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from tengine.core.events import Event, decode_event, dumps_canonical, encode_event
+from tengine.engine.fees import ZeroFees
 from tengine.engine.matching import NoCrossing, PriceTimeMatcher
 from tengine.engine.state import EngineState
 from tests.golden.scenarios import SCENARIOS
@@ -37,7 +38,7 @@ def encode(events: list[Event]) -> list[str]:
 
 def run_scenario(name: str, inputs: list[Event]) -> list[Event]:
     matcher = PriceTimeMatcher() if name == "crossing_book" else NoCrossing()
-    return EngineState(matcher=matcher).apply_all(inputs)
+    return EngineState(fee_model=ZeroFees(), matcher=matcher).apply_all(inputs)
 
 
 @pytest.mark.parametrize("name", sorted(SCENARIOS))
