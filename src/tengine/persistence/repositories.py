@@ -412,7 +412,7 @@ class CloseRequestRepository(ScopedRepository):
         account_id: AccountId,
         key: str,
         instrument_id: str,
-        position_id: str,
+        position_id: str | None = None,
         fingerprint: str,
         order_id: str,
         ts_ns: int,
