@@ -156,7 +156,7 @@ class RiskGate:
         """Re-screen the amended remaining quantity after releasing its old reserve."""
         snapshot = self.snapshot(event.account_id, event.ts_ns)
         old_price = self._pending_order_price(current)
-        if old_price is not None and current.leaves_quantity.is_positive:
+        if current.position_id is None and old_price is not None and current.leaves_quantity.is_positive:
             old_notional = old_price.notional(
                 current.leaves_quantity,
                 Rounding.UP,
