@@ -280,12 +280,14 @@ class EngineState:
         order = book.get(event.order_id) if book is not None else None
 
         def reject(reason: str) -> list[Event]:
-            return [OrderAmendRejected(
-                ts_ns=event.ts_ns,
-                account_id=event.account_id,
-                order_id=event.order_id,
-                reason=reason,
-            )]
+            return [
+                OrderAmendRejected(
+                    ts_ns=event.ts_ns,
+                    account_id=event.account_id,
+                    order_id=event.order_id,
+                    reason=reason,
+                )
+            ]
 
         if order is None or book is None:
             return reject("order is not working and cannot be amended")
