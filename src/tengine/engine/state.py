@@ -453,7 +453,7 @@ class EngineState:
             book.update(order.with_status(OrderStatus.EXPIRED))
             expired.append(
                 OrderExpired(
-                    ts_ns=event.ts_ns,
+                    ts_ns=expiry_ns,
                     account_id=order.account_id,
                     order_id=order.order_id,
                     reason="DAY order expired at 00:00 UTC",
