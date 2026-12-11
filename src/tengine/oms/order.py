@@ -129,6 +129,7 @@ class Order:
         stop_price: Price | None,
         time_in_force: TimeInForce,
         arrival: int | None = None,
+        accepted_at_ns: int | None = None,
     ) -> Order:
         """Replace mutable terms while preserving identity and filled history."""
         if not quantity.is_positive:
@@ -154,6 +155,9 @@ class Order:
             stop_price=stop_price,
             time_in_force=time_in_force,
             arrival=self.arrival if arrival is None else arrival,
+            accepted_at_ns=(
+                self.accepted_at_ns if accepted_at_ns is None else accepted_at_ns
+            ),
         )
 
     def with_fill(self, quantity: Quantity) -> Order:
