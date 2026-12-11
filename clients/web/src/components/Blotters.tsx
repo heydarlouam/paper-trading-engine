@@ -274,7 +274,7 @@ function Orders() {
           </label>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setEditing(null)}>Discard</Button>
-            <Button variant="primary" type="submit" disabled={saving || !/^\\d+(\\.\\d+)?$/.test(editQuantity.trim())}>
+            <Button variant="primary" type="submit" disabled={saving || !/^\d+(\.\d+)?$/.test(editQuantity.trim())}>
               {saving ? "Saving…" : "Save changes"}
             </Button>
           </div>
