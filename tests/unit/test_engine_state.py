@@ -23,6 +23,7 @@ from tengine.core.events import (
     OrderRejected,
     OrderStatus,
     OrderTriggered,
+    OrderTriggerRejectRequested,
     OrderType,
     PositionId,
     Side,
@@ -361,6 +362,25 @@ class TestAmendments:
         rejection = rejected[0]
         assert isinstance(rejection, OrderAmendRejected)
         assert "another account" in rejection.reason
+
+
+class TestTriggerRiskRejection:
+    def test_a_trigger_rejected_pending_order_cannot_fill_later(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101"))
+        rejected = engine.apply(
+            OrderTriggerRejectRequested(
+                ts_ns=2,
+                account_id=ALICE,
+                order_id=OrderId("risk-stop"),
+                reason="insufficient buying power at trigger",
+            )
+        )
+        assert len(rejected) == 1
+        assert isinstance(rejected[0], OrderRejected)
+        assert engine.order(OrderId("risk-stop")) is None
+        assert engine.apply(quote(3, "101", "102")) == []
 
 
 class TestCancellation:
