@@ -6,9 +6,11 @@ from dataclasses import replace
 
 import pytest
 
-from tengine.core.events import Side
+from tengine.core.events import HedgeModeActivated, Side
 from tengine.core.fixed import Price, Quantity
 from tengine.portfolio.hedge import HedgePortfolioState, PositionId
+from tengine.portfolio.state import PortfolioState
+from tengine.ledger.bookkeeper import Bookkeeper
 from tests.support import AAPL, ALICE, fill
 
 
@@ -101,3 +103,38 @@ def test_closed_position_is_retained_in_history_but_not_open_list() -> None:
     assert len(history) == 1
     assert history[0].position.is_flat
     assert history[0].position.realized_pnl.raw > 0
+
+
+
+def test_legacy_netted_position_becomes_one_stable_hedge_leg() -> None:
+    legacy = PortfolioState()
+    legacy.apply(fill("legacy-buy", Side.BUY, 10, "100", order_id="legacy-open"))
+    legacy.apply(fill("legacy-sell", Side.SELL, 4, "105", order_id="legacy-close"))
+
+    migrated = HedgePortfolioState.from_legacy(legacy)
+    positions = migrated.positions(ALICE, AAPL)
+    assert len(positions) == 1
+    assert positions[0].position_id == PositionId(f"legacy:{ALICE}:{AAPL}")
+    assert positions[0].position.quantity == Quantity.from_int(6)
+
+
+def test_bookkeeper_switches_from_legacy_netting_at_durable_cutover() -> None:
+    books = Bookkeeper()
+    books.apply(fill("before-buy", Side.BUY, 10, "100", order_id="before-open"))
+    books.apply(fill("before-sell", Side.SELL, 4, "105", order_id="before-close"))
+    books.apply(HedgeModeActivated(ts_ns=3, mode_version=1))
+
+    books.apply(fill("after-buy", Side.BUY, 2, "101", order_id="after-long"))
+    books.apply(fill("after-sell", Side.SELL, 3, "102", order_id="after-short"))
+
+    positions = books.hedge_positions(ALICE)
+    assert {str(item.position_id) for item in positions} == {
+        f"legacy:{ALICE}:{AAPL}",
+        "after-long",
+        "after-short",
+    }
+    assert {item.position.quantity for item in positions} == {
+        Quantity.from_int(6),
+        Quantity.from_int(2),
+        Quantity.from_int(-3),
+    }
