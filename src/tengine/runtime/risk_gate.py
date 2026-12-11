@@ -164,9 +164,7 @@ class RiskGate:
             )
             if snapshot.is_margin_account:
                 old_reserve = initial_requirement(old_notional, self.policy)
-                snapshot = replace(
-                    snapshot, pending_margin=snapshot.pending_margin - old_reserve
-                )
+                snapshot = replace(snapshot, pending_margin=snapshot.pending_margin - old_reserve)
             else:
                 snapshot = replace(snapshot, pending_cash=snapshot.pending_cash - old_notional)
 
