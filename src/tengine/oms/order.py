@@ -155,9 +155,7 @@ class Order:
             stop_price=stop_price,
             time_in_force=time_in_force,
             arrival=self.arrival if arrival is None else arrival,
-            accepted_at_ns=(
-                self.accepted_at_ns if accepted_at_ns is None else accepted_at_ns
-            ),
+            accepted_at_ns=(self.accepted_at_ns if accepted_at_ns is None else accepted_at_ns),
         )
 
     def with_fill(self, quantity: Quantity) -> Order:
