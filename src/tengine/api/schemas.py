@@ -332,6 +332,7 @@ class PlaceOrder(Base):
     time_in_force: TimeInForce = TimeInForce.DAY
     limit_price: Annotated[str, _DECIMAL] | None = None
     stop_price: Annotated[str, _DECIMAL] | None = None
+    position_id: Annotated[str, Field(min_length=1, max_length=160)] | None = None
 
     @field_validator("quantity")
     @classmethod
@@ -436,6 +437,7 @@ class OrderOut(Base):
     stop_price: str | None
     created_at_ns: int
     updated_at_ns: int
+    position_id: str | None = None
 
 
 class FillOut(Base):
@@ -447,9 +449,11 @@ class FillOut(Base):
     quantity: str
     fees: str
     executed_at_ns: int
+    position_id: str | None = None
 
 
 class PositionOut(Base):
+    position_id: str
     account_id: str
     symbol: str
     quantity: str
