@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from tengine.core.events import AccountId, InstrumentId
+from tengine.core.events import AccountId, InstrumentId, PositionId
 from tengine.core.fixed import Money, Price
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.portfolio.state import Marks
@@ -31,6 +31,7 @@ __all__ = ["AccountSnapshot", "PositionExposure", "snapshot_of"]
 class PositionExposure:
     """One position, valued. Signed quantity, unsigned market value."""
 
+    position_id: PositionId
     instrument_id: InstrumentId
     quantity: Money
     """Signed size, carried as Money purely so the arithmetic below stays in one type."""
@@ -116,8 +117,9 @@ def snapshot_of(
     stale: list[InstrumentId] = []
     exposures: list[PositionExposure] = []
 
-    for position in books.portfolio.positions(account_id):
-        multiplier = books.portfolio.multiplier(position.instrument_id)
+    for hedge_position in books.hedge_positions(account_id):
+        position = hedge_position.position
+        multiplier = books.multiplier(position.instrument_id)
         mark: Price | None = marks.get(position.instrument_id)
 
         if mark is None:
@@ -133,6 +135,7 @@ def snapshot_of(
 
         exposures.append(
             PositionExposure(
+                position_id=hedge_position.position_id,
                 instrument_id=position.instrument_id,
                 quantity=Money(position.quantity.raw),
                 market_value=value,
