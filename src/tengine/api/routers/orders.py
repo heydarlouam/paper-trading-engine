@@ -185,7 +185,7 @@ async def amend_order(
     if existing is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown order")
 
-    instrument = await InstrumentRepository(session).by_symbol(existing.instrument_id)
+    instrument = await session.get(models.Instrument, existing.instrument_id)
     if instrument is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="order instrument is unavailable"
