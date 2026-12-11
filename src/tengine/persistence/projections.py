@@ -92,9 +92,9 @@ class ProjectionWriter:
         if isinstance(batch.source, OrderAmendRequested):
             amended = next(
                 (
-                    event for event in batch.produced
-                    if isinstance(event, OrderAmended)
-                    and event.order_id == batch.source.order_id
+                    event
+                    for event in batch.produced
+                    if isinstance(event, OrderAmended) and event.order_id == batch.source.order_id
                 ),
                 None,
             )
