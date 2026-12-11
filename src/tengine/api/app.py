@@ -113,7 +113,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 transactions.extend(books.apply_all(canceled))
                 async with session_scope(factory) as session:
                     await ProjectionWriter(session).write(
-                        ProjectionBatch(source=cancel, produced=tuple(canceled), transactions=tuple(transactions)),
+                        ProjectionBatch(
+                            source=cancel,
+                            produced=tuple(canceled),
+                            transactions=tuple(transactions),
+                        ),
                         books,
                     )
 
