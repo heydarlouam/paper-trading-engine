@@ -40,7 +40,7 @@ def marks_for(
     for hedge_position in books.hedge_positions(account_id):
         mark = mark_of(engine, hedge_position.position.instrument_id)
         if mark is not None:
-            marks[position.instrument_id] = mark
+            marks[hedge_position.position.instrument_id] = mark
     return marks
 
 
