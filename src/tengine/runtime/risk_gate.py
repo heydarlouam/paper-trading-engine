@@ -175,6 +175,7 @@ class RiskGate:
         *,
         protection_group_id: str | None = None,
         exclude_order_id: OrderId | None = None,
+        ignore_protection_groups: bool = False,
     ) -> tuple[Quantity, Quantity]:
         """Return other reservations and the existing reservation for one protection group.
 
@@ -187,6 +188,8 @@ class RiskGate:
         group_maxima: dict[str, Quantity] = {}
         for item in self.engine.working_orders():
             if item.position_id != position_id or item.order_id == exclude_order_id:
+                continue
+            if item.protection_group_id is not None and ignore_protection_groups:
                 continue
             if protection_group_id is not None and item.protection_group_id == protection_group_id:
                 same_group = max(same_group, item.leaves_quantity)
@@ -456,6 +459,9 @@ class RiskGate:
             reserved, group_reserved = self._position_reservations(
                 order.position_id,
                 protection_group_id=order.protection_group_id,
+                ignore_protection_groups=(
+                    order.order_type is OrderType.MARKET and order.protection_group_id is None
+                ),
             )
             if target is None or reserved + max(order.quantity, group_reserved) > abs(
                 Quantity(target.quantity.raw)
