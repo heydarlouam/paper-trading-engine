@@ -51,6 +51,7 @@ from tengine.core.events import (
     OrderSubmitted,
     OrderExpirySweep,
     OrderTriggered,
+    TimeInForce,
 )
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
