@@ -9,6 +9,7 @@ a bad place to start making exceptions.
 
 from __future__ import annotations
 
+import hmac
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.config import Settings
 from tengine.api.deps import get_current_user, get_gate, get_runner, get_session, get_settings
-from tengine.api.schemas import Credentials, RefreshRequest, Registration, TokenOut, UserOut
+from tengine.api.schemas import AdminRegistration, Credentials, RefreshRequest, Registration, TokenOut, UserOut
 from tengine.api.security import (
     REFRESH,
     TokenError,
@@ -106,6 +107,92 @@ async def register(
             )
         )
 
+    return _tokens(settings, user.id)
+
+
+@router.post("/admin/register", response_model=TokenOut, status_code=status.HTTP_201_CREATED)
+async def register_admin(
+    body: AdminRegistration,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+    runner: EngineRunner = Depends(get_runner),
+    gate: RiskGate = Depends(get_gate),
+) -> TokenOut:
+    """Create an administrator only with the secret configured on the server."""
+    configured_key = settings.admin_registration_key
+    if not configured_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="administrator registration is not configured",
+        )
+    if not hmac.compare_digest(body.registration_key, configured_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="invalid administrator registration key",
+        )
+
+    users = AuthRepository(session)
+    if await users.email_taken(body.email):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="that email is already registered"
+        )
+
+    mode = (body.mode or settings.default_account_mode).upper()
+    if mode != "MARGIN":
+        raise HTTPException(
+            status_code=_UNPROCESSABLE,
+            detail="all demo accounts use MARGIN mode with fixed 1:300 leverage",
+        )
+
+    now = _clock.now_ns()
+    user = User(
+        id=uuid.uuid4().hex,
+        email=body.email.lower(),
+        password_hash=hash_password(body.password),
+        is_admin=True,
+        created_at_ns=now,
+    )
+    account = Account(
+        id=uuid.uuid4().hex,
+        user_id=user.id,
+        name=body.account_name,
+        base_currency="USD",
+        mode=mode,
+        created_at_ns=now,
+    )
+    gate.register_account(AccountId(account.id), is_margin=True)
+    session.add_all([user, account])
+    await session.flush()
+    await session.commit()
+
+    opening_balance = Money.parse(settings.seed_deposit)
+    if opening_balance.is_positive:
+        await runner.submit(
+            FundsDeposited(
+                ts_ns=now,
+                account_id=AccountId(account.id),
+                amount=opening_balance,
+                reference="opening balance",
+            )
+        )
+    return _tokens(settings, user.id)
+
+
+@router.post("/admin/login", response_model=TokenOut)
+async def login_admin(
+    body: Credentials,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> TokenOut:
+    """Authenticate only active administrator accounts."""
+    user = await AuthRepository(session).user_by_email(body.email)
+    if user is None or not user.is_active:
+        hash_password(body.password)
+        raise _BAD_CREDENTIALS
+    if not verify_password(user.password_hash, body.password) or not user.is_admin:
+        raise _BAD_CREDENTIALS
+    if needs_rehash(user.password_hash):
+        user.password_hash = hash_password(body.password)
     return _tokens(settings, user.id)
 
 
