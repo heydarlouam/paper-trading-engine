@@ -27,6 +27,7 @@ from tengine.core.events import (
     OrderCancelRejected,
     OrderCancelRequested,
     OrderId,
+    PositionId,
     OrderRejected,
     OrderRiskRejected,
     OrderSubmitted,
@@ -65,6 +66,7 @@ def order_out(order: models.Order) -> OrderOut:
         stop_price=None if order.stop_price is None else str(order.stop_price),
         created_at_ns=order.created_at_ns,
         updated_at_ns=order.updated_at_ns,
+        position_id=order.position_id,
     )
 
 
@@ -102,6 +104,7 @@ async def place_order(
             time_in_force=body.time_in_force,
             limit_price=body.parsed_limit(),
             stop_price=body.parsed_stop(),
+            position_id=None if body.position_id is None else PositionId(body.position_id),
         )
     )
 
@@ -157,6 +160,7 @@ async def list_fills(
             quantity=str(fill.quantity),
             fees=str(fill.fees),
             executed_at_ns=fill.executed_at_ns,
+            position_id=fill.position_id,
         )
         for fill in fills
     ]
