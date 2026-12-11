@@ -295,6 +295,14 @@ async def set_position_protection(
             status_code=status.HTTP_409_CONFLICT,
             detail="position protection group must contain at most one SL and one TP leg",
         )
+    if (
+        body.stop_loss is not None
+        and any(order.order_type is OrderType.STOP and order.triggered for order in active_group_orders)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="stop-loss has already triggered and is executing; cancel it before re-arming",
+        )
     group_id = next(iter(group_ids), uuid.uuid4().hex)
     active_by_type = {order.order_type: order for order in active_group_orders}
     close_side = Side.SELL if position.is_long else Side.BUY
