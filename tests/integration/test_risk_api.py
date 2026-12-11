@@ -156,8 +156,13 @@ class TestBuyingPowerIsEnforced:
         """Refusing a close would trap a trader in the position they are escaping."""
         await alice.place()
         await alice.quote(bid_size="1.00", ask_size="1.00")
-        response = await alice.place(side="SELL", quantity=LOT)
-        assert response.status_code == 201
+        position = (await client.get("/positions", headers=alice.headers)).json()[0]
+        response = await client.post(
+            f"/positions/{position['position_id']}/close",
+            headers={**alice.headers, "Idempotency-Key": "risk-close-0001"},
+            json={"account_id": alice.account_id, "quantity": LOT},
+        )
+        assert response.status_code == 201, response.text
 
     async def test_pending_limit_order_reserves_and_cancel_releases_margin(
         self, client: httpx.AsyncClient
