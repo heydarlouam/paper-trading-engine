@@ -234,7 +234,7 @@ class TestProcessing:
         assert str(fill.quantity) == "5"
         assert fill.price <= Price.parse("90")
         assert runner.engine.order(stop_id) is not None
-        assert runner.engine.order(stop_id).leaves_quantity == 5
+        assert runner.engine.order(stop_id).leaves_quantity == Quantity.parse("5")
         assert runner.engine.order(take_profit_id) is None
         assert str(runner.books.position_by_id(position_id).quantity) == "5"
 
