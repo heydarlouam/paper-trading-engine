@@ -78,7 +78,9 @@ def evaluate(
     """
     reducing = _reduces_risk(order, snapshot)
     if order.position_id is not None and not reducing:
-        return RiskDecision.refuse("target position is missing, incompatible, or cannot be reduced by this order")
+        return RiskDecision.refuse(
+            "target position is missing, incompatible, or cannot be reduced by this order"
+        )
 
     if assessment.state.blocks_risk_increasing_orders and not reducing:
         return RiskDecision.refuse(
@@ -124,7 +126,8 @@ def _target_position(order: OrderSubmitted, snapshot: AccountSnapshot) -> Positi
         return None
     return next(
         (
-            exposure for exposure in snapshot.positions
+            exposure
+            for exposure in snapshot.positions
             if exposure.position_id == order.position_id
             and exposure.instrument_id == order.instrument_id
         ),
@@ -140,9 +143,8 @@ def _reduces_risk(order: OrderSubmitted, snapshot: AccountSnapshot) -> bool:
     if target is None or target.quantity.is_zero:
         return False
     held = Quantity(target.quantity.raw)
-    correct_side = (
-        (held.is_positive and order.side is Side.SELL)
-        or (held.is_negative and order.side is Side.BUY)
+    correct_side = (held.is_positive and order.side is Side.SELL) or (
+        held.is_negative and order.side is Side.BUY
     )
     return correct_side and order.quantity <= abs(held)
 
