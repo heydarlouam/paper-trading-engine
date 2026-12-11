@@ -13,6 +13,7 @@ from tengine.persistence.models import (
     CloseRequest,
     DepositRequest,
     Fill,
+    HedgePositionRecord,
     Instrument,
     LedgerEntry,
     Order,
