@@ -46,6 +46,49 @@ class TestRegistrationAndAuth:
         )
         assert response.status_code == 409
 
+    async def test_admin_registration_requires_the_server_secret(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        invalid = await client.post(
+            "/auth/admin/register",
+            json={"email": "root@example.com", "password": PASSWORD, "registration_key": "wrong"},
+        )
+        assert invalid.status_code == 403
+
+        created = await client.post(
+            "/auth/admin/register",
+            json={"email": "root@example.com", "password": PASSWORD, "registration_key": "test-admin-registration-key"},
+        )
+        assert created.status_code == 201
+        token = created.json()["access_token"]
+        me = await client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert me.status_code == 200
+        assert me.json()["is_admin"] is True
+
+    async def test_admin_login_rejects_regular_users(
+        self, client: httpx.AsyncClient, alice: Trader
+    ) -> None:
+        response = await client.post(
+            "/auth/admin/login", json={"email": alice.email, "password": PASSWORD}
+        )
+        assert response.status_code == 401
+
+    async def test_admin_login_accepts_registered_administrator(
+        self, client: httpx.AsyncClient
+    ) -> None:
+        await client.post(
+            "/auth/admin/register",
+            json={"email": "root@example.com", "password": PASSWORD, "registration_key": "test-admin-registration-key"},
+        )
+        response = await client.post(
+            "/auth/admin/login", json={"email": "root@example.com", "password": PASSWORD}
+        )
+        assert response.status_code == 200
+        me = await client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {response.json()['access_token']}"}
+        )
+        assert me.json()["is_admin"] is True
+
     async def test_login_returns_working_tokens(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
