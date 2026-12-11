@@ -372,12 +372,12 @@ async def set_position_protection(
                 protection_group_id=group_id,
             )
         )
-        rejection = next(
+        submit_rejection = next(
             (event for event in produced if isinstance(event, OrderRejected | OrderRiskRejected)),
             None,
         )
-        if rejection is not None:
-            raise HTTPException(status_code=_UNPROCESSABLE, detail=rejection.reason)
+        if submit_rejection is not None:
+            raise HTTPException(status_code=_UNPROCESSABLE, detail=submit_rejection.reason)
         return str(order_id)
 
     try:
