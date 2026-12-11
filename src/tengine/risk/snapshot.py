@@ -42,6 +42,7 @@ class PositionExposure:
     is_long: bool
     marked: bool
     """Whether a live price was available. An unmarked position falls back to cost."""
+    position_id: PositionId = PositionId("legacy")
 
 
 @dataclass(frozen=True, slots=True)
