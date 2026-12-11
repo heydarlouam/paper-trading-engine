@@ -75,6 +75,15 @@ class TestCodec:
         for event in (make_quote(1, "1.5", "1.6"), make_submit(2, "o1"), make_fill(3, "o1")):
             assert decode_event(encode_event(event)) == event
 
+    def test_legacy_fill_records_without_position_id_remain_replayable(self) -> None:
+        record = encode_event(make_fill(3, "o1"))
+        record["payload"].pop("position_id", None)
+
+        restored = decode_event(record)
+
+        assert isinstance(restored, OrderFilled)
+        assert restored.position_id is None
+
     def test_optional_fields_survive_as_none(self) -> None:
         market = OrderSubmitted(
             ts_ns=1,
