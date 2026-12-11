@@ -15,7 +15,7 @@ General-purpose OCO is explicitly out of scope. A position's protective SL/TP pa
 
 A DAY order expires at **00:00:00 UTC on the first UTC calendar day boundary after its acceptance**. The rule is identical for every instrument and does not depend on exchange sessions, local timezone, or daylight-saving time.
 
-The expiry decision must be driven by an explicit, journalled engine event and a runtime heartbeat, not by the arrival of another market tick. This ensures an illiquid or closed market cannot leave a DAY order working past midnight. On process restart, the first sweep must expire every already-due DAY order before it can be considered for execution.
+The expiry decision is driven by an explicit, journalled engine event and an independent runtime heartbeat. The single-writer runner also sweeps due DAY orders before processing any later command or market event, so heartbeat scheduling cannot let an expired order fill. This ensures an illiquid or closed market cannot leave a DAY order working past midnight. On process restart, the first sweep must expire every already-due DAY order before it can be considered for execution.
 
 ## Execution rules
 
@@ -31,7 +31,29 @@ The expiry decision must be driven by an explicit, journalled engine event and a
 - Once one protection closes/reduces the reserved quantity, competing protection for that same reserved quantity must be retired atomically before another fill can be applied.
 - Duplicate market observations, replay, and retries must not produce duplicate close fills.
 
-### Pending orders
+### Position protection API
+
+Use `PUT /orders/positions/{position_id}/protection` with decimal-string fields:
+
+```json
+{
+  "stop_loss": "98.50",
+  "take_profit": "105.00"
+}
+```
+
+Either leg may be `null` or omitted to clear that leg; both null clears the pair. The API
+uses the full currently open quantity and the opposite side for the exact target
+`position_id`. It requires a live quote: long protection is validated against Bid and
+short protection against Ask. Protection orders are GTC and are not DAY-expiring orders.
+
+Both legs share one protection-group identity in the journal and engine snapshot. Their
+reservation is the maximum leg size, not the sum. When SL triggers, its TP sibling is
+retired immediately; a partially filled TP instead reduces the SL quantity to the
+remaining position size. When the position becomes flat, any remaining protection is
+cancelled. This is position-protection coordination only, not a general OCO facility.
+
+## Pending orders
 
 - Limit triggers use the executable quote: Buy Limit when Ask is at/below limit; Sell Limit when Bid is at/above limit.
 - Stop triggers use the executable quote: Buy Stop when Ask is at/above stop; Sell Stop when Bid is at/below stop.
