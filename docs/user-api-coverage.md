@@ -8,13 +8,13 @@ The FastAPI OpenAPI document at `/openapi.json` is the source of truth. The web 
 |---|---|
 | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me` | Implemented |
 | `GET /accounts`, `GET /accounts/{id}/balances`, `GET /accounts/{id}/ledger` | Implemented |
-| `GET /instruments`, `GET /positions`, `POST /positions/{symbol}/close` | Implemented; full-position close is available in the Positions blotter |
+| `GET /instruments`, `GET /positions`, `POST /positions/{position_id}/close` | Implemented; full-position close is available in the Positions blotter |
 | `POST /orders`, `GET /orders`, `GET /orders/{id}`, `PATCH /orders/{id}`, `DELETE /orders/{id}`, `GET /orders/fills` | Implemented; working orders support event-sourced amendment, cancellation remains distinct from position close |
 | `GET /market/quote/{symbol}`, `GET /market/book/{symbol}` | Implemented |
 | `GET /accounts/{id}/risk`, `GET /accounts/{id}/metrics`, `GET /leaderboard` | Implemented |
 | `GET /options/chain/{symbol}`, `GET /options/quote/{occ_symbol}`, `POST /options/implied-volatility` | Implemented in the typed API client |
 
-The close action calls the existing server-side close endpoint. It does not submit a normal opposite-side order from the browser. The server derives the closing side and size from the actual position, rejects oversizing/concurrent duplicate closes, and submits a market order through the single-writer engine. The client sends an `Idempotency-Key`, asks for confirmation, and refreshes the server-owned portfolio projections after success.
+The close action calls the position-addressed server endpoint. It does not submit a normal opposite-side order from the browser. The server derives the closing side and size from the exact position, rejects oversizing/concurrent duplicate closes, reserves pending close quantity per position, and submits a reduce-only market order through the single-writer engine. A legacy symbol path is accepted only when exactly one open leg exists for that symbol. The client sends an `Idempotency-Key`, asks for confirmation, and refreshes the server-owned portfolio projections after success.
 
 ## Deliberately not exposed as ordinary user actions
 
