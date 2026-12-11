@@ -40,6 +40,7 @@ class OrderExpiryWatch:
     async def start(self) -> None:
         if self._task is not None:
             raise RuntimeError("order expiry watch is already running")
+        await self.sweep()
         self._task = asyncio.create_task(self._run(), name="order-expiry-watch")
 
     async def stop(self) -> None:
