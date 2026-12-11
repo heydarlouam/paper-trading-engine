@@ -405,6 +405,38 @@ class TestTriggerRiskRejection:
         assert engine.order(OrderId("partial-risk-stop")) is None
 
 
+class TestMarketEventDeduplication:
+    def test_duplicate_quote_cannot_fill_the_same_partial_order_twice(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(
+            submit(1, "quote-dedup", OrderType.LIMIT, side=Side.BUY, quantity=10, limit="100")
+        )
+        market = quote(2, "99", "100", ask_size=5)
+        first = engine.apply(market)
+        assert only(first, OrderFilled).quantity == Quantity.parse("5")
+
+        assert engine.apply(market) == []
+        order = engine.order(OrderId("quote-dedup"))
+        assert order is not None
+        assert order.leaves_quantity == Quantity.parse("5")
+
+    def test_snapshot_preserves_trade_event_deduplication_key(self) -> None:
+        engine = EngineState()
+        engine.apply(
+            submit(1, "trade-dedup", OrderType.LIMIT, side=Side.BUY, quantity=10, limit="100")
+        )
+        market = trade(2, "99", 5)
+        engine.apply(market)
+
+        restored = EngineState()
+        restored.restore(engine.to_snapshot())
+        assert restored.apply(market) == []
+        order = restored.order(OrderId("trade-dedup"))
+        assert order is not None
+        assert order.leaves_quantity == Quantity.parse("5")
+
+
 class TestCancellation:
     def test_a_working_order_can_be_cancelled(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.LIMIT, limit="50"))
