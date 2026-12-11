@@ -27,10 +27,10 @@ from tengine.core.events import (
     OrderCancelRejected,
     OrderCancelRequested,
     OrderId,
-    PositionId,
     OrderRejected,
     OrderRiskRejected,
     OrderSubmitted,
+    PositionId,
 )
 from tengine.persistence import models
 from tengine.persistence.repositories import InstrumentRepository, OrderRepository
