@@ -73,7 +73,7 @@ def close_refusal(
         return f"close volume {quantity} exceeds the open position of {open_quantity} lots"
 
     already = pending_closing_quantity(
-        working, account=account, instrument_id=instrument_id, side=side
+        working, account=account, instrument_id=instrument_id, side=side, position_id=position_id
     )
     if already + quantity > open_quantity:
         return (
