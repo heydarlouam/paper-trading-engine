@@ -46,6 +46,7 @@ from tengine.core.events import (
     MarketTrade,
     OrderAmendRejected,
     OrderAmendRequested,
+    OrderCancelRequested,
     OrderFilled,
     OrderSubmitted,
 )
@@ -303,6 +304,27 @@ class EngineRunner:
         transactions: list[Transaction] = self.books.apply(event)
         transactions.extend(self.books.apply_all(produced))
 
+        # A partial close changes the remaining size of every protection on that
+        # exact hedge leg. Reconcile the sibling before another market event can run.
+        for followup in self._position_protection_followups(produced):
+            command: Event = followup
+            if isinstance(command, OrderAmendRequested) and self.risk is not None:
+                current = self.engine.order(command.order_id)
+                if current is not None:
+                    refusal = self.risk.screen_amendment(command, current)
+                    if refusal is not None:
+                        command = OrderCancelRequested(
+                            ts_ns=command.ts_ns,
+                            account_id=command.account_id,
+                            order_id=command.order_id,
+                        )
+            self.journal.append(command)
+            outcomes = self.engine.apply(command)
+            if outcomes:
+                self.journal.append_all(outcomes)
+                produced.extend(outcomes)
+                transactions.extend(self.books.apply_all(outcomes))
+
         # 4. The read model. A failure here is recoverable by replay; a failure before
         #    step 1 would not be, which is why the order is what it is.
         await self._project(event, produced, transactions)
@@ -358,6 +380,64 @@ class EngineRunner:
 
         self.processed += 1
         return produced
+
+    def _position_protection_followups(self, produced: Sequence[Event]) -> list[Event]:
+        """Keep position-bound SL/TP siblings capped to the remaining hedge quantity."""
+        affected = {
+            event.position_id
+            for event in produced
+            if isinstance(event, OrderFilled) and event.position_id is not None
+        }
+        followups: list[Event] = []
+        for position_id in affected:
+            position = self.books.position_by_id(position_id)
+            remaining = (
+                abs(position.quantity)
+                if position is not None and not position.is_flat
+                else None
+            )
+            active = [
+                order
+                for order in self.engine.working_orders()
+                if order.position_id == position_id and order.protection_group_id is not None
+            ]
+            for order in active:
+                if remaining is None:
+                    followups.append(
+                        OrderCancelRequested(
+                            ts_ns=next(
+                                event.ts_ns
+                                for event in produced
+                                if isinstance(event, OrderFilled)
+                                and event.position_id == position_id
+                            ),
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                        )
+                    )
+                elif order.leaves_quantity > remaining:
+                    followups.append(
+                        OrderAmendRequested(
+                            ts_ns=next(
+                                event.ts_ns
+                                for event in produced
+                                if isinstance(event, OrderFilled)
+                                and event.position_id == position_id
+                            ),
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                            expected_quantity=order.quantity,
+                            expected_filled_quantity=order.filled_quantity,
+                            expected_limit_price=order.limit_price,
+                            expected_stop_price=order.stop_price,
+                            expected_time_in_force=order.time_in_force,
+                            quantity=order.filled_quantity + remaining,
+                            limit_price=order.limit_price,
+                            stop_price=order.stop_price,
+                            time_in_force=order.time_in_force,
+                        )
+                    )
+        return followups
 
     async def _project(
         self,
