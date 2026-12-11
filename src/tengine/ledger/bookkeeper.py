@@ -198,9 +198,10 @@ class Bookkeeper:
     def position_by_id(self, position_id: PositionId):
         if self.hedge_portfolio is not None:
             return self.hedge_portfolio.position_for(position_id)
-        for item in self.hedge_positions(AccountId(""), include_closed=True):
-            if item.position_id == position_id:
-                return item.position
+        for position in self.portfolio.positions_for_migration():
+            legacy_id = PositionId(f"legacy:{position.account_id}:{position.instrument_id}")
+            if legacy_id == position_id:
+                return position
         return None
 
     def multiplier(self, instrument_id: InstrumentId) -> int:
