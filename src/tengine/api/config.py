@@ -166,9 +166,9 @@ class Settings:
             raise ValueError("TENGINE_DATABASE_URL must be a PostgreSQL or SQLite async URL")
         if self.access_token_minutes < 1 or self.refresh_token_days < 1:
             raise ValueError("token lifetimes must be at least one unit")
-        if self.feed not in ("none", "synthetic", "binance", "alpaca"):
+        if self.feed not in ("none", "synthetic", "binance", "alpaca", "biquote"):
             raise ValueError(
-                f"TENGINE_FEED must be none, synthetic, binance or alpaca; got {self.feed!r}"
+                f"TENGINE_FEED must be none, synthetic, binance, alpaca or biquote; got {self.feed!r}"
             )
         if self.default_account_mode.upper() != "MARGIN":
             raise ValueError("demo accounts use MARGIN mode with fixed 1:300 leverage")
