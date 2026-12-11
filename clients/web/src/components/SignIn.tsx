@@ -146,6 +146,8 @@ export function SignIn() {
           </Button>
         </form>
 
+        <div className="mt-4 text-center"><a href="/?admin=1" className="text-[11px] text-ink-3 hover:text-ink">ورود به پنل مدیریت</a></div>
+
         <p className="mt-4 text-[11px] leading-relaxed text-ink-3">
           Every account opens with a funded balance, posted through the ledger as a real
           double-entry transaction rather than written into a cache. Two accounts placing
