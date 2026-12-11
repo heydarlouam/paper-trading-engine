@@ -480,9 +480,7 @@ class EngineState:
     def _on_market(self, event: MarketEvent) -> list[Event]:
         if isinstance(event, MarketQuote):
             previous = self._last_quote.get(event.instrument_id)
-            if previous is not None and (
-                event.ts_ns < previous.ts_ns or event == previous
-            ):
+            if previous is not None and (event.ts_ns < previous.ts_ns or event == previous):
                 return []
             self._last_quote[event.instrument_id] = event
         else:
@@ -914,9 +912,7 @@ def _require_list(source: Mapping[str, JsonValue], key: str) -> list[JsonValue]:
     return value
 
 
-def _optional_pairs(
-    source: Mapping[str, JsonValue], key: str
-) -> list[tuple[str, str]]:
+def _optional_pairs(source: Mapping[str, JsonValue], key: str) -> list[tuple[str, str]]:
     value = source.get(key, [])
     if not isinstance(value, list):
         raise ValueError(f"snapshot field {key!r} must be a list")
