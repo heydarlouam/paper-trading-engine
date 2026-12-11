@@ -80,7 +80,12 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center justify-between border-b border-hairline bg-surface px-4 py-3">
         <div><div className="text-sm font-semibold">User center</div><div className="text-[11px] text-ink-3">Demo account · Virtual funds only</div></div>
-        <Button variant="ghost" onClick={onBack}>Back to trading</Button>
+        <div className="flex items-center gap-2">
+          <select className={inputClass} value={accountId} onChange={(e) => void loadAccount(e.target.value).catch((error) => setError(error instanceof Error ? error.message : String(error)))}>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.base_currency}</option>)}
+          </select>
+          <Button variant="ghost" onClick={onBack}>Back to trading</Button>
+        </div>
       </header>
       <nav className="flex flex-wrap gap-1 border-b border-hairline px-3 py-2">
         {(["profile","deposit","withdrawal","activity","risk"] as Tab[]).map((item) =>
@@ -118,9 +123,6 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
         {(tab === "deposit" || tab === "withdrawal") && <div className="grid max-w-3xl gap-3 md:grid-cols-2">
           <Panel title={tab === "deposit" ? "Request demo deposit" : "Request demo withdrawal"} bodyClassName="space-y-3 p-4">
             <label className="block text-[10px] text-ink-3">Account</label>
-            <select className={inputClass} value={accountId} onChange={(e) => void loadAccount(e.target.value).catch((error) => setError(error instanceof Error ? error.message : String(error)))}>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.base_currency}</option>)}
-            </select>
             <Field label="Amount (exact decimal)"><input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1000.00" /></Field>
             <Field label="Reason"><textarea className={inputClass} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for this demo request" /></Field>
             <Button variant="primary" disabled={busy || !accountId || !/^\d+(\.\d+)?$/.test(amount) || reason.trim().length < 3} onClick={() => void submit(tab as "deposit" | "withdrawal")}>
