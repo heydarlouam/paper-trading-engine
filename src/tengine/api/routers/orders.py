@@ -60,6 +60,7 @@ def order_out(order: models.Order) -> OrderOut:
         status=order.status.value,
         quantity=str(order.quantity),
         filled_quantity=str(order.filled_quantity),
+        leaves_quantity=str(order.quantity - order.filled_quantity),
         limit_price=None if order.limit_price is None else str(order.limit_price),
         stop_price=None if order.stop_price is None else str(order.stop_price),
         created_at_ns=order.created_at_ns,
