@@ -344,10 +344,10 @@ class ProjectionWriter:
 
         for hedge_position in books.hedge_positions(account_id, include_closed=True):
             position = hedge_position.position
-            row = await self._session.get(
+            hedge_row = await self._session.get(
                 models.HedgePositionRecord, str(hedge_position.position_id)
             )
-            if row is None:
+            if hedge_row is None:
                 self._session.add(
                     models.HedgePositionRecord(
                         position_id=str(hedge_position.position_id),
@@ -360,14 +360,14 @@ class ProjectionWriter:
                     )
                 )
             else:
-                if row.account_id != str(account_id) or row.instrument_id != str(
+                if hedge_row.account_id != str(account_id) or hedge_row.instrument_id != str(
                     position.instrument_id
                 ):
                     raise ValueError("hedge position identity cannot change owner or instrument")
-                row.quantity = position.quantity
-                row.cost_basis = position.cost_basis
-                row.realized_pnl = position.realized_pnl
-                row.updated_at_ns = ts_ns
+                hedge_row.quantity = position.quantity
+                hedge_row.cost_basis = position.cost_basis
+                hedge_row.realized_pnl = position.realized_pnl
+                hedge_row.updated_at_ns = ts_ns
 
         cash = books.cash(account_id)
         key = (str(account_id), "USD")
