@@ -21,10 +21,10 @@ from tengine.core.events import (
     OrderFilled,
     OrderId,
     OrderRejected,
-    PositionId,
     OrderStatus,
     OrderTriggered,
     OrderType,
+    PositionId,
     Side,
     TimeInForce,
 )
