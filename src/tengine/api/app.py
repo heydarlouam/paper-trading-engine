@@ -31,8 +31,8 @@ from tengine.api.config import Settings
 from tengine.api.routers import admin, auth, market, options, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
-from tengine.core.events import HedgeModeActivated, OrderCancelRequested
 from tengine.core.clock import LiveClock
+from tengine.core.events import HedgeModeActivated, OrderCancelRequested
 from tengine.core.journal import EventJournal
 from tengine.engine.fees import PerLotFees
 from tengine.engine.matching import NoCrossing, PriceTimeMatcher
