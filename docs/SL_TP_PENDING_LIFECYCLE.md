@@ -51,7 +51,9 @@ Both legs share one protection-group identity in the journal and engine snapshot
 reservation is the maximum leg size, not the sum. When SL triggers, its TP sibling is
 retired immediately; a partially filled TP instead reduces the SL quantity to the
 remaining position size. When the position becomes flat, any remaining protection is
-cancelled. This is position-protection coordination only, not a general OCO facility.
+cancelled. A manual market close also retires the protection pair before the close is
+admitted, preventing competing exits from over-closing the hedge leg. This is
+position-protection coordination only, not a general OCO facility.
 
 ## Pending orders
 
