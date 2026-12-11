@@ -44,6 +44,7 @@ from tengine.core.events import (
 )
 from tengine.core.fixed import Money, Price, Quantity
 from tengine.core.journal import EventJournal
+from tengine.engine.fees import ZeroFees
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.risk.policy import MarginState, RiskPolicy
@@ -134,7 +135,7 @@ class Scenario:
 @pytest_asyncio.fixture
 async def scenario(tmp_path: Path) -> AsyncIterator[Scenario]:
     journal = EventJournal(tmp_path / "margin.jsonl")
-    engine, books = EngineState(), Bookkeeper()
+    engine, books = EngineState(fee_model=ZeroFees()), Bookkeeper()
     gate = RiskGate(engine=engine, books=books, policy=POLICY)
     gate.register_account(ACCOUNT, is_margin=True)
 
@@ -310,7 +311,7 @@ class TestReplay:
         live_engine = scenario.gate.engine
         live_books = scenario.gate.books
 
-        rebuilt_engine, rebuilt_books = EngineState(), Bookkeeper()
+        rebuilt_engine, rebuilt_books = EngineState(fee_model=ZeroFees()), Bookkeeper()
         for record in scenario.runner.journal.replay():
             rebuilt_engine.apply(record.event)
             rebuilt_books.apply(record.event)

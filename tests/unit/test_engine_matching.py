@@ -198,7 +198,9 @@ class TestDeterminism:
             journal.extend(engine.apply(event))
 
         replayed = EngineState(
-            QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher()
+            QuoteDrivenFillModel(slippage=NoSlippage()),
+            fee_model=ZeroFees(),
+            matcher=PriceTimeMatcher(),
         )
         regenerated = replayed.apply_all(journal)
 
@@ -211,7 +213,9 @@ class TestDeterminism:
         engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
 
         restored = EngineState(
-            QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher()
+            QuoteDrivenFillModel(slippage=NoSlippage()),
+            fee_model=ZeroFees(),
+            matcher=PriceTimeMatcher(),
         )
         restored.restore(engine.to_snapshot())
         restored.apply(rest("ask2", Side.SELL, "100", 10, ts=3, account=BOB))
@@ -305,6 +309,6 @@ class TestTheReferencePrice:
 
     def test_prints_survive_a_snapshot(self, engine: EngineState) -> None:
         engine.apply(trade(1, "100.25", 10))
-        restored = EngineState()
+        restored = EngineState(fee_model=ZeroFees())
         restored.restore(engine.to_snapshot())
         assert restored.reference_price(AAPL) == Price.parse("100.25")

@@ -25,6 +25,7 @@ from tengine.core.events import (
     TimeInForce,
 )
 from tengine.core.fixed import Money, Price, Quantity
+from tengine.engine.fees import ZeroFees
 from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState
@@ -33,7 +34,7 @@ from tests.support import AAPL, ALICE, BOB, MSFT, cancel, quote, submit, trade
 
 @pytest.fixture
 def engine() -> EngineState:
-    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
 
 
 def kinds(events: list[Event]) -> list[str]:
@@ -447,13 +448,13 @@ class TestReplayContract:
             quote(5, "98", "99"),
         ]
 
-        live = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        live = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
         journal: list[Event] = []
         for event in inputs:
             journal.append(event)
             journal.extend(live.apply(event))
 
-        replayed = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        replayed = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
         regenerated = replayed.apply_all(journal)
 
         assert regenerated == [e for e in journal if e not in inputs]
@@ -468,7 +469,7 @@ class TestSnapshots:
         engine.apply(quote(4, "99", "101", ask_size=100))
 
         snapshot = engine.to_snapshot()
-        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
         restored.restore(snapshot)
 
         assert restored.to_snapshot() == snapshot
@@ -479,7 +480,7 @@ class TestSnapshots:
         engine.apply(submit(1, "o1", OrderType.MARKET, quantity=250))
         engine.apply(quote(2, "99", "101", ask_size=100))
 
-        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
         restored.restore(engine.to_snapshot())
 
         follow_up = quote(3, "99", "101", ask_size=100)
@@ -490,7 +491,7 @@ class TestSnapshots:
         engine.apply(submit(1, "o1", OrderType.MARKET, quantity=250))
         engine.apply(quote(2, "99", "101", ask_size=100))
 
-        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), fee_model=ZeroFees())
         restored.restore(engine.to_snapshot())
         next_fill = only(restored.apply(quote(3, "99", "101", ask_size=100)), OrderFilled)
         assert str(next_fill.fill_id) == "fill-2"

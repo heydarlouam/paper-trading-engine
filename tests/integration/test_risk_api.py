@@ -280,7 +280,7 @@ class TestBuyingPowerIsEnforced:
         ).json()
         assert Decimal(after_rejection["pending_margin"]) == original_reserve
         current = (await client.get(f"/orders/{order_id}", headers=trader.headers)).json()
-        assert current["quantity"] == "0.60"
+        assert current["quantity"] == "0.6"
 
         accepted = await client.patch(
             f"/orders/{order_id}",
