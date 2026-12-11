@@ -34,6 +34,7 @@ from tengine.core.events import (
     AccountId,
     InstrumentId,
     OrderId,
+    PositionId,
     OrderRejected,
     OrderRiskRejected,
     OrderSubmitted,
@@ -114,29 +115,29 @@ async def positions(
     books: Bookkeeper = Depends(get_books),
     engine: EngineState = Depends(get_engine),
 ) -> list[PositionOut]:
-    rows = await PortfolioRepository(session, tenant).positions(
+    rows = await PortfolioRepository(session, tenant).hedge_positions(
         AccountId(account_id) if account_id else None
     )
-
     out: list[PositionOut] = []
     for row in rows:
         account = AccountId(row.account_id)
+        position_id = PositionId(row.position_id)
+        live = books.position_by_id(position_id)
+        if live is None:
+            continue
         instrument = InstrumentId(row.instrument_id)
-        live = books.portfolio.position(account, instrument)
-        multiplier = books.portfolio.multiplier(instrument)
+        multiplier = books.multiplier(instrument)
         marks = _current_marks(books, engine, account)
         mark = marks.get(instrument)
-
         out.append(
             PositionOut(
+                position_id=row.position_id,
                 account_id=row.account_id,
                 symbol=row.instrument_id,
                 quantity=str(row.quantity),
                 cost_basis=str(row.cost_basis),
                 average_cost=str(live.average_cost(multiplier)),
                 realized_pnl=str(row.realized_pnl),
-                # Left null rather than zero when there is no mark: a position valued at
-                # zero because the feed dropped would read as a total loss.
                 unrealized_pnl=None if mark is None else str(live.unrealized_pnl(mark, multiplier)),
                 mark=None if mark is None else str(mark),
             )
@@ -145,10 +146,10 @@ async def positions(
 
 
 @router.post(
-    "/positions/{symbol}/close", response_model=OrderOut, status_code=status.HTTP_201_CREATED
+    "/positions/{position_id}/close", response_model=OrderOut, status_code=status.HTTP_201_CREATED
 )
 async def close_position(
-    symbol: str,
+    position_id: str,
     body: ClosePositionIn,
     idempotency_key: str | None = Header(
         default=None, alias="Idempotency-Key", min_length=8, max_length=96
@@ -159,69 +160,34 @@ async def close_position(
     books: Bookkeeper = Depends(get_books),
     engine: EngineState = Depends(get_engine),
 ) -> OrderOut:
-    """Close all or part of one position with a market order.
-
-    A close is an ordinary opposite-side market order, so it takes the same path as any
-    other trade: the fill model gives it the far touch -- the bid for a long, the ask
-    for a short -- the fee model charges commission on the closed volume, and the
-    ledger posts realized PnL, cost basis and the released margin from that one fill.
-    Nothing here recomputes money; it decides *how much* and *which side* and then lets
-    the engine execute.
-
-    The side is derived from the position, never taken from the caller, so this
-    endpoint cannot be used to open or flip a position. Closing more than is open is a
-    422 rather than a silent clamp, and an order that would close the same position
-    twice is a 409: a second close after the first fills would open a reverse position
-    and charge commission for it.
-    """
     account = AccountId(body.account_id)
     if not tenant.owns(account):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
-
-    instrument = await InstrumentRepository(session).by_symbol(symbol)
+    target_id = PositionId(position_id)
+    target = books.position_by_id(target_id)
+    if target is None or target.account_id != account or target.is_flat:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown open position")
+    instrument = await session.get(models.Instrument, str(target.instrument_id))
     if instrument is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown symbol {symbol!r}"
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="position instrument is unavailable")
 
-    # Covers every request field that changes what the close does. A retry with a
-    # different volume or symbol is a different intent and must not replay this one.
-    fingerprint = _close_fingerprint(account=account, symbol=instrument.id, body=body)
-
+    fingerprint = _close_fingerprint(account=account, position_id=target_id, body=body)
     if idempotency_key is None:
         return await _execute_close(
-            session=session,
-            tenant=tenant,
-            runner=runner,
-            books=books,
-            engine=engine,
-            account=account,
-            instrument=instrument,
-            body=body,
-            fingerprint=fingerprint,
-            requests=None,
-            idempotency_key=None,
+            session=session, tenant=tenant, runner=runner, books=books, engine=engine,
+            account=account, position_id=target_id, instrument=instrument, body=body,
+            fingerprint=fingerprint, requests=None, idempotency_key=None,
         )
 
     requests = CloseRequestRepository(session, tenant)
-    # One request per key at a time: the second must see the first's outcome instead of
-    # racing it to the engine.
     async with _close_locks.hold(f"{account}:{idempotency_key}"):
         recorded = await requests.by_key(account, idempotency_key)
         if recorded is not None:
             return await _replay_close(session, tenant, recorded, fingerprint)
         return await _execute_close(
-            session=session,
-            tenant=tenant,
-            runner=runner,
-            books=books,
-            engine=engine,
-            account=account,
-            instrument=instrument,
-            body=body,
-            fingerprint=fingerprint,
-            requests=requests,
-            idempotency_key=idempotency_key,
+            session=session, tenant=tenant, runner=runner, books=books, engine=engine,
+            account=account, position_id=target_id, instrument=instrument, body=body,
+            fingerprint=fingerprint, requests=requests, idempotency_key=idempotency_key,
         )
 
 
@@ -233,28 +199,20 @@ async def _execute_close(
     books: Bookkeeper,
     engine: EngineState,
     account: AccountId,
+    position_id: PositionId,
     instrument: models.Instrument,
     body: ClosePositionIn,
     fingerprint: str,
     requests: CloseRequestRepository | None,
     idempotency_key: str | None,
 ) -> OrderOut:
-    """Decide the size and side, then submit the close through the writer.
-
-    The early check exists to answer an obviously invalid request with a clear message.
-    The check that counts runs inside ``runner.submit_checked``: positions and working
-    orders are read in the same task that journals the order, with every other
-    submission queued behind it, so two concurrent closes cannot both pass it.
-    """
+    held_position = books.position_by_id(position_id)
+    if held_position is None or held_position.account_id != account or held_position.is_flat:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="position is no longer open")
     instrument_id = InstrumentId(instrument.id)
-    held = books.portfolio.position(account, instrument_id).quantity
+    held = held_position.quantity
     requested = body.parsed_quantity()
     open_quantity = abs(Quantity(held.raw))
-    if held.is_zero:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"no open position in {instrument.id}",
-        )
     if requested is not None and requested > open_quantity:
         raise HTTPException(
             status_code=_UNPROCESSABLE,
@@ -262,99 +220,63 @@ async def _execute_close(
         )
     quantity = open_quantity if requested is None else requested
     side = Side.SELL if held.is_positive else Side.BUY
-
     refusal = close_refusal(
-        position=held,
-        working=engine.working_orders(),
-        account=account,
-        instrument_id=instrument_id,
-        side=side,
-        quantity=quantity,
+        position=held, working=engine.working_orders(), account=account,
+        instrument_id=instrument_id, side=side, quantity=quantity, position_id=position_id,
     )
     if refusal is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     validate_lot_size(quantity, instrument.contract_specs)
-
     order_id = OrderId(
-        uuid.uuid4().hex
-        if idempotency_key is None
-        else str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:close:{account}:{idempotency_key}"))
+        uuid.uuid4().hex if idempotency_key is None
+        else str(uuid.uuid5(uuid.NAMESPACE_URL, f"tengine:close:{account}:{position_id}:{idempotency_key}"))
     )
 
     def precondition() -> str | None:
-        """Re-decided by the writer, atomically with every other submission."""
+        current = books.position_by_id(position_id)
+        if current is None or current.account_id != account:
+            return "target position no longer exists"
         return close_refusal(
-            position=books.portfolio.position(account, instrument_id).quantity,
-            working=engine.working_orders(),
-            account=account,
-            instrument_id=instrument_id,
-            side=side,
-            quantity=quantity,
+            position=current.quantity, working=engine.working_orders(), account=account,
+            instrument_id=instrument_id, side=side, quantity=quantity, position_id=position_id,
         )
 
     try:
         produced = await runner.submit_checked(
             OrderSubmitted(
-                ts_ns=_clock.now_ns(),
-                account_id=account,
-                order_id=order_id,
-                instrument_id=instrument_id,
-                side=side,
-                order_type=OrderType.MARKET,
-                quantity=quantity,
-                time_in_force=TimeInForce.DAY,
+                ts_ns=_clock.now_ns(), account_id=account, order_id=order_id,
+                instrument_id=instrument_id, side=side, order_type=OrderType.MARKET,
+                quantity=quantity, time_in_force=TimeInForce.DAY, position_id=position_id,
             ),
             precondition,
         )
     except SubmissionRefused as refusal_error:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=refusal_error.reason
-        ) from refusal_error
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_error.reason) from refusal_error
 
     for event in produced:
         if isinstance(event, OrderRejected | OrderRiskRejected):
             raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
-
     stored = await OrderRepository(session, tenant).by_id(str(order_id))
-    if stored is None:  # pragma: no cover - the projection is written before we return
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
-        )
+    if stored is None:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded")
 
     if requests is not None and idempotency_key is not None:
         requests.add(
-            account_id=account,
-            key=idempotency_key,
-            instrument_id=instrument.id,
-            fingerprint=fingerprint,
-            order_id=str(order_id),
+            account_id=account, key=idempotency_key, instrument_id=instrument.id,
+            position_id=str(position_id), fingerprint=fingerprint, order_id=str(order_id),
             ts_ns=stored.created_at_ns,
         )
         try:
             await session.flush()
         except IntegrityError:
-            # Only a second process can reach this, because the key is locked in this
-            # one. The close itself already happened, so the caller is given the order
-            # rather than a failure that would invite a retry.
             await session.rollback()
-
     return order_out(stored)
 
 
-def _close_fingerprint(*, account: AccountId, symbol: str, body: ClosePositionIn) -> str:
-    """Deterministic digest of the request fields that change the close.
-
-    Canonical because two requests that differ only in field order or whitespace are the
-    same request, and must replay rather than conflict.
-    """
+def _close_fingerprint(*, account: AccountId, position_id: PositionId, body: ClosePositionIn) -> str:
     canonical = json.dumps(
-        {
-            "account_id": str(account),
-            "symbol": symbol,
-            "quantity": body.quantity,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
+        {"account_id": str(account), "position_id": str(position_id), "quantity": body.quantity},
+        sort_keys=True, separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -436,8 +358,8 @@ def _current_marks(
     absent, which the callers above surface as null rather than as zero.
     """
     marks: dict[InstrumentId, Price] = {}
-    for position in books.portfolio.positions(account):
-        quote = engine.last_quote(position.instrument_id)
+    for hedge_position in books.hedge_positions(account):
+        quote = engine.last_quote(hedge_position.position.instrument_id)
         if quote is not None:
-            marks[position.instrument_id] = Price((quote.bid.raw + quote.ask.raw) // 2)
+            marks[hedge_position.position.instrument_id] = Price((quote.bid.raw + quote.ask.raw) // 2)
     return marks
