@@ -72,9 +72,7 @@ def test_close_targets_only_the_selected_position() -> None:
         (Side.SELL, 11, "exceeds"),
     ],
 )
-def test_invalid_targeted_close_is_rejected(
-    side: Side, quantity: int, message: str
-) -> None:
+def test_invalid_targeted_close_is_rejected(side: Side, quantity: int, message: str) -> None:
     portfolio = HedgePortfolioState()
     portfolio.apply(fill("open", Side.BUY, 10, "100", order_id="long-order"))
 
