@@ -74,6 +74,8 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
             <Info label="Email" value={user?.email ?? "Loading…"} />
             <Info label="User ID" value={user?.id ?? "—"} />
             <Info label="Role" value={user?.is_admin ? "Administrator" : "Trader"} />
+            <Info label="Account status" value={user?.is_active ? "Active" : "Disabled"} />
+            <Info label="Registered" value={user ? new Date(user.created_at_ns / 1e6).toLocaleString() : "—"} />
             <p className="text-[11px] text-ink-3">The current user record does not store a name, phone number, postal address or date of birth. These fields are intentionally not fabricated.</p>
           </Panel>
           <Panel title="Trading account" bodyClassName="space-y-3 p-4">
@@ -93,7 +95,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
             </select>
             <Field label="Amount (exact decimal)"><input className={inputClass} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1000.00" /></Field>
             <Field label="Reason"><textarea className={inputClass} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason for this demo request" /></Field>
-            <Button variant="primary" disabled={busy || !accountId || !/^\\d+(\\.\\d+)?$/.test(amount) || reason.trim().length < 3} onClick={() => void submit(tab)}>
+            <Button variant="primary" disabled={busy || !accountId || !/^\\d+(\\.\\d+)?$/.test(amount) || reason.trim().length < 3} onClick={() => void submit(tab as "deposit" | "withdrawal")}>
               {busy ? "Submitting…" : "Submit request"}
             </Button>
             <p className="text-[11px] text-ink-3">Simulation only. No bank, wallet, payment gateway or real-money transfer is involved.</p>
