@@ -105,7 +105,6 @@ def test_stop_order_is_not_revalidated_or_triggered_by_a_trade_print() -> None:
     assert gate.screen_pending_triggers(trade(2, "102", 100)) == []
 
 
-
 def test_sl_tp_protection_pair_reserves_position_quantity_once() -> None:
     engine = EngineState()
     books = Bookkeeper({AAPL: 1})
