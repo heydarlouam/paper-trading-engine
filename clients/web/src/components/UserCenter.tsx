@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type AdminFinancialRequest, type LedgerEntry } from "../lib/api";
-import type { Account, User } from "../lib/types";
+import type { Account, Balances, Metrics, Risk, User } from "../lib/types";
 import { money } from "../lib/format";
 import { Badge, Button, Empty, Field, Panel, inputClass } from "./ui";
 
-type Tab = "profile" | "deposit" | "withdrawal" | "activity";
+type Tab = "profile" | "deposit" | "withdrawal" | "activity" | "risk";
 
 export function UserCenter({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<Tab>("profile");
@@ -14,6 +14,9 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
   const [deposits, setDeposits] = useState<AdminFinancialRequest[]>([]);
   const [withdrawals, setWithdrawals] = useState<AdminFinancialRequest[]>([]);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [balances, setBalances] = useState<Balances | null>(null);
+  const [risk, setRisk] = useState<Risk | null>(null);
+  const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -26,14 +29,21 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
       setDeposits([]);
       setWithdrawals([]);
       setLedger([]);
+      setBalances(null);
+      setRisk(null);
+      setMetrics(null);
       return;
     }
-    const [d, w, l] = await Promise.all([
+    const [d, w, l, b, r, m] = await Promise.all([
       api.myDeposits(selected), api.myWithdrawals(selected), api.ledger(selected, 200),
+      api.balances(selected), api.risk(selected), api.metrics(selected),
     ]);
     setDeposits(d);
     setWithdrawals(w);
     setLedger(l);
+    setBalances(b);
+    setRisk(r);
+    setMetrics(m);
   }
 
   async function load() {
@@ -69,9 +79,9 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
         <Button variant="ghost" onClick={onBack}>Back to trading</Button>
       </header>
       <nav className="flex flex-wrap gap-1 border-b border-hairline px-3 py-2">
-        {(["profile","deposit","withdrawal","activity"] as Tab[]).map((item) =>
+        {(["profile","deposit","withdrawal","activity","risk"] as Tab[]).map((item) =>
           <Button key={item} variant={tab === item ? "primary" : "ghost"} onClick={() => setTab(item)}>
-            {{profile:"Profile",deposit:"Demo deposit",withdrawal:"Demo withdrawal",activity:"Financial activity"}[item]}
+            {{profile:"Profile",deposit:"Demo deposit",withdrawal:"Demo withdrawal",activity:"Financial activity",risk:"Risk & performance"}[item]}
           </Button>
         )}
       </nav>
@@ -93,6 +103,11 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
               <Info label="Account ID" value={a.id} />
               <Info label="Base currency" value={a.base_currency} />
               <Info label="Mode" value={a.mode} />
+              {balances && a.id === accountId && <>
+                <Info label="Cash balance" value={money(balances.cash)} />
+                <Info label="Equity" value={money(balances.equity)} />
+                <Info label="Unrealised PnL" value={money(balances.unrealized_pnl)} />
+              </>}
             </div>)}
           </Panel>
         </div>}
@@ -118,6 +133,35 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
                 <p className="mt-1 text-[10px] text-ink-3">{new Date(r.created_at_ns / 1e6).toLocaleString()}</p>
               </div>)}
             </div>}
+          </Panel>
+        </div>}
+        {tab === "risk" && <div className="grid gap-3 md:grid-cols-2">
+          <Panel title="Live account risk" bodyClassName="space-y-3 p-4">
+            {risk ? <>
+              <Info label="Risk state" value={risk.state} />
+              <Info label="Regime" value={risk.regime} />
+              <Info label="Equity" value={money(risk.equity)} />
+              <Info label="Maintenance requirement" value={money(risk.maintenance_requirement)} />
+              <Info label="Pending margin" value={money(risk.pending_margin)} />
+              <Info label="Excess / deficiency" value={`${money(risk.excess)} / ${money(risk.deficiency)}`} />
+              <Info label="Margin ratio" value={`${(risk.margin_ratio_bps / 100).toFixed(2)}%`} />
+              <Info label="Cash buying power" value={money(risk.cash_buying_power)} />
+              <Info label="Overnight / day-trade buying power" value={`${money(risk.overnight_buying_power)} / ${money(risk.day_trade_buying_power)}`} />
+              <Info label="Stale marks" value={risk.stale_marks ? "Yes — valuation may be stale" : "No"} />
+            </> : <Empty>Risk data is not available.</Empty>}
+          </Panel>
+          <Panel title="Performance metrics" bodyClassName="space-y-3 p-4">
+            {metrics ? <>
+              <Info label="Observation periods" value={`${metrics.periods}${metrics.is_significant ? " · significant sample" : " · limited sample"}`} />
+              <Info label="Total return" value={`${(metrics.total_return * 100).toFixed(2)}%`} />
+              <Info label="Annualised return" value={`${(metrics.annualized_return * 100).toFixed(2)}%`} />
+              <Info label="Volatility" value={`${(metrics.volatility * 100).toFixed(2)}%`} />
+              <Info label="Sharpe / Sortino" value={`${metrics.sharpe.toFixed(2)} / ${metrics.sortino.toFixed(2)}`} />
+              <Info label="Maximum drawdown" value={`${(metrics.max_drawdown * 100).toFixed(2)}% · ${money(metrics.max_drawdown_amount)}`} />
+              <Info label="Win rate" value={`${(metrics.win_rate * 100).toFixed(2)}%`} />
+              <Info label="Starting / ending equity" value={`${money(metrics.starting_equity)} / ${money(metrics.ending_equity)}`} />
+            </> : <Empty>Performance metrics are not available.</Empty>}
+            <p className="text-[11px] text-ink-3">Performance statistics are estimates derived from available history, not ledger balances or guaranteed future results.</p>
           </Panel>
         </div>}
         {tab === "activity" && <Panel title="Account ledger" bodyClassName="p-3">
