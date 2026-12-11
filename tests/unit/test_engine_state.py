@@ -171,8 +171,8 @@ class TestAmendments:
             submit(
                 1, "amend-me", order_type,
                 quantity=10,
-                **({"limit": old_limit} if old_limit else {}),
-                **({"stop": old_stop} if old_stop else {}),
+                limit=old_limit,
+                stop=old_stop,
             )
         )
         current = engine.order(OrderId("amend-me"))
@@ -222,8 +222,10 @@ class TestAmendments:
             stop_price=None,
             time_in_force=current.time_in_force,
         ))
-        assert len(rejected) == 1 and isinstance(rejected[0], OrderAmendRejected)
-        assert "below already-filled" in rejected[0].reason
+        assert len(rejected) == 1
+        rejection = rejected[0]
+        assert isinstance(rejection, OrderAmendRejected)
+        assert "below already-filled" in rejection.reason
         assert engine.order(OrderId("partial-amend")) == current
 
     def test_stale_amendment_is_rejected_after_another_amendment(
@@ -248,8 +250,10 @@ class TestAmendments:
         )
         assert isinstance(engine.apply(stale)[0], OrderAmended)
         rejected = engine.apply(stale)
-        assert len(rejected) == 1 and isinstance(rejected[0], OrderAmendRejected)
-        assert "changed since it was loaded" in rejected[0].reason
+        assert len(rejected) == 1
+        rejection = rejected[0]
+        assert isinstance(rejection, OrderAmendRejected)
+        assert "changed since it was loaded" in rejection.reason
 
     def test_amendment_cannot_change_another_accounts_order(
         self, engine: EngineState
@@ -272,8 +276,10 @@ class TestAmendments:
             time_in_force=current.time_in_force,
         )
         rejected = engine.apply(event)
-        assert len(rejected) == 1 and isinstance(rejected[0], OrderAmendRejected)
-        assert "another account" in rejected[0].reason
+        assert len(rejected) == 1
+        rejection = rejected[0]
+        assert isinstance(rejection, OrderAmendRejected)
+        assert "another account" in rejection.reason
 
 
 class TestCancellation:
