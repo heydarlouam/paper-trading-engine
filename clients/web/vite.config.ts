@@ -14,6 +14,7 @@ import tailwindcss from "@tailwindcss/vite";
  */
 const API_PATHS = [
   "/auth",
+  "/admin",
   "/orders",
   "/accounts",
   "/positions",

@@ -7,6 +7,7 @@ import hashlib
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -129,6 +130,52 @@ async def adjust_account_balance(
         created_at_ns=event.ts_ns,
         cash_balance=str(books.cash(AccountId(account_id))),
     )
+
+
+@router.get("/users")
+async def list_users_for_admin(
+    user: models.User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> list[dict[str, object]]:
+    """List users and their paper accounts for the administrator console."""
+    if not user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="administrator access required",
+        )
+    mark_unscoped(session)
+    rows = (
+        await session.execute(
+            select(models.User, models.Account)
+            .outerjoin(models.Account, models.Account.user_id == models.User.id)
+            .order_by(models.User.created_at_ns.desc(), models.Account.created_at_ns.asc())
+        )
+    ).all()
+    grouped: dict[str, dict[str, object]] = {}
+    for member, account in rows:
+        item = grouped.setdefault(
+            member.id,
+            {
+                "id": member.id,
+                "email": member.email,
+                "is_admin": member.is_admin,
+                "is_active": member.is_active,
+                "created_at_ns": member.created_at_ns,
+                "accounts": [],
+            },
+        )
+        if account is not None:
+            accounts = item["accounts"]
+            assert isinstance(accounts, list)
+            accounts.append(
+                {
+                    "id": account.id,
+                    "name": account.name,
+                    "base_currency": account.base_currency,
+                    "mode": account.mode,
+                }
+            )
+    return list(grouped.values())
 
 
 @router.get(

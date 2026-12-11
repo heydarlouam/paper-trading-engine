@@ -8,6 +8,7 @@ import { Tape } from "./components/Tape";
 import { OrderTicket } from "./components/OrderTicket";
 import { Blotters } from "./components/Blotters";
 import { AccountPanel } from "./components/AccountPanel";
+import { Admin } from "./components/Admin";
 
 /** Depth and feed health have no event that announces every change, so they are polled. */
 const BOOK_POLL_MS = 1_500;
@@ -66,7 +67,10 @@ function Terminal() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Header />
+      <div className="flex items-center justify-between border-b border-hairline pr-3">
+        <Header />
+        <a href="/?admin=1" className="rounded border border-hairline px-3 py-1.5 text-[11px] text-ink-2 hover:border-accent hover:text-ink">Admin console</a>
+      </div>
       <Banner />
       <main className="grid min-h-0 flex-1 gap-2 overflow-auto p-2 lg:grid-cols-[minmax(0,1fr)_20rem_17rem] lg:grid-rows-[minmax(14rem,1.35fr)_minmax(12rem,1fr)]">
         <div className="min-h-[18rem] lg:min-h-0">
@@ -109,6 +113,8 @@ export function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  const adminView = new URLSearchParams(window.location.search).get("admin") === "1";
+
   if (!ready) {
     return (
       <div className="flex h-full items-center justify-center text-[12px] text-ink-3">
@@ -117,5 +123,6 @@ export function App() {
     );
   }
 
-  return signedIn ? <Terminal /> : <SignIn />;
+  if (!signedIn) return <SignIn />;
+  return adminView ? <Admin onBack={() => { window.location.href = "/"; }} /> : <Terminal />;
 }

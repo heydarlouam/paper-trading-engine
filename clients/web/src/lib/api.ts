@@ -32,6 +32,33 @@ import type {
   User,
 } from "./types";
 
+export interface AdminAccount {
+  id: string;
+  name: string;
+  base_currency: string;
+  mode: string;
+}
+export interface AdminUser {
+  id: string;
+  email: string;
+  is_admin: boolean;
+  is_active: boolean;
+  created_at_ns: number;
+  accounts: AdminAccount[];
+}
+export interface AdminFinancialRequest {
+  request_id: string;
+  account_id: string;
+  requester_user_id: string;
+  amount: string;
+  reason: string;
+  status: string;
+  decision_reason: string | null;
+  decision_by: string | null;
+  created_at_ns: number;
+  updated_at_ns: number;
+}
+
 const STORAGE_KEY = "tengine.session";
 
 export class ApiError extends Error {
@@ -185,6 +212,35 @@ export const api = {
       bid_size: bidSize,
       ask_size: askSize,
     }),
+
+  // ---- administrator ------------------------------------------------------
+
+  adminUsers: () => get<AdminUser[]>("/admin/users"),
+  adminDeposits: () => get<AdminFinancialRequest[]>("/admin/deposits?limit=200"),
+  adminWithdrawals: () => get<AdminFinancialRequest[]>("/admin/withdrawals?limit=200"),
+  adminSetUserStatus: (userId: string, isActive: boolean, reason: string) =>
+    request("/admin/users/" + encodeURIComponent(userId) + "/status", {
+      method: "PATCH",
+      body: JSON.stringify({ is_active: isActive, reason }),
+    }),
+  adminAdjust: (accountId: string, amount: string, direction: "CREDIT" | "DEBIT", reason: string) =>
+    request("/admin/accounts/" + encodeURIComponent(accountId) + "/adjustments", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ amount, direction, reason }),
+    }),
+  adminApproveDeposit: (id: string, reason: string) =>
+    post("/admin/deposits/" + encodeURIComponent(id) + "/approve", { reason }),
+  adminRejectDeposit: (id: string, reason: string) =>
+    post("/admin/deposits/" + encodeURIComponent(id) + "/reject", { reason }),
+  adminApproveWithdrawal: (id: string, reason: string) =>
+    post("/admin/withdrawals/" + encodeURIComponent(id) + "/approve", { reason }),
+  adminRejectWithdrawal: (id: string, reason: string) =>
+    post("/admin/withdrawals/" + encodeURIComponent(id) + "/reject", { reason }),
+  adminAdjustments: (accountId: string) =>
+    get<Array<{ adjustment_id: string; account_id: string; direction: string; amount: string; reason: string; created_at_ns: number }>>(
+      "/admin/accounts/" + encodeURIComponent(accountId) + "/adjustments",
+    ),
 
   // ---- trading ------------------------------------------------------------
 
