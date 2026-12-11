@@ -27,11 +27,15 @@ from dataclasses import dataclass, field, replace
 
 from tengine.core.events import (
     AccountId,
+    MarketQuote,
+    MarketTrade,
     MarginStatusChanged,
     OrderAmendRequested,
     OrderFilled,
     OrderRiskRejected,
     OrderSubmitted,
+    OrderTriggerRejectRequested,
+    OrderType,
 )
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
@@ -258,6 +262,146 @@ class RiskGate:
             required=decision.required,
             available=decision.available,
         )
+
+    def screen_pending_triggers(
+        self, market_event: MarketQuote | MarketTrade
+    ) -> list[OrderTriggerRejectRequested]:
+        """Revalidate pending orders immediately before a market event can execute them.
+
+        A pending reservation is excluded from its own account snapshot before the
+        order is evaluated again. Reduce-only orders are checked against the current
+        target position and all *other* reservations for that exact hedge leg.
+        """
+        rejected: list[OrderTriggerRejectRequested] = []
+        for order in self.engine.working_orders():
+            reference: Price | None = None
+            is_candidate = False
+
+            if isinstance(market_event, MarketQuote):
+                reference = market_event.ask if order.side.value == "BUY" else market_event.bid
+                if order.needs_trigger:
+                    stop = order.stop_price
+                    if stop is not None:
+                        is_candidate = (
+                            reference >= stop if order.side.value == "BUY" else reference <= stop
+                        )
+                else:
+                    limit = order.effective_limit
+                    if limit is not None:
+                        is_candidate = (
+                            reference <= limit if order.side.value == "BUY" else reference >= limit
+                        )
+            else:
+                if order.needs_trigger:
+                    continue
+                limit = order.effective_limit
+                if limit is not None:
+                    is_candidate = (
+                        market_event.price < limit
+                        if order.side.value == "BUY"
+                        else market_event.price > limit
+                    )
+                    reference = market_event.price
+
+            if not is_candidate or not order.leaves_quantity.is_positive:
+                continue
+
+            submission = OrderSubmitted(
+                ts_ns=market_event.ts_ns,
+                account_id=order.account_id,
+                order_id=order.order_id,
+                instrument_id=order.instrument_id,
+                side=order.side,
+                order_type=order.order_type,
+                quantity=order.leaves_quantity,
+                time_in_force=order.time_in_force,
+                limit_price=order.limit_price,
+                stop_price=order.stop_price,
+                position_id=order.position_id,
+            )
+
+            snapshot = self.snapshot(order.account_id, market_event.ts_ns)
+            if order.position_id is not None:
+                target = next(
+                    (
+                        item
+                        for item in snapshot.positions
+                        if item.position_id == order.position_id
+                        and item.instrument_id == order.instrument_id
+                    ),
+                    None,
+                )
+                other_reserved = sum(
+                    (
+                        item.leaves_quantity
+                        for item in self.engine.working_orders()
+                        if item.order_id != order.order_id
+                        and item.position_id == order.position_id
+                    ),
+                    Quantity.zero(),
+                )
+                if (
+                    target is None
+                    or other_reserved + order.leaves_quantity > abs(Quantity(target.quantity.raw))
+                ):
+                    rejected.append(
+                        OrderTriggerRejectRequested(
+                            ts_ns=market_event.ts_ns,
+                            account_id=order.account_id,
+                            order_id=order.order_id,
+                            reason="target position no longer has enough unreserved quantity",
+                        )
+                    )
+                    continue
+            else:
+                old_price = self._pending_order_price(order)
+                if old_price is not None:
+                    old_notional = old_price.notional(
+                        order.leaves_quantity,
+                        Rounding.UP,
+                        self.books.portfolio.multiplier(order.instrument_id),
+                    )
+                    if snapshot.is_margin_account:
+                        snapshot = replace(
+                            snapshot,
+                            pending_margin=(
+                                snapshot.pending_margin
+                                - initial_requirement(old_notional, self.policy)
+                            ),
+                        )
+                    else:
+                        snapshot = replace(
+                            snapshot, pending_cash=snapshot.pending_cash - old_notional
+                        )
+
+            executable_price = reference
+            if executable_price is not None:
+                conservative = [
+                    price
+                    for price in (order.limit_price, order.stop_price, executable_price)
+                    if price is not None
+                ]
+                executable_price = max(conservative)
+            assessment = assess(snapshot, self.policy)
+            decision = evaluate(
+                submission,
+                snapshot,
+                self.policy,
+                assessment,
+                reference_price=executable_price,
+                multiplier=self.books.portfolio.multiplier(order.instrument_id),
+            )
+            if not decision.allowed:
+                rejected.append(
+                    OrderTriggerRejectRequested(
+                        ts_ns=market_event.ts_ns,
+                        account_id=order.account_id,
+                        order_id=order.order_id,
+                        reason=decision.reason,
+                    )
+                )
+
+        return rejected
 
     def screen(self, order: OrderSubmitted) -> OrderRiskRejected | None:
         """Refuse an order, or return None to let it through to the engine."""
