@@ -44,6 +44,7 @@ from tengine.ledger.posting import (
 from tengine.ledger.state import LedgerState
 from tengine.portfolio.state import Marks, PortfolioState
 from tengine.portfolio.hedge import HedgePortfolioState, HedgePosition
+from tengine.portfolio.positions import Position
 
 __all__ = ["Bookkeeper"]
 
@@ -195,7 +196,7 @@ class Bookkeeper:
             for position in self.portfolio.positions(account_id, include_flat=include_closed)
         )
 
-    def position_by_id(self, position_id: PositionId):
+    def position_by_id(self, position_id: PositionId) -> Position | None:
         if self.hedge_portfolio is not None:
             return self.hedge_portfolio.position_for(position_id)
         for position in self.portfolio.positions_for_migration():
