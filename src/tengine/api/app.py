@@ -101,10 +101,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             activation = HedgeModeActivated(ts_ns=LiveClock().now_ns(), mode_version=1)
             journal.append(activation)
             books.apply(activation)
-            async with session_scope(factory) as session:
-                await ProjectionWriter(session).write(
-                    ProjectionBatch(source=activation), books
-                )
+        else:
+            # If the process stopped after journalling the cutover but before its SQL
+            # projection committed, replay still restores the portfolio. Re-syncing
+            # the projection on every boot closes that crash window.
+            activation = HedgeModeActivated(ts_ns=LiveClock().now_ns(), mode_version=1)
+        async with session_scope(factory) as session:
+            await ProjectionWriter(session).write(ProjectionBatch(source=activation), books)
         writer_lock = await acquire_postgres_writer_lock(engine_db)
         logger.info(
             "recovered %d events (seq %d), %d working orders across %d accounts",
