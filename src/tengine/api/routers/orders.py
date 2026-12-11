@@ -17,7 +17,14 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.deps import get_engine, get_runner, get_session, get_tenant
-from tengine.api.schemas import AmendOrder, FillOut, OrderOut, PlaceOrder
+from tengine.api.schemas import (
+    AmendOrder,
+    FillOut,
+    OrderOut,
+    PlaceOrder,
+    PositionProtectionIn,
+    PositionProtectionOut,
+)
 from tengine.core.clock import LiveClock
 from tengine.core.events import (
     AccountId,
@@ -27,11 +34,14 @@ from tengine.core.events import (
     OrderCancelRejected,
     OrderCancelRequested,
     OrderId,
+    OrderType,
     OrderRejected,
     OrderRiskRejected,
     OrderStatus,
     OrderSubmitted,
     PositionId,
+    Side,
+    TimeInForce,
 )
 from tengine.engine.state import EngineState
 from tengine.persistence import models
@@ -215,6 +225,159 @@ async def place_order(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="order was not recorded"
         )
     return order_out(stored)
+
+
+@router.put(
+    "/positions/{position_id}/protection",
+    response_model=PositionProtectionOut,
+)
+async def set_position_protection(
+    position_id: str,
+    body: PositionProtectionIn,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+    runner: EngineRunner = Depends(get_runner),
+) -> PositionProtectionOut:
+    """Set or clear the automatic SL/TP pair for one exact hedge position."""
+    target_id = PositionId(position_id)
+    position = runner.books.position_by_id(target_id)
+    if position is None or position.is_flat or not tenant.owns(position.account_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown open position")
+
+    instrument_id = InstrumentId(position.instrument_id)
+    quote = runner.engine.last_quote(instrument_id)
+    reference = (
+        quote.bid if position.is_long else quote.ask
+    ) if quote is not None else runner.engine.reference_price(instrument_id)
+    if reference is None and (body.stop_loss is not None or body.take_profit is not None):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="a current market price is required to set position protection",
+        )
+
+    stop_loss = body.parsed_stop_loss()
+    take_profit = body.parsed_take_profit()
+    if reference is not None:
+        if position.is_long:
+            if stop_loss is not None and stop_loss >= reference:
+                raise HTTPException(
+                    status_code=_UNPROCESSABLE, detail="long stop-loss must be below current Bid"
+                )
+            if take_profit is not None and take_profit <= reference:
+                raise HTTPException(
+                    status_code=_UNPROCESSABLE, detail="long take-profit must be above current Bid"
+                )
+        else:
+            if stop_loss is not None and stop_loss <= reference:
+                raise HTTPException(
+                    status_code=_UNPROCESSABLE, detail="short stop-loss must be above current Ask"
+                )
+            if take_profit is not None and take_profit >= reference:
+                raise HTTPException(
+                    status_code=_UNPROCESSABLE, detail="short take-profit must be below current Ask"
+                )
+
+    active_group_orders = [
+        order
+        for order in runner.engine.working_orders()
+        if order.position_id == target_id and order.protection_group_id is not None
+    ]
+    group_ids = {order.protection_group_id for order in active_group_orders}
+    if len(group_ids) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="position has conflicting active protection groups",
+        )
+    group_id = next(iter(group_ids), uuid.uuid4().hex)
+    active_by_type = {order.order_type: order for order in active_group_orders}
+    close_side = Side.SELL if position.is_long else Side.BUY
+    quantity = abs(position.quantity)
+
+    async def cancel_leg(order_type: OrderType) -> None:
+        current = active_by_type.get(order_type)
+        if current is None:
+            return
+        produced = await runner.submit(
+            OrderCancelRequested(
+                ts_ns=_clock.now_ns(),
+                account_id=position.account_id,
+                order_id=current.order_id,
+            )
+        )
+        rejection = next(
+            (event for event in produced if isinstance(event, OrderCancelRejected)), None
+        )
+        if rejection is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=rejection.reason)
+
+    async def upsert_leg(
+        order_type: OrderType, level: object, current: object | None
+    ) -> str | None:
+        if level is None:
+            await cancel_leg(order_type)
+            return None
+        parsed_level = level
+        if current is not None:
+            produced = await runner.submit(
+                OrderAmendRequested(
+                    ts_ns=_clock.now_ns(),
+                    account_id=position.account_id,
+                    order_id=current.order_id,
+                    expected_quantity=current.quantity,
+                    expected_filled_quantity=current.filled_quantity,
+                    expected_limit_price=current.limit_price,
+                    expected_stop_price=current.stop_price,
+                    expected_time_in_force=current.time_in_force,
+                    quantity=current.filled_quantity + quantity,
+                    limit_price=parsed_level if order_type is OrderType.LIMIT else None,
+                    stop_price=parsed_level if order_type is OrderType.STOP else None,
+                    time_in_force=TimeInForce.GTC,
+                )
+            )
+            rejection = next(
+                (event for event in produced if isinstance(event, OrderAmendRejected)), None
+            )
+            if rejection is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail=rejection.reason
+                )
+            return str(current.order_id)
+
+        order_id = OrderId(uuid.uuid4().hex)
+        produced = await runner.submit(
+            OrderSubmitted(
+                ts_ns=_clock.now_ns(),
+                account_id=position.account_id,
+                order_id=order_id,
+                instrument_id=instrument_id,
+                side=close_side,
+                order_type=order_type,
+                quantity=quantity,
+                time_in_force=TimeInForce.GTC,
+                limit_price=parsed_level if order_type is OrderType.LIMIT else None,
+                stop_price=parsed_level if order_type is OrderType.STOP else None,
+                position_id=target_id,
+                protection_group_id=group_id,
+            )
+        )
+        rejection = next(
+            (event for event in produced if isinstance(event, OrderRejected | OrderRiskRejected)),
+            None,
+        )
+        if rejection is not None:
+            raise HTTPException(status_code=_UNPROCESSABLE, detail=rejection.reason)
+        return str(order_id)
+
+    stop_id = await upsert_leg(OrderType.STOP, stop_loss, active_by_type.get(OrderType.STOP))
+    take_profit_id = await upsert_leg(
+        OrderType.LIMIT, take_profit, active_by_type.get(OrderType.LIMIT)
+    )
+    return PositionProtectionOut(
+        position_id=position_id,
+        quantity=str(quantity),
+        stop_loss_order_id=stop_id,
+        take_profit_order_id=take_profit_id,
+    )
 
 
 @router.get("", response_model=list[OrderOut])
