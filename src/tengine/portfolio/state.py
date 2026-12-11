@@ -89,6 +89,10 @@ class PortfolioState:
         ]
         return tuple(sorted(found, key=lambda p: p.instrument_id))
 
+    def positions_for_migration(self) -> tuple[Position, ...]:
+        """All legacy rows, including flat rows, for the one-time Hedge Mode cutover."""
+        return tuple(self._positions.values())
+
     def account_ids(self) -> tuple[AccountId, ...]:
         return tuple(sorted({owner for owner, _ in self._positions}))
 
