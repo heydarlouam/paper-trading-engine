@@ -16,6 +16,7 @@ from tengine.core.events import (
     InstrumentId,
     MarketQuote,
     OrderAccepted,
+    OrderCanceled,
     OrderExpired,
     OrderExpirySweep,
     OrderFilled,
@@ -234,6 +235,70 @@ class TestProcessing:
         assert runner.engine.order(stop_id).leaves_quantity == 5
         assert runner.engine.order(take_profit_id) is None
         assert str(runner.books.position_by_id(position_id).quantity) == "5"
+
+    async def test_manual_market_close_retires_active_protection_pair(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("manual-close-open")
+        group_id = "manual-close-protection"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+        stop_id = OrderId("manual-close-sl")
+        take_profit_id = OrderId("manual-close-tp")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=stop_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.STOP,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                stop_price=Price.parse("90"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=3,
+                account_id=ALICE,
+                order_id=take_profit_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.LIMIT,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.GTC,
+                limit_price=Price.parse("110"),
+                position_id=position_id,
+                protection_group_id=group_id,
+            )
+        )
+
+        close_id = OrderId("manual-close-request")
+        produced = await runner.submit(
+            OrderSubmitted(
+                ts_ns=4,
+                account_id=ALICE,
+                order_id=close_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.MARKET,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.DAY,
+                position_id=position_id,
+            )
+        )
+        assert sum(isinstance(event, OrderCanceled) for event in produced) == 2
+        assert runner.engine.order(stop_id) is None
+        assert runner.engine.order(take_profit_id) is None
+        assert runner.engine.order(close_id) is not None
 
     async def test_partial_tp_fill_resizes_sl_and_later_closes_remaining_position(
         self, runner: EngineRunner
