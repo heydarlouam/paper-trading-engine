@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from tengine.core.events import Event, decode_event, dumps_canonical, encode_event
+from tengine.engine.matching import NoCrossing, PriceTimeMatcher
 from tengine.engine.state import EngineState
 from tests.golden.scenarios import SCENARIOS
 
@@ -41,7 +42,7 @@ class TestGoldenFills:
         inputs = load(FIXTURES / f"{name}.input.jsonl")
         expected = (FIXTURES / f"{name}.expected.jsonl").read_text(encoding="utf-8").splitlines()
 
-        produced = encode(EngineState().apply_all(inputs))
+        produced = encode(EngineState(matcher=PriceTimeMatcher()) if name == "crossing_book" else EngineState(matcher=NoCrossing()).apply_all(inputs))
 
         assert produced == [line for line in expected if line.strip()], (
             f"golden fixture {name} does not match. If this change is intended, run\n"
@@ -56,8 +57,8 @@ class TestGoldenFills:
     def test_the_run_is_reproducible(self, name: str) -> None:
         """Two fresh engines over the same inputs must agree, in the same process."""
         inputs = load(FIXTURES / f"{name}.input.jsonl")
-        assert encode(EngineState().apply_all(inputs)) == encode(
-            EngineState().apply_all(load(FIXTURES / f"{name}.input.jsonl"))
+        assert encode(EngineState(matcher=PriceTimeMatcher()) if name == "crossing_book" else EngineState(matcher=NoCrossing()).apply_all(inputs)) == encode(
+            EngineState(matcher=PriceTimeMatcher()) if name == "crossing_book" else EngineState(matcher=NoCrossing()).apply_all(load(FIXTURES / f"{name}.input.jsonl"))
         )
 
 

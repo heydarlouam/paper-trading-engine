@@ -30,7 +30,7 @@ from tests.support import AAPL, ALICE, BOB, MSFT, quote, submit, trade
 @pytest.fixture
 def engine() -> EngineState:
     """Slippage off, so a price in an assertion below came from a maker, not a model."""
-    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+    return EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
 
 
 def kinds(events: list[Event]) -> list[str]:
@@ -192,7 +192,7 @@ class TestDeterminism:
             journal.append(event)
             journal.extend(engine.apply(event))
 
-        replayed = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        replayed = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
         regenerated = replayed.apply_all(journal)
 
         assert regenerated == [e for e in journal if e not in inputs]
@@ -203,7 +203,7 @@ class TestDeterminism:
         engine.apply(rest("ask", Side.SELL, "100", 50, ts=1, account=BOB))
         engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
 
-        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()))
+        restored = EngineState(QuoteDrivenFillModel(slippage=NoSlippage()), matcher=PriceTimeMatcher())
         restored.restore(engine.to_snapshot())
         restored.apply(rest("ask2", Side.SELL, "100", 10, ts=3, account=BOB))
         produced = restored.apply(rest("bid2", Side.BUY, "101", 10, ts=4, account=ALICE))
@@ -219,8 +219,13 @@ class TestSelectingTheModel:
         produced = engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
         assert kinds(produced) == ["OrderAccepted"]
 
-    def test_the_default_engine_crosses(self) -> None:
-        assert isinstance(EngineState().matcher, PriceTimeMatcher)
+    def test_the_default_engine_does_not_cross(self) -> None:
+        """Internal matching is opt-in; a plain EngineState keeps Phase 1 semantics."""
+        engine = EngineState()
+        engine.apply(rest("ask", Side.SELL, "100", 50, ts=1, account=BOB))
+        produced = engine.apply(rest("bid", Side.BUY, "101", 50, ts=2, account=ALICE))
+        assert isinstance(engine.matcher, NoCrossing)
+        assert kinds(produced) == ["OrderAccepted"]
 
 
 class TestDepth:

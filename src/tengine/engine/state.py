@@ -100,7 +100,7 @@ from tengine.core.fixed import Price, Quantity, Rounding, div_round
 from tengine.engine.book import OrderBook
 from tengine.engine.fees import FeeModel, ZeroFees
 from tengine.engine.fills import FillModel, MatchResult, QuoteDrivenFillModel
-from tengine.engine.matching import Matcher, PriceTimeMatcher, Trade
+from tengine.engine.matching import Matcher, NoCrossing, Trade
 from tengine.marketdata.canonical import MarketEvent
 from tengine.oms.order import Order
 
@@ -161,7 +161,7 @@ class EngineState:
             fill_model if fill_model is not None else QuoteDrivenFillModel()
         )
         self.fee_model: FeeModel = fee_model if fee_model is not None else ZeroFees()
-        self.matcher: Matcher = matcher if matcher is not None else PriceTimeMatcher()
+        self.matcher: Matcher = matcher if matcher is not None else NoCrossing()
         self._books: dict[InstrumentId, OrderBook] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}
         self._last_trade: dict[InstrumentId, Price] = {}

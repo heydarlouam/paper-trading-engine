@@ -34,6 +34,10 @@ The API deployment selects the matcher explicitly. `TENGINE_INTERNAL_MATCHING` d
 to `0`, so a shared demo executes against outside-market liquidity and does not depend on
 other demo users being online. Set it to `1` to opt into peer-to-peer matching.
 
+`EngineState` itself also defaults to `NoCrossing`; callers outside the API must pass
+`PriceTimeMatcher()` explicitly to enable internal matching. This keeps opt-in semantics
+consistent across every construction path, not only the production API wiring.
+
 An arriving order crosses the **internal book** first — other users' resting orders, at
 their price, with no slippage. Whatever it cannot get there stays working and is filled
 from the **outside market** by `QuoteDrivenFillModel` exactly as in Phase 1.
@@ -161,13 +165,13 @@ time only), no iceberg or hidden orders, no auctions, and no fee schedule that
 distinguishes maker from taker, which is the main way a real venue pays for the liquidity
 this design otherwise rewards only with price improvement.
 
-**Not addressed, and now more visible.** Buying power is not reserved against working
-orders. An account can rest several buy orders that together exceed its cash, and if all
-of them fill it goes negative. This predates Phase 7 — one quote could already fill them
-all from a single displayed pool — but a matching engine makes it reachable in one action
-by a counterparty rather than in several by the market. It belongs in `risk/`, needs the
-engine's working orders inside the pre-trade snapshot, and is recorded in
-`docs/data-caveats.md` rather than quietly left out.
+**Risk reservation is enforced by the pre-trade gate.** Working orders are included
+in the account's pending buying-power calculation, so multiple pending orders are not
+screened independently against the same unreserved balance. The reservation is derived
+from current working orders and is reconstructed during recovery; it is not a second
+ledger balance. A market order that has no quote, mark, or print to price it still cannot
+be assigned a notional reservation until a reference price is available, which remains
+an explicit limitation documented in `docs/data-caveats.md`.
 
 **Deferred.** A doubly-linked list per price level, so cancelling out of the middle of a
 queue is O(1) rather than O(n), and a real sorted container in place of the `bisect`-

@@ -55,12 +55,15 @@ picture of a venue with two participants rather than a bug.
 
 Two further gaps worth naming:
 
-- **Buying power is not reserved against working orders.** An account can rest several buy
-  orders that together exceed its cash; the pre-trade gate screens each in isolation
-  against the books, which do not yet know about orders that have not filled. If they all
-  fill, cash goes negative. This predates the matching engine — one quote could already
-  fill them all from a single displayed pool — but a counterparty can now do it in one
-  action. Fixing it means putting the engine's working orders into the risk snapshot.
+- **Pending buying power is derived from working orders.** The pre-trade risk gate
+  includes the remaining quantity of working orders when calculating pending buying
+  power, preventing several pending orders from each consuming the same available funds.
+  This reservation is recomputed from the working-order set and reconstructed on
+  recovery; it is not a separately persisted balance.
+- **Unpriced market orders have no notional reservation yet.** A market order submitted
+  before the engine has seen a quote, mark, or print has no defensible reference price.
+  It can wait for market data, but its notional buying-power reservation cannot be
+  calculated until a reference price is available.
 - **Fees do not distinguish maker from taker.** Real venues pay for the liquidity a
   resting order provides. Here the only reward for resting is the price improvement the
   taker gives up, which understates how attractive making is.
