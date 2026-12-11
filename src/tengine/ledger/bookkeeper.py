@@ -29,8 +29,8 @@ from tengine.core.events import (
     FundsWithdrawn,
     HedgeModeActivated,
     InstrumentId,
-    PositionId,
     OrderFilled,
+    PositionId,
 )
 from tengine.core.fixed import Money
 from tengine.ledger.accounts import LedgerAccount
@@ -42,8 +42,8 @@ from tengine.ledger.posting import (
     post_withdrawal,
 )
 from tengine.ledger.state import LedgerState
-from tengine.portfolio.state import Marks, PortfolioState
 from tengine.portfolio.hedge import HedgePortfolioState, HedgePosition
+from tengine.portfolio.state import Marks, PortfolioState
 from tengine.portfolio.positions import Position
 
 __all__ = ["Bookkeeper"]
