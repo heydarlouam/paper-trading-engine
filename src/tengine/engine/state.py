@@ -713,6 +713,7 @@ def _encode_order(order: Order) -> dict[str, JsonValue]:
         "arrival": order.arrival,
         "limit_price": None if order.limit_price is None else str(order.limit_price),
         "stop_price": None if order.stop_price is None else str(order.stop_price),
+        "position_id": None if order.position_id is None else str(order.position_id),
         "status": order.status.value,
         "filled_quantity": str(order.filled_quantity),
         "triggered": order.triggered,
@@ -723,6 +724,7 @@ def _decode_order(raw: JsonValue) -> Order:
     fields = _as_mapping(raw, "order")
     limit = _optional_text(fields, "limit_price")
     stop = _optional_text(fields, "stop_price")
+    position_id = _optional_text(fields, "position_id")
     return Order(
         account_id=AccountId(_text(fields, "account_id")),
         order_id=OrderId(_text(fields, "order_id")),
@@ -734,6 +736,7 @@ def _decode_order(raw: JsonValue) -> Order:
         arrival=_require_int(fields, "arrival"),
         limit_price=None if limit is None else Price.parse(limit),
         stop_price=None if stop is None else Price.parse(stop),
+        position_id=None if position_id is None else PositionId(position_id),
         status=OrderStatus(_text(fields, "status")),
         filled_quantity=Quantity.parse(_text(fields, "filled_quantity")),
         triggered=_flag(fields, "triggered"),
