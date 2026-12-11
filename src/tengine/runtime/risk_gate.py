@@ -35,6 +35,7 @@ from tengine.core.events import (
     OrderRiskRejected,
     OrderSubmitted,
     OrderTriggerRejectRequested,
+    OrderType,
 )
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
@@ -284,6 +285,10 @@ class RiskGate:
                         is_candidate = (
                             reference >= stop if order.side.value == "BUY" else reference <= stop
                         )
+                elif order.order_type is OrderType.STOP and order.triggered:
+                    # A stop-market may have partially filled on its trigger quote.
+                    # Re-screen each later quote before another partial execution.
+                    is_candidate = True
                 else:
                     limit = order.effective_limit
                     if limit is not None:
