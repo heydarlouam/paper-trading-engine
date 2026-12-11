@@ -88,6 +88,11 @@ class RiskGate:
         for order in self.engine.working_orders():
             if order.account_id != account_id or order.position_id is not None:
                 continue
+            if (
+                order.time_in_force is TimeInForce.DAY
+                and now_ns >= (order.accepted_at_ns // 86_400_000_000_000 + 1) * 86_400_000_000_000
+            ):
+                continue
             price = self._pending_order_price(order)
             if price is None or not order.leaves_quantity.is_positive:
                 continue
