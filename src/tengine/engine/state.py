@@ -82,6 +82,7 @@ from tengine.core.events import (
     OrderCancelRequested,
     OrderFilled,
     OrderId,
+    PositionId,
     OrderRejected,
     OrderStatus,
     OrderSubmitted,
@@ -216,6 +217,7 @@ class EngineState:
             arrival=self._arrival_seq,
             limit_price=event.limit_price,
             stop_price=event.stop_price,
+            position_id=event.position_id,
             triggered=not is_stop,
         ).with_status(OrderStatus.PENDING)
 
@@ -377,6 +379,7 @@ class EngineState:
                         quantity=fill.quantity,
                     ),
                     leaves_quantity=filled.leaves_quantity,
+                    position_id=order.position_id or PositionId(str(order.order_id)),
                 )
             )
 
@@ -450,6 +453,7 @@ class EngineState:
                 quantity=trade.quantity,
             ),
             leaves_quantity=filled.leaves_quantity,
+            position_id=order.position_id or PositionId(str(order.order_id)),
         )
 
     def _retire_one_shot(self, book: OrderBook, ts_ns: int) -> list[Event]:
