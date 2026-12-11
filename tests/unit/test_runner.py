@@ -24,8 +24,8 @@ from tengine.core.events import (
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
-from tengine.runtime.recovery import recover
 from tengine.risk.pretrade import RiskDecision
+from tengine.runtime.recovery import recover
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
 from tests.support import ALICE, deposit, quote, submit
