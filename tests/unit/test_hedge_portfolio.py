@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tengine.core.events import Side
-from tengine.core.fixed import Quantity
+from tengine.core.fixed import Price, Quantity
 from tengine.portfolio.hedge import HedgePortfolioState, PositionId
 from tests.support import AAPL, ALICE, fill
 
@@ -44,7 +44,7 @@ def test_partial_fills_from_one_order_accumulate_in_one_position() -> None:
     positions = portfolio.positions(ALICE, AAPL)
     assert len(positions) == 1
     assert positions[0].position.quantity == Quantity.from_int(5)
-    assert positions[0].position.average_cost() == pytest.approx(106)
+    assert positions[0].position.average_cost() == Price.parse("106")
 
 
 def test_close_targets_only_the_selected_position() -> None:
