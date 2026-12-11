@@ -81,7 +81,9 @@ class HedgePortfolioState:
         if is_opening_fill:
             if current is None:
                 current = Position.flat(fill.account_id, fill.instrument_id)
-            elif current.account_id != fill.account_id or current.instrument_id != fill.instrument_id:
+            elif (
+                current.account_id != fill.account_id or current.instrument_id != fill.instrument_id
+            ):
                 raise ValueError("opening order position identity conflicts with its owner")
         else:
             if current is None:
@@ -110,4 +112,3 @@ class HedgePortfolioState:
 
     def account_ids(self) -> tuple[AccountId, ...]:
         return tuple(sorted({position.account_id for position in self._positions.values()}))
-
