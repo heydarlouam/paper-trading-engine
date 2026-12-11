@@ -61,6 +61,8 @@ __all__ = [
     "OrderCancelRequested",
     "OrderCanceled",
     "OrderFilled",
+    "OrderExpired",
+    "OrderExpirySweep",
     "OrderId",
     "OrderRejected",
     "OrderRiskRejected",
