@@ -174,13 +174,14 @@ These are the parts the audit found to be real, not aspirational:
 
 ## Blockers for a "production ready" claim
 
-1. F-07 — stop-loss/take-profit is part of the product contract and does not exist.
-2. F-16, F-17 — Docker and multi-process production PostgreSQL deployment remain unproven.
+1. F-16 — Docker build and Compose deployment are unproven.
+2. F-17 — a multi-process production PostgreSQL deployment remains unverified.
 3. F-19 — no licence grant.
 
 Closed since the baseline and therefore no longer blockers: F-01 (the integration suite
-is green on the shipped instruments), F-02 (admin queries go through repositories), F-08
-(close and partial close exist, with race and retry tests).
+is green on the shipped instruments), F-02 (admin queries go through repositories), F-07
+(position-bound SL/TP exists, with trigger, gap and sibling tests), F-08 (close and
+partial close exist, with race and retry tests).
 
 ## Phase plan (revised by dependency)
 

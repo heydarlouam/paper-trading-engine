@@ -77,4 +77,5 @@ CI gate passed for backend lint/format/type-check, PostgreSQL RLS integration te
   the pre-trade gate checks against. It previously showed cash with a title that said the gate
   used it, which was wrong.
 - **Not done in phase 1:** Add to Position UI, partial close UI, SL/TP and OCO, and the
-  intraday deficit test. Those belong to later phases.
+  intraday deficit test. Those belong to later phases. The backend SL/TP pair has since
+  shipped (`PUT /orders/positions/{id}/protection`); the UI for it has not.
