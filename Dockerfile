@@ -57,8 +57,11 @@ VOLUME ["/data"]
 USER tengine
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
-    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"
+# Readiness, not liveness. A container whose writer task has died still answers /health
+# and still serves its last projections; it just cannot accept an order, so the
+# orchestrator should stop routing to it rather than keep it in rotation.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/readyz').status==200 else 1)"
 
 # One worker, deliberately. The engine is a single in-process writer holding state in
 # memory; a second worker would be a second engine with its own journal and its own
