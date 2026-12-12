@@ -3,11 +3,8 @@ name: CI
 on:
   push:
     branches: [main, master, "feat/sl-tp-pending-lifecycle"]
-    # The isolated pytest harness is deliberately dispatched manually. Ignore
-    # commits that only add/update its harness and its dedicated test module so
-    # this setup commit does not launch the entire suite.
+    # Keep the isolated pytest harness separate from the full CI suite.
     paths-ignore:
-      - ".github/workflows/ci.yml"
       - ".github/workflows/isolated-test.yml"
       - "tests/unit/test_order_volume.py"
   pull_request:
