@@ -35,10 +35,16 @@ cannot bypass the check by declaring nothing). `413` closes the connection.
 **Security headers are attached outermost**, so the `413` and `429` responses carry them
 too. The CSP is written for this bundle: `script-src 'self'` because the built bundle
 has no inline script, `style-src 'self' 'unsafe-inline'` because React writes inline
-`style` attributes, and `connect-src 'self' ws: wss:` for the same-origin WebSocket.
-HSTS is opt-in via `TENGINE_HSTS=1` **and** requires the request to have arrived over
-HTTPS (directly or via `X-Forwarded-Proto`), because sending it from a plain-HTTP host
-pins a browser to a scheme that host does not serve.
+`style` attributes, and `connect-src` permits only `'self'` plus this request's
+validated WebSocket origin (`ws://<host>` over HTTP or `wss://<host>` over HTTPS).
+It does not permit arbitrary `ws:` or `wss:` destinations.
+
+HSTS is opt-in via `TENGINE_HSTS=1` and is emitted only for a direct HTTPS request or
+when `X-Forwarded-Proto: https` comes from a peer listed in
+`TENGINE_TRUSTED_PROXIES`. The trusted-proxy list is empty by default, so an
+untrusted client cannot assert HTTPS by supplying that header. The HSTS header contains
+`max-age` only; it deliberately omits `includeSubDomains` because this service cannot
+assert that every subdomain also serves HTTPS.
 
 **Readiness is a separate endpoint.** `/health` keeps its existing shape for existing
 consumers and stays a liveness/diagnostics answer. `/readyz` checks the three things a
