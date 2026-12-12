@@ -47,8 +47,10 @@ uses the full currently open quantity and the opposite side for the exact target
 `position_id`. It requires a live quote: long protection is validated against Bid and
 short protection against Ask. Protection orders are GTC and are not DAY-expiring orders.
 
-Both legs share one protection-group identity in the journal and engine snapshot. Their
-reservation is the maximum leg size, not the sum. When SL triggers, its TP sibling is
+Both legs share one protection-group identity in the journal and engine snapshot. That
+identity is scoped to its position: the pair is `(position_id, protection_group_id)`, so
+a group id reused by another position never retires or resizes a sibling it does not own.
+Their reservation is the maximum leg size, not the sum. When SL triggers, its TP sibling is
 retired immediately; a partially filled TP instead reduces the SL quantity to the
 remaining position size. When the position becomes flat, any remaining protection is
 cancelled. A manual market close also retires the protection pair before the close is

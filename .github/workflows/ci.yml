@@ -2,9 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main, master, "feat/sl-tp-pending-lifecycle"]
-    # Keep the isolated pytest harness separate from the full CI suite.
+    branches: [main, master]
+    # The isolated pytest harness is deliberately dispatched manually. Ignore
+    # commits that only add/update its harness and its dedicated test module so
+    # this setup commit does not launch the entire suite.
     paths-ignore:
+      - ".github/workflows/ci.yml"
       - ".github/workflows/isolated-test.yml"
       - "tests/unit/test_order_volume.py"
   pull_request:
@@ -109,6 +112,9 @@ jobs:
           cache: npm
           cache-dependency-path: clients/web/package-lock.json
 
+      # `ci` rather than `install`: it installs exactly what the lockfile pins and fails
+      # if package.json and the lockfile have drifted apart, which is the failure worth
+      # catching here.
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 

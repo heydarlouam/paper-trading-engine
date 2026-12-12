@@ -241,6 +241,7 @@ class TestProcessing:
     async def test_protection_group_ids_are_scoped_to_their_position(
         self, runner: EngineRunner
     ) -> None:
+        """A group id reused by a second position must not retire the first one's legs."""
         await runner.submit(HedgeModeActivated(ts_ns=0))
         await runner.submit(deposit("100000"))
         await runner.submit(
@@ -291,6 +292,7 @@ class TestProcessing:
                 )
             )
 
+        # Only the first position's stop is reached: 90 at the Bid.
         await runner.submit(quote(5, "89", "90"))
 
         assert runner.engine.order(OrderId("first-sl")) is None

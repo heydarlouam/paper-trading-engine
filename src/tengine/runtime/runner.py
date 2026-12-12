@@ -457,6 +457,9 @@ class EngineRunner:
         protection_metadata: dict[OrderId, tuple[PositionId, str]],
     ) -> list[Event]:
         """Keep SL/TP siblings mutually safe and capped to the remaining hedge quantity."""
+        # The group id is only unique inside one position: two positions may reuse it.
+        # Keying by (position, group) keeps one position's trigger from retiring the
+        # protection of another one that happens to carry the same label.
         triggered_groups: dict[tuple[PositionId, str], tuple[OrderId, int]] = {}
         for event in produced:
             if not isinstance(event, OrderTriggered):
