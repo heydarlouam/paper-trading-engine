@@ -19,6 +19,7 @@ instantiate twice, which the tests do constantly.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator
@@ -26,8 +27,15 @@ from collections.abc import AsyncIterator
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from tengine.api.config import Settings
+from tengine.api.middleware import (
+    BodySizeLimitMiddleware,
+    RateLimiter,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from tengine.api.routers import admin, auth, market, options, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
@@ -245,6 +253,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Hardening is installed here rather than inside each router, because a limit that
+    # has to be remembered at every endpoint is a limit that will be missing at the one
+    # that mattered. Added innermost first: security headers end up outermost so they
+    # also cover the 413 and 429 responses produced by the other two.
+    limiter = RateLimiter(
+        {
+            "general": config.rate_limit_general_per_minute if config.rate_limit_enabled else 0,
+            "auth": config.rate_limit_auth_per_minute if config.rate_limit_enabled else 0,
+            "trade": config.rate_limit_trade_per_minute if config.rate_limit_enabled else 0,
+            "admin": config.rate_limit_admin_per_minute if config.rate_limit_enabled else 0,
+        }
+    )
+    app.state.rate_limiter = limiter
+    app.add_middleware(RateLimitMiddleware, limiter=limiter, settings=config)
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=config.max_request_bytes)
+    app.add_middleware(SecurityHeadersMiddleware, settings=config)
+
     @app.exception_handler(TenantScopeMissing)
     async def _scope_missing(request: object, exc: TenantScopeMissing) -> JSONResponse:
         """A query ran without declaring its tenant scope.
@@ -283,6 +308,75 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "stale_symbols": [str(s) for s in app.state.staleness.stale(now)],
             },
         }
+
+    @app.get("/readyz", tags=["ops"])
+    async def readiness() -> JSONResponse:
+        """Whether this process can serve traffic *now*.
+
+        Deliberately not the same question as ``/health``. A process can be alive, keep
+        answering, and be unable to do anything useful -- that is precisely what a dead
+        writer task or a dropped database looks like from outside. Reporting that state
+        as healthy is how a load balancer keeps sending traffic to a process that cannot
+        accept an order, so readiness answers 503 instead.
+
+        A market feed is reported but never required: ``TENGINE_FEED=none`` is a valid
+        deployment for replay and for the test suite, and treating a quiet feed as a
+        failed dependency would make the check depend on the venue's uptime.
+        """
+        checks: dict[str, dict[str, object]] = {}
+        ready = True
+
+        database = getattr(app.state, "db_engine", None)
+        if database is None:
+            ready = False
+            checks["database"] = {"ok": False, "error": "not initialised"}
+        else:
+            try:
+                async with database.connect() as connection:
+                    await asyncio.wait_for(connection.execute(text("SELECT 1")), timeout=5.0)
+                checks["database"] = {"ok": True, "dialect": database.dialect.name}
+            except Exception as error:
+                ready = False
+                checks["database"] = {"ok": False, "error": type(error).__name__}
+
+        journal = getattr(app.state, "journal", None)
+        if journal is None:
+            ready = False
+            checks["journal"] = {"ok": False, "error": "not opened"}
+        else:
+            # Asked of the journal itself, not of the path: a permission bit says
+            # nothing about whether this process's open handle can still write, and a
+            # closed descriptor is exactly the state a probe must catch.
+            try:
+                problem = journal.readiness()
+                last_seq = journal.last_seq
+            except Exception as error:
+                problem = type(error).__name__
+                last_seq = None
+            if problem is not None:
+                ready = False
+            checks["journal"] = {
+                "ok": problem is None,
+                "last_seq": last_seq,
+                **({"error": problem} if problem is not None else {}),
+            }
+
+        runner = getattr(app.state, "runner", None)
+        writer_alive = bool(runner is not None and runner.running)
+        checks["writer"] = {"ok": writer_alive}
+        ready = ready and writer_alive
+
+        selection = getattr(app.state, "feed", None)
+        checks["market_data"] = {
+            "feed": selection.name if selection is not None else "none",
+            "connected": bool(selection.stats.connected) if selection is not None else False,
+            "required": False,
+        }
+
+        return JSONResponse(
+            status_code=200 if ready else 503,
+            content={"status": "ready" if ready else "not_ready", "checks": checks},
+        )
 
     app.include_router(auth.router)
     app.include_router(admin.router)

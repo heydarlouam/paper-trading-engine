@@ -13,6 +13,7 @@ miss before deployment, while never being *insecure*.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import secrets
 from dataclasses import dataclass, field
@@ -39,6 +40,11 @@ def _env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError as error:
         raise ValueError(f"TENGINE_{name} must be an integer, got {raw!r}") from error
+
+
+def _trusted_proxies() -> tuple[str, ...]:
+    raw = os.environ.get("TENGINE_TRUSTED_PROXIES", "")
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
 def _secret() -> str:
@@ -145,6 +151,72 @@ class Settings:
     contract runs every account at fixed 1:300 leverage, and ``__post_init__`` refuses
     any other value rather than letting a deployment start in an untested mode."""
 
+    # ---- request hardening ---------------------------------------------------
+
+    rate_limit_enabled: bool = field(default_factory=lambda: _env("RATE_LIMIT", "1") == "1")
+    """Whether per-client request budgets are enforced.
+
+    On by default. A demo left open to the internet is exactly where an unbounded login
+    endpoint becomes a credential-stuffing target, so the safe setting is the default
+    one and turning it off is an explicit decision.
+    """
+
+    rate_limit_general_per_minute: int = field(
+        default_factory=lambda: _env_int("RATE_LIMIT_GENERAL_PER_MINUTE", 1200)
+    )
+    """Reads and everything unrecognised. Generous: the dashboard polls a few endpoints."""
+
+    rate_limit_auth_per_minute: int = field(
+        default_factory=lambda: _env_int("RATE_LIMIT_AUTH_PER_MINUTE", 600)
+    )
+    """Sign-in, registration and refresh, keyed by client address (no account yet).
+
+    The default is sized for a shared demo and for the automated suite, which registers
+    hundreds of accounts from one address in a few minutes. A deployment exposed to the
+    internet should lower it: 20-60 per minute is the useful range there.
+    """
+
+    rate_limit_trade_per_minute: int = field(
+        default_factory=lambda: _env_int("RATE_LIMIT_TRADE_PER_MINUTE", 300)
+    )
+    """Order placement, cancellation, amendment, close, and hand-injected quotes.
+
+    Keyed by account once the request is authenticated, so one busy trader cannot spend
+    another's budget and a client cannot reset its limit by changing address.
+    """
+
+    rate_limit_admin_per_minute: int = field(
+        default_factory=lambda: _env_int("RATE_LIMIT_ADMIN_PER_MINUTE", 240)
+    )
+    """Administrator routes, keyed by administrator account."""
+
+    max_request_bytes: int = field(default_factory=lambda: _env_int("MAX_REQUEST_BYTES", 1_048_576))
+    """Largest accepted request body, in bytes. Zero disables the check.
+
+    This API takes JSON documents measured in kilobytes; a megabyte is already two
+    orders of magnitude of headroom. The limit exists so a large upload cannot be used
+    to exhaust memory before any handler decides whether it is wanted.
+    """
+
+    trusted_proxies: tuple[str, ...] = field(default_factory=_trusted_proxies)
+    """Addresses (or CIDR ranges) whose ``X-Forwarded-Proto`` may be believed.
+
+    Empty by default, which means no proxy is trusted and only a TLS termination by
+    this process counts. The header is client-supplied: honouring it unconditionally
+    would let a plain-HTTP request claim to be HTTPS, which is how a deployment ends up
+    sending HSTS for a host that cannot serve it.
+    """
+
+    hsts_enabled: bool = field(default_factory=lambda: _env("HSTS", "0") == "1")
+    """Whether to send Strict-Transport-Security, and only over HTTPS.
+
+    Off by default. Emitting it from a plain-HTTP host pins the browser to a scheme that
+    host does not serve, which turns a working local setup into an unreachable one."""
+
+    hsts_max_age_seconds: int = field(
+        default_factory=lambda: _env_int("HSTS_MAX_AGE_SECONDS", 31_536_000)
+    )
+
     def __post_init__(self) -> None:
         # RFC 7518 §3.2 puts the floor for HS256 at the hash output size. PyJWT only
         # warns below it; a warning about a weak signing key is the kind of thing that
@@ -176,6 +248,28 @@ class Settings:
             raise ValueError("demo accounts use MARGIN mode with fixed 1:300 leverage")
         if self.feed == "alpaca" and not (self.alpaca_key and self.alpaca_secret):
             raise ValueError("the alpaca feed needs TENGINE_ALPACA_KEY and TENGINE_ALPACA_SECRET")
+        for name in (
+            "rate_limit_general_per_minute",
+            "rate_limit_auth_per_minute",
+            "rate_limit_trade_per_minute",
+            "rate_limit_admin_per_minute",
+        ):
+            if getattr(self, name) < 0:
+                raise ValueError(f"TENGINE_{name.upper()} cannot be negative")
+        if self.max_request_bytes != 0 and self.max_request_bytes < 256:
+            raise ValueError(
+                "TENGINE_MAX_REQUEST_BYTES must be at least 256 bytes, or 0 to disable "
+                "the limit; a smaller ceiling would refuse every authenticated request"
+            )
+        if self.hsts_max_age_seconds < 0:
+            raise ValueError("TENGINE_HSTS_MAX_AGE_SECONDS cannot be negative")
+        for entry in self.trusted_proxies:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError as error:
+                raise ValueError(
+                    f"TENGINE_TRUSTED_PROXIES entry {entry!r} is not an IP address or CIDR range"
+                ) from error
 
     @property
     def secret_is_ephemeral(self) -> bool:

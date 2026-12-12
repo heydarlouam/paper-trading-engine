@@ -132,6 +132,25 @@ that carries no Node and no Python toolchain; the entire persistent state is thr
 on the `data` volume. The `backup` profile adds Litestream, which streams the SQLite WAL
 to object storage.
 
+## Health, readiness and request limits
+
+Two operational endpoints, answering two different questions:
+
+* `GET /health` — liveness plus diagnostics: process up, events processed, journal
+  sequence, working orders, feed state. Unchanged, so existing consumers keep working.
+* `GET /readyz` — readiness: a real database round trip, a writable journal, and a live
+  writer task. `200` when this process can serve an order, `503` with a per-check body
+  when it cannot. The Dockerfile and Compose healthchecks use this one.
+
+A market feed is reported but never required, because `TENGINE_FEED=none` is a supported
+deployment and a venue outage is not a failure of this service.
+
+The HTTP edge also applies configurable rate limits, a request body ceiling, and
+defensive response headers (including a CSP written for this bundle). Defaults are in
+`.env.example`; an internet-facing deployment should lower
+`TENGINE_RATE_LIMIT_AUTH_PER_MINUTE` to the 20–60 range. The reasoning, and the limits
+of the design, are in [ADR-0016](docs/decisions/ADR-0016-request-hardening-and-readiness.md).
+
 ## The one thing to know before reading the code
 
 **The engine core is synchronous; everything around it is asyncio.**

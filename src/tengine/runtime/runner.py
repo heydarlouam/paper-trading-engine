@@ -163,6 +163,17 @@ class EngineRunner:
                 pending.future.set_exception(RunnerStopped("engine stopped before processing"))
             self._queue.task_done()
 
+    @property
+    def running(self) -> bool:
+        """Whether the writer task is alive and able to take submissions.
+
+        Read by the readiness check. A process whose writer has died still answers HTTP
+        requests and still serves its last projections, which is exactly the state that
+        must not be reported as ready: every submission would queue forever.
+        """
+        task = self._task
+        return self._running and task is not None and not task.done()
+
     async def __aenter__(self) -> EngineRunner:
         await self.start()
         return self

@@ -227,6 +227,72 @@ Admin routes read across accounts by design. Two rules keep that contained:
 Every admin financial operation records the acting administrator with a reason and an
 idempotency key, so a retry replays the decision instead of applying it twice.
 
+## Request hardening and health
+
+The HTTP edge is hardened in middleware (`api/middleware.py`), not in routers, so a new
+endpoint inherits the rules instead of having to restate them. See
+[ADR-0016](decisions/ADR-0016-request-hardening-and-readiness.md).
+
+| Control | Behaviour | Configuration |
+|---|---|---|
+| Rate limiting | Fixed window per `(group, identity)`; `429` with `Retry-After` and `limit_group` | `TENGINE_RATE_LIMIT`, `TENGINE_RATE_LIMIT_*_PER_MINUTE` |
+| Body ceiling | Declared `Content-Length` and streamed bytes both counted; `413` | `TENGINE_MAX_REQUEST_BYTES` |
+| Security headers | `nosniff`, `Referrer-Policy`, `X-Frame-Options`, CSP, COOP, Permissions-Policy | fixed |
+| HSTS | Only when enabled **and** the request arrived over HTTPS; no `includeSubDomains` | `TENGINE_HSTS`, `TENGINE_HSTS_MAX_AGE_SECONDS` |
+| Proxy trust | `X-Forwarded-Proto` is believed only when the direct peer is listed | `TENGINE_TRUSTED_PROXIES` |
+
+Identity is the account when the request carries a valid access token, and the client
+address otherwise. Anonymous budgets — sign-in, registration, refresh — are therefore
+keyed by address, which is the usual arrangement and its usual limitation: everyone
+behind one NAT shares that budget. The counters live in this process; that is a complete
+answer while there is exactly one process, which the advisory lock guarantees (ADR-0014).
+
+Classification follows the **method**, not a list of known routes: ``auth`` and ``admin``
+win by prefix, every other mutating request is ``trade``, and only a read is ``general``.
+A deposit request, a withdrawal, an administrator adjustment or a position protection
+change therefore lands in the tight budget the day it is registered. A test asserts this
+over the application's own OpenAPI document, so a new mutating route that fell into the
+read budget would fail the build rather than quietly share it.
+
+The bucket table is **hard-bounded** (`max_keys`, 20,000). When it is full of live
+windows and a new identity arrives, that identity is refused with a `Retry-After` —
+evicting a live bucket instead would let a caller erase its own usage by rotating
+addresses, which is the one bypass this design must not have. Existing clients keep
+their budget throughout.
+
+HTTPS detection has two sources, in order of trust: the transport scheme, which the
+server set, and `X-Forwarded-Proto`, which any client can send. The header is honoured
+only when the direct peer is in `TENGINE_TRUSTED_PROXIES`; the list is empty by default,
+so only a TLS termination by this process counts. HSTS is emitted without
+`includeSubDomains` because this service cannot know whether every subdomain serves
+HTTPS.
+
+The CSP is written for the bundle this API serves: same-origin module scripts, a
+Tailwind stylesheet, React inline `style` attributes, and a WebSocket on this same
+origin. `script-src` stays at `'self'`; relaxing it is the change that would quietly turn
+a stored-XSS into code execution. `connect-src` names the socket by **origin**
+(`'self' ws://<host>` or `wss://` when the page was served over TLS), not by scheme: a
+bare `ws:` would permit a connection to any WebSocket endpoint on the internet. Browsers
+have historically refused to match `ws://` against `'self'`, which is why the origin is
+spelled out; the Host header is validated before it reaches a policy, and a proxy that
+rewrites Host to an internal name has to be configured to preserve the public one.
+
+### Two questions, two endpoints
+
+`/health` is **liveness plus diagnostics** and keeps its original shape: process up,
+`events_processed`, `journal_seq`, working orders, and what the feed is doing. A
+supervisor restarting on it learns that the process is alive.
+
+`/readyz` is **readiness**: it asks whether this process can serve an order right now.
+It checks a real database round trip, that the journal is open and writable, and that the
+writer task is alive. Any failure answers `503` with a per-check body. The distinction is
+not cosmetic — a process whose writer has died still answers `/health` with `ok` and
+still serves its last projections, while every submission would queue forever.
+
+The market feed is reported under `market_data` with `required: false`. A deployment may
+legitimately run with `TENGINE_FEED=none`, and making readiness depend on a venue's
+uptime would report their outage as ours.
+
 ## Recovery
 
 1. Load the newest snapshot (`SnapshotStore.load_latest`).

@@ -105,6 +105,42 @@ class EventJournal:
         """Sequence number of the most recent record; 0 if the journal is empty."""
         return self._last_seq
 
+    def readiness(self) -> str | None:
+        """Return why this journal cannot accept a write, or None when it can.
+
+        A readiness probe must not append anything. A synthetic record would change
+        ``last_seq``, and every consumer downstream treats the sequence as committed
+        history -- a probe that writes is a probe that corrupts the thing it measures.
+
+        So three facts are established without touching the contents:
+
+        1. the open handle still exists and is not closed. A shutdown path that ran
+           early leaves exactly this state, and the next append is where it surfaces;
+        2. ``fstat`` succeeds on the descriptor, which the kernel refuses once it is
+           no longer open;
+        3. a second append-mode open of the same path succeeds. That is what catches a
+           read-only mount, a revoked permission, or a parent directory that vanished --
+           none of which the first handle notices until it writes.
+
+        What it cannot prove is that the *filesystem* has room; only a real write does
+        that, and this deliberately will not perform one. A full disk therefore still
+        surfaces on the writer's next append, where it fails loudly and in the right
+        place.
+        """
+        handle = self._handle
+        if handle.closed:
+            return "journal handle is closed"
+        try:
+            os.fstat(handle.fileno())
+        except (OSError, ValueError) as error:
+            return f"journal handle is not usable: {type(error).__name__}"
+        try:
+            probe = os.open(self.path, os.O_WRONLY | os.O_APPEND)
+        except OSError as error:
+            return f"journal path is not writable: {error.strerror or type(error).__name__}"
+        os.close(probe)
+        return None
+
     # ---- writing ------------------------------------------------------------
 
     def append(self, event: Event) -> JournalRecord:
