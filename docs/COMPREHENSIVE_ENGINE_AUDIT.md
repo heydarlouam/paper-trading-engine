@@ -24,6 +24,26 @@ F-18 for this tree. PostgreSQL RLS integration tests ran in CI against the workf
 PostgreSQL service; this does not prove a multi-process production deployment or its
 operational concurrency characteristics (F-17 remains a deployment verification item).
 
+## Follow-up verification (2026-12-12)
+
+The SL/TP and pending-order lifecycle work is now on `master`, and was verified there:
+
+- `fix(sl-tp): scope protection groups to their position` (`c0614be`): GitHub Actions run
+  [48953898490](https://github.com/heydarlouam/paper-trading-engine/actions/runs/48953898490)
+  — `check` and `web` both `success`; the `check` job runs Ruff, Ruff format, mypy, the
+  PostgreSQL service with migrations and RLS grants, then the full suite.
+- The same tree, run locally: `pytest -q` → **1,827 passed, 3 skipped** in 316 s;
+  `ruff check .` and `ruff format --check .` clean; `mypy` clean on 108 files.
+  1,830 tests were collected; the three skips are PostgreSQL tests that need a database.
+- PR #6 (`feat/sl-tp-pending-lifecycle`) was updated with `master`, merged, and its merge
+  commit `e609588` is on `master`. That merge changes no file: master already carried the
+  work, and the branch's remaining delta landed as `c0614be`.
+
+What this closes: F-07 (position-bound SL/TP, Bid/Ask triggers, gap pricing, sibling
+lifecycle). `docs/SL_TP_PENDING_LIFECYCLE.md` is the behavioural contract, and
+`docs/architecture.md` summarises it. General-purpose OCO remains out of scope, and no
+table or migration was added for this phase. F-17 (multi-process PostgreSQL), F-20 (load)
+and F-16 (Docker) are unchanged and still `NOT VERIFIED`.
 
 ## How this audit was run
 
@@ -102,7 +122,7 @@ Severity: **critical** = wrong money or a security hole in normal operation;
 | F-04 | Build | medium | No `uv.lock`/`requirements.txt` and only lower bounds in `pyproject.toml`, so CI resolves whatever is newest. With pytest-asyncio 1.x, collection dies under `filterwarnings = ["error"]` because `asyncio_default_fixture_loop_scope` was unset. A green CI on master is therefore not reproducible. | `INTERNALERROR: PytestDeprecationWarning: ... asyncio_default_fixture_loop_scope is unset` | **PARTIALLY FIXED** (option pinned; lockfile still missing) |
 | F-05 | Tests | medium | `test_withdrawal_is_replay_idempotent` asserted cash is zero after a 125.50 withdrawal from a zero balance; the correct figure is −125.50. The sibling test in the same class already asserts −125.50, so the assertion was simply wrong. | `assert ledger.cash(ALICE).is_zero` → `Money('-125.5')` | **FIXED** |
 | F-06 | Tests | low | `scoped_models()` now returns `AdminAdjustment`, `DepositRequest` and `WithdrawalRequest` as well; the test listing expected only the five trading tables. More scoping is the safe direction, so the expectation was stale. | `test_every_model_with_an_account_id_is_scoped` | **FIXED** |
-| F-07 | Orders | high | **No stop-loss or take-profit exists anywhere.** `PlaceOrder` accepts `account_id, symbol, side, order_type, quantity, time_in_force, limit_price, stop_price` and nothing else; `Order` has no SL/TP fields; no code path references `stop_loss`/`take_profit`. | full-tree search returns no match outside docs | **NOT IMPLEMENTED** |
+| F-07 | Orders | high | **No stop-loss or take-profit exists anywhere.** `PlaceOrder` accepted `account_id, symbol, side, order_type, quantity, time_in_force, limit_price, stop_price` and nothing else; `Order` had no SL/TP fields; no code path referenced `stop_loss`/`take_profit`. | `PUT /orders/positions/{position_id}/protection`; `tests/unit/test_runner.py`, `tests/unit/test_fills.py`, golden `stop_orders`; CI run 48953898490 | **FIXED** (position-bound SL/TP pair only; general OCO out of scope) |
 | F-08 | Orders | high | **No close-position or partial-close endpoint.** Closing was only possible by placing the opposite order by hand, with no check against over-closing or a second close. | `POST /positions/{symbol}/close` added: the side is derived from the position, volume is validated against it as lots, an in-flight close is a 409, an `Idempotency-Key` makes a retry return the same order and a different payload under the same key a 409; the size check is re-decided inside the writer (`runner.submit_checked`), in the same task that journals the order, so a concurrent close or fill cannot slip between the check and the action; `tests/integration/test_position_close.py` (22 tests) covers full close, partial close, PnL, commission, margin release, refusals and retries; `tests/integration/test_close_concurrency.py` (13 tests) covers two closes at once, close against a fill, close against a full close, a retry after a timeout, and the six idempotency cases. Limit: the guarantee is per engine process (single writer), not across several API processes sharing PostgreSQL | **FIXED** |
 | F-09 | API | high | No rate limiting of any kind (no middleware, no dependency, no counter). Authentication and order placement are unbounded. | no `rate_limit`/`RateLimit` matches in `src/` | **NOT IMPLEMENTED** |
 | F-10 | Ops | medium | Only `/health` exists. It mixes liveness with feed stats and database dialect, and there is no readiness endpoint that answers "can this instance serve traffic now" (database reachable, journal writable, feed connected). | `api/app.py` defines `/health` only | **PARTIALLY IMPLEMENTED** |
@@ -171,7 +191,7 @@ corpus trades `AAPL`, so the corpus migration moves to the front:
 |---|---|---|
 | 2 | Migrate the test corpus to the seven-instrument lot universe; add a suite-wide timeout guard | F-01 **done**; F-04 **partially done** (option pinned, no lockfile); timeout guard still open |
 | 3 | Move admin queries into repositories | F-02 — **done** |
-| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**, including the race and retry guarantees; F-14 **done (phase 1)**; F-07 (SL/TP and OCO) **open** |
+| 4 | Order lifecycle: SL/TP, close/partial close, order idempotency | F-08 **done**, including the race and retry guarantees; F-14 **done (phase 1)**; F-07 **done** for position-bound SL/TP (general OCO stays out of scope) |
 | 5 | Make `PerLotFees` the only default; keep zero fees explicit opt-in | F-13 — **done** |
 | 6 | Data-driven instrument registry (tick size, sessions, provider mapping, Forex) | F-12, F-11 |
 | 7 | Readiness endpoint, rate limiting, structured request ids | F-09, F-10 |
@@ -195,7 +215,7 @@ run in production. Those three are not the same claim, so they are separate colu
 | Leverage 1:300 | yes | yes | yes | - |
 | Market orders | yes | yes | yes | unit and golden |
 | Pending orders (limit/stop) | yes | yes | yes | unit and golden |
-| SL / TP | no | no | no | F-07; needs a new order event, not a schema change to `OrderSubmitted` |
+| SL / TP | yes | yes | yes | position-bound pair (`PUT /orders/positions/{id}/protection`); Bid for longs, Ask for shorts; gap prices the fill, not the stop; sibling retired in the same step and scoped to `(position_id, protection_group_id)`; general OCO out of scope |
 | Partial fills | yes | yes | yes | - |
 | Hedge Mode independent positions | yes | yes | yes | two longs and two shorts on one symbol; targeted partial close by `position_id` |
 | Close and partial close | yes | yes | yes | `test_position_close.py` (22), `test_close_concurrency.py` (13) |
@@ -220,7 +240,7 @@ run in production. Those three are not the same claim, so they are separate colu
 | REST API | yes | yes | yes | against the seven instruments |
 | WebSocket security | yes | yes | yes | 12 tests, including the tape and per-account filtering |
 | Docker build / Compose | no | no | no | F-16: Docker is not installed here |
-| CI green on this tree | yes | yes | yes | GitHub Actions run 48740615579; 1,805 tests, web typecheck and build pass |
+| CI green on this tree | yes | yes | yes | GitHub Actions run 48953898490 (`c0614be`): both jobs `success`; locally 1,827 passed, 3 skipped |
 | Concurrency test suite | yes | yes | no | in-process races only; see the row above for the multi-process limit |
 | Load test | no | no | no | F-20: no tool, no environment |
 | Licence audit | no | no | no | F-19: no grant |
