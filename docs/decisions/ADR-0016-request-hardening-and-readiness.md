@@ -47,6 +47,39 @@ a running writer task — and answers `503` when any of them fails. A market fee
 reported but never required, because `TENGINE_FEED=none` is a supported deployment and
 tying readiness to a venue's uptime would make an outage of theirs look like one of ours.
 
+## Review amendments (same phase)
+
+Five corrections came out of review, and each one replaced a weaker rule:
+
+1. **The bucket table is hard-bounded.** `max_keys` was checked before adding a bucket
+   but nothing stopped the add when every window was live, so a flood of novel addresses
+   still grew the table. The bound is now enforced: with no expired window to reclaim, a
+   new identity is refused (`429`, `Retry-After` set to when the oldest window expires).
+   Refusing was chosen over evicting because eviction lets a caller erase its own usage
+   by rotating identity — the bypass this control exists to prevent. Existing clients
+   are unaffected, so saturation costs callers the table has never seen.
+2. **HSTS no longer commits subdomains.** `includeSubDomains` binds every subdomain of
+   the host to HTTPS; this service has no way to know that they all serve it.
+3. **A forwarded scheme is believed only from a trusted peer.** `X-Forwarded-Proto` is
+   client-supplied, so it is honoured only when the direct peer is in
+   `TENGINE_TRUSTED_PROXIES` (empty by default). Otherwise the request is treated as
+   plain HTTP and no HSTS is emitted.
+4. **Readiness asks the journal, not the filesystem's permission bits.** `os.access`
+   cannot see a closed descriptor, and it says nothing about the handle this process
+   actually holds. `EventJournal.readiness()` checks that the handle is open, that
+   `fstat` succeeds on it, and that the path can still be opened for append — without
+   appending anything, so `last_seq` and the file contents are unchanged. A probe that
+   wrote a record would corrupt the sequence it is measuring.
+5. **The policy names one WebSocket origin.** `connect-src 'self' ws: wss:` allowed a
+   connection to any WebSocket endpoint anywhere. It now carries
+   `ws://<host>` (or `wss://`) derived from the request's Host, which is validated first;
+   an unusable Host falls back to `'self'` alone.
+
+Also tightened: rate-limit classification is by **method**, not by an allow-list of
+known paths, so deposit requests, withdrawals, protection changes and administrator
+financial actions cannot fall into the read budget. A test derives the classification
+check from the application's OpenAPI document.
+
 ## Consequences
 
 * Limits are per process. A horizontally scaled deployment would enforce N times the

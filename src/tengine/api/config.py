@@ -13,6 +13,7 @@ miss before deployment, while never being *insecure*.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import secrets
 from dataclasses import dataclass, field
@@ -39,6 +40,11 @@ def _env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError as error:
         raise ValueError(f"TENGINE_{name} must be an integer, got {raw!r}") from error
+
+
+def _trusted_proxies() -> tuple[str, ...]:
+    raw = os.environ.get("TENGINE_TRUSTED_PROXIES", "")
+    return tuple(part.strip() for part in raw.split(",") if part.strip())
 
 
 def _secret() -> str:
@@ -192,6 +198,15 @@ class Settings:
     to exhaust memory before any handler decides whether it is wanted.
     """
 
+    trusted_proxies: tuple[str, ...] = field(default_factory=_trusted_proxies)
+    """Addresses (or CIDR ranges) whose ``X-Forwarded-Proto`` may be believed.
+
+    Empty by default, which means no proxy is trusted and only a TLS termination by
+    this process counts. The header is client-supplied: honouring it unconditionally
+    would let a plain-HTTP request claim to be HTTPS, which is how a deployment ends up
+    sending HSTS for a host that cannot serve it.
+    """
+
     hsts_enabled: bool = field(default_factory=lambda: _env("HSTS", "0") == "1")
     """Whether to send Strict-Transport-Security, and only over HTTPS.
 
@@ -248,6 +263,13 @@ class Settings:
             )
         if self.hsts_max_age_seconds < 0:
             raise ValueError("TENGINE_HSTS_MAX_AGE_SECONDS cannot be negative")
+        for entry in self.trusted_proxies:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError as error:
+                raise ValueError(
+                    f"TENGINE_TRUSTED_PROXIES entry {entry!r} is not an IP address or CIDR range"
+                ) from error
 
     @property
     def secret_is_ephemeral(self) -> bool:

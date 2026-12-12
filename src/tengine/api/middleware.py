@@ -23,6 +23,20 @@ Anonymous requests -- sign-in, registration, refresh -- can only be keyed by add
 because no account is known yet. That is the standard arrangement and its standard
 weakness: one host can spend the anonymous budget on behalf of everyone behind it.
 
+Bounded memory, and what happens at the limit
+---------------------------------------------
+The bucket table has a hard ceiling. When it is reached and no window has expired, a
+new identity is **refused** rather than admitted: dropping somebody else's bucket to
+make room would let an attacker rotate identities and erase their own usage, which is
+the one bypass this design must not have. Existing clients keep their buckets and their
+budget, so the cost of saturation falls on callers the table has never seen.
+
+That is a deliberate trade. Fail-closed means a flood of novel addresses can deny
+service to other novel addresses for up to one window; fail-open means the table grows
+without bound and the process dies, which denies service to everyone, permanently. The
+wait returned in that state is the time until the oldest bucket expires, which is when
+capacity actually returns.
+
 Process-local by design
 -----------------------
 The counters live in this process. The deployment is one API process holding the engine
@@ -53,10 +67,18 @@ HSTS is opt-in and conditional. Sending it from a plain-HTTP development server 
 pin the browser to HTTPS for a host that does not speak it, which is how a local setup
 becomes unreachable. It is emitted only when the deployment says it terminates TLS
 (``TENGINE_HSTS=1``) *and* the request itself arrived over HTTPS.
+
+"Arrived over HTTPS" needs care behind a proxy, because ``X-Forwarded-Proto`` is a
+header anyone can send. It is honoured only when the **direct peer** is in
+``TENGINE_TRUSTED_PROXIES``; otherwise the claim is ignored and the request is treated
+as plain HTTP. Empty by default, which means no proxy is trusted and only a genuine TLS
+termination by this process counts. ``includeSubDomains`` is deliberately absent: it
+commits every subdomain to HTTPS, and this service cannot know whether they do.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -72,6 +94,7 @@ __all__ = [
     "RateLimitMiddleware",
     "RateLimiter",
     "SecurityHeadersMiddleware",
+    "request_group",
 ]
 
 _WINDOW_SECONDS: Final = 60.0
@@ -85,28 +108,31 @@ dead during exactly the incident it exists to report.
 """
 
 
+_MUTATING_METHODS: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+"""Methods that change something. Everything else is a read.
+
+Classifying by method rather than by an allow-list of known routes is the difference
+between a rule and a habit. A new endpoint -- a deposit request, a withdrawal, an
+administrator adjustment -- inherits the tighter budget the day it is registered,
+without anybody remembering to add it here. The general budget then means exactly one
+thing: a read.
+"""
+
+
 def request_group(method: str, path: str) -> str:
     """Which budget a request draws on.
 
-    Grouping by *intent* rather than by route keeps the policy readable and stops a new
-    endpoint from quietly landing in the most generous bucket. Anything not recognised
-    falls back to ``general``, which is the permissive default -- that is deliberate:
-    an unknown path is far more likely to be a read than an abuse vector, and the
-    sensitive groups are the ones worth enumerating.
+    ``auth`` and ``admin`` are matched by prefix and win over the method, because those
+    paths have their own budgets. Everything else that mutates is ``trade``, which is
+    the group covering orders, cancels, amendments, closes, position protection, quote
+    injection, deposit and withdrawal requests, and administrator financial decisions.
+    A read -- and only a read -- falls back to ``general``.
     """
     if path.startswith("/auth"):
         return "auth"
     if path.startswith("/admin"):
         return "admin"
-    if method == "POST" and path == "/orders":
-        return "trade"
-    if method in {"PATCH", "PUT", "DELETE"} and path.startswith("/orders"):
-        return "trade"
-    if method == "POST" and path.startswith("/positions"):
-        return "trade"
-    if method == "POST" and path.startswith("/market"):
-        # Hand-injected quotes move the market for every account, so they belong with
-        # the trading actions rather than with reads.
+    if method.upper() in _MUTATING_METHODS:
         return "trade"
     return "general"
 
@@ -131,10 +157,17 @@ class RateLimiter:
         clock: Callable[[], float] = time.monotonic,
         max_keys: int = 20_000,
     ) -> None:
+        if max_keys < 1:
+            raise ValueError("max_keys must be at least 1")
         self.limits = dict(limits)
         self._buckets: dict[tuple[str, str], _Bucket] = {}
         self._clock = clock
         self._max_keys = max_keys
+
+    @property
+    def size(self) -> int:
+        """How many buckets are stored. Never above ``max_keys``."""
+        return len(self._buckets)
 
     def take(self, group: str, identity: str, *, window: float = _WINDOW_SECONDS) -> int | None:
         """Record one request. Returns the Retry-After seconds, or None if allowed.
@@ -151,30 +184,42 @@ class RateLimiter:
         key = (group, identity)
         bucket = self._buckets.get(key)
 
-        if bucket is None or now - bucket.window_start >= window:
-            if len(self._buckets) >= self._max_keys:
-                self._evict_expired(now, window)
-            self._buckets[key] = _Bucket(window_start=now, count=1)
+        if bucket is not None and now - bucket.window_start < window:
+            if bucket.count >= limit:
+                remaining = window - (now - bucket.window_start)
+                return max(1, int(remaining) + 1)
+            bucket.count += 1
             return None
 
-        if bucket.count >= limit:
-            remaining = window - (now - bucket.window_start)
-            return max(1, int(remaining) + 1)
+        # A new client, or one whose window has rolled over: either way it needs a slot.
+        if bucket is None and len(self._buckets) >= self._max_keys:
+            self._evict_expired(now, window)
+            if len(self._buckets) >= self._max_keys:
+                # Full of live windows. Refusing is the bounded answer; evicting a live
+                # bucket would hand an attacker a way to erase its own usage.
+                return self._saturation_wait(now, window)
 
-        bucket.count += 1
+        if bucket is None:
+            self._buckets[key] = _Bucket(window_start=now, count=1)
+        else:
+            bucket.window_start = now
+            bucket.count = 1
         return None
 
     def _evict_expired(self, now: float, window: float) -> None:
-        """Drop finished windows before refusing new clients.
-
-        Bounded memory matters more than perfect accounting here: an attacker who sends
-        one request from a million addresses should cost a bounded dict, not the process.
-        """
+        """Drop finished windows, which cost nothing to forget."""
         stale = [
             key for key, bucket in self._buckets.items() if now - bucket.window_start >= window
         ]
         for key in stale:
             del self._buckets[key]
+
+    def _saturation_wait(self, now: float, window: float) -> int:
+        """Seconds until capacity can return: when the oldest stored window expires."""
+        if not self._buckets:
+            return 1
+        oldest = min(bucket.window_start for bucket in self._buckets.values())
+        return max(1, int(window - (now - oldest)) + 1)
 
     def reset(self) -> None:
         """Forget every counter. Used by tests between scenarios."""
@@ -321,7 +366,7 @@ class BodySizeLimitMiddleware:
         )
 
 
-_CSP: Final = (
+_CSP_BASE: Final = (
     "default-src 'self'; "
     "base-uri 'self'; "
     "object-src 'none'; "
@@ -331,15 +376,47 @@ _CSP: Final = (
     "font-src 'self' data:; "
     "style-src 'self' 'unsafe-inline'; "
     "script-src 'self'; "
-    "connect-src 'self' ws: wss:"
 )
-"""Content security policy for the served dashboard.
+"""Content security policy for the served dashboard, minus ``connect-src``.
 
 ``style-src 'unsafe-inline'`` is required by React's ``style`` attributes and by the
-chart library, not by a stylesheet that could be moved to a file. ``connect-src``
-allows ``ws:``/``wss:`` because the dashboard's live stream is a WebSocket on this same
-origin. Nothing here permits a third-party origin, which is the property worth keeping.
+chart library, not by a stylesheet that could be moved to a file. ``script-src`` stays
+at ``'self'`` because the built bundle has no inline script.
 """
+
+_HOST_CHARS: Final = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]"
+)
+
+
+def _websocket_origin(scope: Scope, *, secure: bool) -> str | None:
+    """The dashboard's own WebSocket origin, or None when the Host is unusable.
+
+    ``'self'`` is not a reliable way to name a WebSocket endpoint: browsers have
+    historically refused to match ``ws://`` against it, which is why every CSP that
+    carries a live stream spells the origin out. Spelling out the *request's* origin --
+    rather than ``ws:``/``wss:`` as a scheme -- keeps the policy to one destination.
+
+    The Host header is client-supplied, so it is validated before it reaches a policy:
+    an invalid value falls back to ``'self'`` alone, which is safe and only costs the
+    live stream on that response. A deployment behind a proxy must preserve the public
+    Host header; if it rewrites the Host to an internal name, the WebSocket origin here
+    will not match what the browser used, and that proxy needs configuring, not this
+    code loosening.
+    """
+    host: str | None = None
+    for name, value in scope.get("headers", ()):
+        if name == b"host":
+            host = value.decode("latin-1").strip()
+    if not host or len(host) > 253 or not set(host) <= _HOST_CHARS:
+        return None
+    return f"{'wss' if secure else 'ws'}://{host}"
+
+
+def _content_security_policy(scope: Scope, *, secure: bool) -> str:
+    origin = _websocket_origin(scope, secure=secure)
+    connect = f"'self' {origin}" if origin else "'self'"
+    return f"{_CSP_BASE}connect-src {connect}"
 
 
 class SecurityHeadersMiddleware:
@@ -353,33 +430,66 @@ class SecurityHeadersMiddleware:
     def __init__(self, app: ASGIApp, *, settings: Settings) -> None:
         self.app = app
         self._settings = settings
+        self._trusted = tuple(
+            ipaddress.ip_network(entry, strict=False) for entry in settings.trusted_proxies
+        )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        secure = _is_https(scope)
+        secure = _is_https(scope, self._trusted)
 
         async def hardened_send(message: Message) -> None:
             if message["type"] == "http.response.start":
-                _append_headers(message, self._settings, secure=secure)
+                _append_headers(
+                    message,
+                    self._settings,
+                    secure=secure,
+                    policy=_content_security_policy(scope, secure=secure),
+                )
             await send(message)
 
         await self.app(scope, receive, hardened_send)
 
 
-def _is_https(scope: Scope) -> bool:
+def _is_https(
+    scope: Scope, trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
+) -> bool:
+    """Whether this request really arrived over TLS.
+
+    Two sources, in order of trustworthiness: the transport scheme, which the server
+    itself set, and ``X-Forwarded-Proto``, which any client can send. The header is
+    believed only when the direct peer is a configured proxy -- otherwise a plain-HTTP
+    request could claim to be HTTPS and make this service emit HSTS for a host that
+    cannot serve it.
+    """
     if scope.get("scheme") == "https":
         return True
+    if not trusted_proxies or not _peer_is_trusted(scope, trusted_proxies):
+        return False
     for name, value in scope.get("headers", ()):
         if name == b"x-forwarded-proto":
-            scheme = value.decode("latin-1").split(",")[0].strip().lower()
-            return bool(scheme == "https")
+            claimed = value.decode("latin-1").split(",")[0].strip().lower()
+            return bool(claimed == "https")
     return False
 
 
-def _append_headers(message: Message, settings: Settings, *, secure: bool) -> None:
+def _peer_is_trusted(
+    scope: Scope, trusted_proxies: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
+) -> bool:
+    client = scope.get("client")
+    if not client:
+        return False
+    try:
+        address = ipaddress.ip_address(client[0])
+    except ValueError:
+        return False
+    return any(address in network for network in trusted_proxies)
+
+
+def _append_headers(message: Message, settings: Settings, *, secure: bool, policy: str) -> None:
     headers: list[tuple[bytes, bytes]] = list(message.get("headers", []))
 
     def add(name: str, value: str) -> None:
@@ -391,14 +501,13 @@ def _append_headers(message: Message, settings: Settings, *, secure: bool) -> No
     add("X-Content-Type-Options", "nosniff")
     add("Referrer-Policy", "same-origin")
     add("X-Frame-Options", "DENY")
-    add("Content-Security-Policy", _CSP)
+    add("Content-Security-Policy", policy)
     add("Cross-Origin-Opener-Policy", "same-origin")
     add("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
 
     if settings.hsts_enabled and secure:
-        add(
-            "Strict-Transport-Security",
-            f"max-age={settings.hsts_max_age_seconds}; includeSubDomains",
-        )
+        # No includeSubDomains. It binds every subdomain of this host to HTTPS, and this
+        # service has no way to know whether they all serve it.
+        add("Strict-Transport-Security", f"max-age={settings.hsts_max_age_seconds}")
 
     message["headers"] = headers

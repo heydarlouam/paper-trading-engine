@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI
@@ -345,21 +344,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ready = False
             checks["journal"] = {"ok": False, "error": "not opened"}
         else:
-            path = config.journal_path
-            writable = os.access(path if path.exists() else path.parent, os.W_OK)
+            # Asked of the journal itself, not of the path: a permission bit says
+            # nothing about whether this process's open handle can still write, and a
+            # closed descriptor is exactly the state a probe must catch.
             try:
+                problem = journal.readiness()
                 last_seq = journal.last_seq
             except Exception as error:
+                problem = type(error).__name__
+                last_seq = None
+            if problem is not None:
                 ready = False
-                checks["journal"] = {"ok": False, "error": type(error).__name__}
-            else:
-                if not writable:
-                    ready = False
-                checks["journal"] = {
-                    "ok": bool(writable),
-                    "last_seq": last_seq,
-                    "writable": bool(writable),
-                }
+            checks["journal"] = {
+                "ok": problem is None,
+                "last_seq": last_seq,
+                **({"error": problem} if problem is not None else {}),
+            }
 
         runner = getattr(app.state, "runner", None)
         writer_alive = bool(runner is not None and runner.running)

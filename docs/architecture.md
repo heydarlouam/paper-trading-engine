@@ -238,7 +238,8 @@ endpoint inherits the rules instead of having to restate them. See
 | Rate limiting | Fixed window per `(group, identity)`; `429` with `Retry-After` and `limit_group` | `TENGINE_RATE_LIMIT`, `TENGINE_RATE_LIMIT_*_PER_MINUTE` |
 | Body ceiling | Declared `Content-Length` and streamed bytes both counted; `413` | `TENGINE_MAX_REQUEST_BYTES` |
 | Security headers | `nosniff`, `Referrer-Policy`, `X-Frame-Options`, CSP, COOP, Permissions-Policy | fixed |
-| HSTS | Only when enabled **and** the request arrived over HTTPS | `TENGINE_HSTS`, `TENGINE_HSTS_MAX_AGE_SECONDS` |
+| HSTS | Only when enabled **and** the request arrived over HTTPS; no `includeSubDomains` | `TENGINE_HSTS`, `TENGINE_HSTS_MAX_AGE_SECONDS` |
+| Proxy trust | `X-Forwarded-Proto` is believed only when the direct peer is listed | `TENGINE_TRUSTED_PROXIES` |
 
 Identity is the account when the request carries a valid access token, and the client
 address otherwise. Anonymous budgets — sign-in, registration, refresh — are therefore
@@ -246,10 +247,35 @@ keyed by address, which is the usual arrangement and its usual limitation: every
 behind one NAT shares that budget. The counters live in this process; that is a complete
 answer while there is exactly one process, which the advisory lock guarantees (ADR-0014).
 
+Classification follows the **method**, not a list of known routes: ``auth`` and ``admin``
+win by prefix, every other mutating request is ``trade``, and only a read is ``general``.
+A deposit request, a withdrawal, an administrator adjustment or a position protection
+change therefore lands in the tight budget the day it is registered. A test asserts this
+over the application's own OpenAPI document, so a new mutating route that fell into the
+read budget would fail the build rather than quietly share it.
+
+The bucket table is **hard-bounded** (`max_keys`, 20,000). When it is full of live
+windows and a new identity arrives, that identity is refused with a `Retry-After` —
+evicting a live bucket instead would let a caller erase its own usage by rotating
+addresses, which is the one bypass this design must not have. Existing clients keep
+their budget throughout.
+
+HTTPS detection has two sources, in order of trust: the transport scheme, which the
+server set, and `X-Forwarded-Proto`, which any client can send. The header is honoured
+only when the direct peer is in `TENGINE_TRUSTED_PROXIES`; the list is empty by default,
+so only a TLS termination by this process counts. HSTS is emitted without
+`includeSubDomains` because this service cannot know whether every subdomain serves
+HTTPS.
+
 The CSP is written for the bundle this API serves: same-origin module scripts, a
-Tailwind stylesheet, React inline `style` attributes, and a same-origin WebSocket.
-`script-src` stays at `'self'`; relaxing it is the change that would quietly turn a
-stored-XSS into code execution.
+Tailwind stylesheet, React inline `style` attributes, and a WebSocket on this same
+origin. `script-src` stays at `'self'`; relaxing it is the change that would quietly turn
+a stored-XSS into code execution. `connect-src` names the socket by **origin**
+(`'self' ws://<host>` or `wss://` when the page was served over TLS), not by scheme: a
+bare `ws:` would permit a connection to any WebSocket endpoint on the internet. Browsers
+have historically refused to match `ws://` against `'self'`, which is why the origin is
+spelled out; the Host header is validated before it reaches a policy, and a proxy that
+rewrites Host to an internal name has to be configured to preserve the public one.
 
 ### Two questions, two endpoints
 
