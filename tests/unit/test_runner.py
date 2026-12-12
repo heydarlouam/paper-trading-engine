@@ -238,6 +238,68 @@ class TestProcessing:
         assert runner.engine.order(take_profit_id) is None
         assert str(runner.books.position_by_id(position_id).quantity) == "5"
 
+    async def test_protection_group_ids_are_scoped_to_their_position(
+        self, runner: EngineRunner
+    ) -> None:
+        """A group id reused by a second position must not retire the first one's legs."""
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(
+            submit(1, "first-position", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
+        await runner.submit(
+            submit(2, "second-position", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
+        await runner.submit(quote(3, "99", "100"))
+
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+        shared_group_id = "reused-group-id"
+
+        for position_order_id, stop_id, take_profit_id, stop_price, take_profit_price in (
+            ("first-position", "first-sl", "first-tp", "90", "110"),
+            ("second-position", "second-sl", "second-tp", "80", "120"),
+        ):
+            position_id = PositionId(position_order_id)
+            await runner.submit(
+                OrderSubmitted(
+                    ts_ns=4,
+                    account_id=ALICE,
+                    order_id=OrderId(stop_id),
+                    instrument_id=InstrumentId("AAPL"),
+                    side=Side.SELL,
+                    order_type=OrderType.STOP,
+                    quantity=Quantity.parse("10"),
+                    time_in_force=TimeInForce.GTC,
+                    stop_price=Price.parse(stop_price),
+                    position_id=position_id,
+                    protection_group_id=shared_group_id,
+                )
+            )
+            await runner.submit(
+                OrderSubmitted(
+                    ts_ns=4,
+                    account_id=ALICE,
+                    order_id=OrderId(take_profit_id),
+                    instrument_id=InstrumentId("AAPL"),
+                    side=Side.SELL,
+                    order_type=OrderType.LIMIT,
+                    quantity=Quantity.parse("10"),
+                    time_in_force=TimeInForce.GTC,
+                    limit_price=Price.parse(take_profit_price),
+                    position_id=position_id,
+                    protection_group_id=shared_group_id,
+                )
+            )
+
+        # Only the first position's stop is reached: 90 at the Bid.
+        await runner.submit(quote(5, "89", "90"))
+
+        assert runner.engine.order(OrderId("first-sl")) is None
+        assert runner.engine.order(OrderId("first-tp")) is None
+        assert runner.engine.order(OrderId("second-sl")) is not None
+        assert runner.engine.order(OrderId("second-tp")) is not None
+
     async def test_manual_market_close_retires_active_protection_pair(
         self, runner: EngineRunner
     ) -> None:

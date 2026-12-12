@@ -179,6 +179,38 @@ accounting honest: the far touch (bid for a long, ask for a short), the fee mode
 closed volume, and the ledger's realized PnL, cost basis and released margin all come
 from that one fill through the normal path.
 
+## Protective orders and pending orders
+
+A protective order is bound to one exact `position_id` and must reduce it. Triggers are
+evaluated on the price that side would actually pay: a long's SL/TP watch the **Bid**, a
+short's watch the **Ask**. The same rule drives the four pending types — Buy Limit when
+Ask is at or below the limit, Sell Limit when Bid is at or above it, Buy Stop when Ask
+is at or above the stop, Sell Stop when Bid is at or below it. A trade print never
+triggers a stop, because it carries no executable price.
+
+After a gap the order does not fill at its stop price. `OrderTriggered` records the
+market price that crossed the stop, and the fill uses the executable quote with the usual
+adverse slippage, so trigger and fill prices are separate facts in the journal.
+
+SL and TP of one position share a `protection_group_id`, and that identity is scoped to
+the position: the pair is `(position_id, protection_group_id)`. When one leg triggers or
+fills, its sibling is cancelled in the same step; when the position shrinks, the
+remaining leg is amended down to the open quantity; when it goes flat, remaining
+protection is cancelled. A group id reused by a different position is left alone. A
+manual market close retires the pair before the close is admitted.
+
+Pending orders are re-screened against current buying power immediately before a quote
+can trigger or fill them; a failure journals `OrderTriggerRejectRequested`, the engine
+retires the order, and the derived reservation disappears with it. Reservations are
+derived from working orders, so cancel, reject, expiry and fill release them without a
+separate ledger entry. DAY orders expire at the first 00:00 UTC boundary after
+acceptance: a journalled `OrderExpirySweep` plus a runtime watch, and the single writer
+sweeps before any later command, so an expired order cannot fill and replay reproduces
+the same transitions.
+
+`docs/SL_TP_PENDING_LIFECYCLE.md` is the full contract; `docs/order-idempotency.md`
+covers the request side.
+
 ## Admin access
 
 Admin routes read across accounts by design. Two rules keep that contained:
