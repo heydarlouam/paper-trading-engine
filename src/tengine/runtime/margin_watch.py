@@ -1,4 +1,4 @@
-"""Negative-equity stop-out monitor for the CFD demo account."""
+"""Maintenance-threshold stop-out monitor for the CFD demo account."""
 
 from __future__ import annotations
 
@@ -20,7 +20,9 @@ from tengine.core.events import (
 from tengine.core.fixed import Quantity
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.risk_gate import RiskGate
-from tengine.runtime.runner import EngineRunner, RunnerStopped
+from tengine.risk.monitor import assess
+from tengine.risk.policy import MarginState
+from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
 
 __all__ = ["MarginWatch"]
 
@@ -28,7 +30,7 @@ logger = logging.getLogger("tengine.stop_out")
 
 
 class MarginWatch:
-    """Close every position only when account equity falls below zero."""
+    """Close every position when equity reaches the configured maintenance cushion."""
 
     __slots__ = (
         "_clock",
@@ -83,7 +85,7 @@ class MarginWatch:
                 logger.exception("CFD stop-out sweep failed; continuing")
 
     async def sweep(self) -> list[Event]:
-        """Value each account at its last known quote and stop out below zero equity."""
+        """Value accounts at fresh executable marks and enforce the configured stop-out floor."""
         self.sweeps += 1
         now = self._clock.now_ns()
         emitted: list[Event] = []
@@ -95,7 +97,8 @@ class MarginWatch:
                 # Defer the account until every open leg has a fresh close-side mark.
                 continue
             self.equity.record(account_id, now, snapshot.equity)
-            if snapshot.equity.is_negative:
+            assessment = assess(snapshot, self._gate.policy)
+            if assessment.state is MarginState.LIQUIDATING:
                 emitted.extend(await self._liquidate(account_id, now))
 
         return emitted
@@ -151,9 +154,58 @@ class MarginWatch:
                 quantity=abs(Quantity(exposure.quantity.raw)),
                 price=quote.bid if is_long else quote.ask,
             )
-            outcomes = await self._runner.submit(close)
-            produced.extend(outcomes)
-            if any(isinstance(event, OrderFilled) for event in outcomes):
-                self.liquidations += 1
+            def still_matches() -> str | None:
+                # The snapshot above was read outside the writer. A quote or another
+                # close may be queued before this command, so re-check both identities
+                # inside the single-writer boundary before making the forced fill durable.
+                latest_quote = self._gate.engine.last_quote(exposure.instrument_id)
+                if latest_quote is None or latest_quote.ts_ns != quote.ts_ns:
+                    return "executable quote changed before forced close"
+                current = self._gate.snapshot(
+                    account_id, self._clock.now_ns(), include_stale_marks=True
+                )
+                current_exposure = next(
+                    (item for item in current.positions if item.position_id == exposure.position_id),
+                    None,
+                )
+                if current_exposure is None:
+                    return "position is already closed"
+                if current_exposure.instrument_id != exposure.instrument_id:
+                    return "position instrument changed before forced close"
+                if current_exposure.quantity != exposure.quantity:
+                    return "position quantity changed before forced close"
+                if self._gate.snapshot(account_id, self._clock.now_ns()).has_stale_marks:
+                    return "position quote became stale before forced close"
+                return None
 
+            try:
+                outcomes = await self._runner.submit_checked(close, still_matches)
+            except SubmissionRefused as exc:
+                logger.info(
+                    "deferred stop-out close for %s position %s: %s",
+                    account_id,
+                    exposure.position_id,
+                    exc.reason,
+                )
+                continue
+
+            produced.extend(outcomes)
+            current_position = self._gate.books.position_by_id(exposure.position_id)
+            is_flat = current_position is None or current_position.is_flat
+            if any(isinstance(event, OrderFilled) for event in outcomes) and is_flat:
+                self.liquidations += 1
+            elif not is_flat:
+                logger.error(
+                    "incomplete stop-out for %s position %s; it remains open and will be retried",
+                    account_id,
+                    exposure.position_id,
+                )
+
+        remaining = self._gate.snapshot(account_id, self._clock.now_ns(), include_stale_marks=True)
+        if remaining.positions:
+            logger.error(
+                "stop-out remains incomplete for %s: %d position(s) still open; next sweep will retry",
+                account_id,
+                len(remaining.positions),
+            )
         return produced
