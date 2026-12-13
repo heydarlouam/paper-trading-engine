@@ -22,6 +22,7 @@ from tengine.core.events import (
     OrderFilled,
     OrderId,
     OrderRejected,
+    OrderRiskRejected,
     OrderSubmitted,
     OrderTriggered,
     OrderTriggerRejectRequested,
@@ -333,6 +334,24 @@ class TestProcessing:
                 protection_group_id=group_id,
             )
         )
+
+        rejected_close = await runner.submit(
+            OrderSubmitted(
+                ts_ns=4,
+                account_id=ALICE,
+                order_id=OrderId("oversized-manual-close"),
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.MARKET,
+                quantity=Quantity.parse("11"),
+                time_in_force=TimeInForce.DAY,
+                position_id=position_id,
+            )
+        )
+        assert any(isinstance(event, OrderRiskRejected) for event in rejected_close)
+        assert runner.engine.order(stop_id) is not None
+        assert runner.engine.order(take_profit_id) is not None
+        assert runner.engine.order(OrderId("oversized-manual-close")) is None
 
         close_id = OrderId("manual-close-request")
         produced = await runner.submit(
