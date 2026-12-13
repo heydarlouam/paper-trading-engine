@@ -140,7 +140,8 @@ The current demo implementation is intentionally permissive:
 - Forced closes are position-bound and validated inside the single writer against the
   exact live account, instrument, side and quantity. A stale snapshot cannot over-close
   or reverse a position; a close rejected because the quote or position changed is retried
-  by the next stop-out sweep.
+  by the next stop-out sweep. Forced closes apply the configured adverse slippage at
+  full-participation impact when depth is unknown, while still closing the full risk leg.
 - If any open position lacks a fresh executable quote, the margin monitor defers the
   account's forced close. It never liquidates at a stale or fabricated price.
 - The risk API and account valuation stream expose `stale_marks`; the web client warns
