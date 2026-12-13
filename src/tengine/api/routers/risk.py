@@ -95,12 +95,8 @@ async def account_risk(
     snapshot = gate.snapshot(account, now)
     assessment = gate.assess(account, now)
 
-    used_margin = (
-        initial_requirement(snapshot.gross_exposure, gate.policy)
-        if snapshot.is_margin_account
-        else Money.zero()
-    )
-    free_margin = snapshot.equity - used_margin - snapshot.pending_margin
+    used_margin = initial_requirement(snapshot.gross_exposure, gate.policy)
+    free_margin = snapshot.equity - used_margin
     margin_level_bps = (
         None
         if used_margin.is_zero
