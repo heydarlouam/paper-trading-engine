@@ -259,7 +259,7 @@ reserved. Ask the author before commercial use or redistribution.
 | [0009](docs/decisions/ADR-0009-api-and-the-single-writer.md) | An HTTP/WebSocket surface over a single-writer engine; tenant scoping that fails closed |
 | [0010](docs/decisions/ADR-0010-risk-and-margin.md) | Risk as pure functions of a snapshot; the margin machine; the one float exemption |
 | [0011](docs/decisions/ADR-0011-live-market-data.md) | One pump for live and replay; exact decoding at the wire; DuckDB for history |
-| [0012](docs/decisions/ADR-0012-options.md) | Floats are correct in `options/`, with exactly one sanctioned crossing back to money |
+| [0012](docs/decisions/ADR-0012-options.md) | Legacy options-pricing design; options are not part of the CFD customer API |
 | [0013](docs/decisions/ADR-0013-matching-engine.md) | Legacy peer matcher; not enabled in the CFD runtime |
 | [0014](docs/decisions/ADR-0014-postgresql-production-storage.md) | PostgreSQL for production, SQLite for development; RLS and one writer |
 | [0015](docs/decisions/ADR-0015-hedge-mode-exchange-account.md) | Superseded where it conflicts with the CFD demo-broker model |
