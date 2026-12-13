@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import pytest
 import pytest_asyncio
 
 from tengine.core.bus import InProcessBus
@@ -12,6 +13,7 @@ from tengine.core.clock import ManualClock
 from tengine.core.events import (
     AccountId,
     Event,
+    ForcedPositionCloseRequested,
     FundsDeposited,
     HedgeModeActivated,
     InstrumentId,
@@ -34,7 +36,7 @@ from tengine.marketdata.staleness import StalenessTracker
 from tengine.risk.policy import MarginState
 from tengine.runtime.margin_watch import MarginWatch
 from tengine.runtime.risk_gate import RiskGate
-from tengine.runtime.runner import EngineRunner
+from tengine.runtime.runner import EngineRunner, SubmissionRefused
 
 ACCOUNT = AccountId("acct-margin")
 AAPL = InstrumentId("AAPL")
@@ -124,6 +126,31 @@ async def scenario(tmp_path: Path) -> AsyncIterator[Scenario]:
 async def open_the_position(scenario: Scenario) -> None:
     await scenario.order(Side.BUY, 200)
     await scenario.quote("100")
+    assert scenario.position == Quantity.from_int(200)
+
+
+async def test_forced_close_cannot_overclose_or_reverse_a_position(scenario: Scenario) -> None:
+    await open_the_position(scenario)
+    hedge = scenario.gate.books.hedge_positions(ACCOUNT)[0]
+    quote = scenario.runner.engine.last_quote(AAPL)
+    assert quote is not None
+    before_seq = scenario.runner.journal.last_seq
+
+    with pytest.raises(SubmissionRefused, match="exactly offset"):
+        await scenario.runner.submit(
+            ForcedPositionCloseRequested(
+                ts_ns=scenario._next_ts(),
+                account_id=ACCOUNT,
+                order_id=OrderId("oversized-forced-close"),
+                instrument_id=AAPL,
+                position_id=hedge.position_id,
+                side=Side.SELL,
+                quantity=Quantity.from_int(201),
+                price=quote.bid,
+            )
+        )
+
+    assert scenario.runner.journal.last_seq == before_seq
     assert scenario.position == Quantity.from_int(200)
 
 
