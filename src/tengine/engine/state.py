@@ -55,9 +55,9 @@ Deliberate simplifications, each pessimistic
   the market may have left long ago. Crossing against the internal book at submission
   is not the same thing and is not restricted: those orders are still there, and their
   size has not been handed to anyone else.
-* **IOC and FOK get exactly one attempt** -- the next market event after submission --
-  and are cancelled immediately after it. In a discrete-event simulator "immediately"
-  can only mean "at the next observation of the market".
+* **IOC and FOK get exactly one executable quote attempt** -- the next two-sided
+  quote after submission, or after a stop is triggered. Informational trade prints do not
+  consume that attempt, and an untriggered stop cannot expire before it becomes executable.
 * **Fees default to USD 40 per standard lot per side**, via ``PerLotFees``. The
   fee is computed on each actual fill, so partial executions pay only for executed
   volume. A zero-fee or alternate model must be selected explicitly by a caller.
@@ -611,7 +611,10 @@ class EngineState:
         produced = self._apply_match(
             self.fill_model.on_market_event(event, book), book, event.ts_ns
         )
-        produced.extend(self._retire_one_shot(book, event.ts_ns))
+        # IOC/FOK consume their single attempt only on an executable two-sided quote.
+        # Trade prints are informational and cannot fill, trigger, or expire an order.
+        if isinstance(event, MarketQuote):
+            produced.extend(self._retire_one_shot(book, event.ts_ns))
         return produced
 
     def _apply_match(self, result: MatchResult, book: OrderBook, ts_ns: int) -> list[Event]:
@@ -737,15 +740,15 @@ class EngineState:
         )
 
     def _retire_one_shot(self, book: OrderBook, ts_ns: int) -> list[Event]:
-        """Cancel IOC/FOK orders that have now had their single attempt.
+        """Cancel eligible IOC/FOK remainders after one executable quote attempt.
 
-        Any such order still on the book was exposed to the market event just
-        processed, because submission never fills. So one pass with no bookkeeping is
-        enough: nothing survives to a second market event.
+        Untriggered stops have not yet become executable orders, so they retain their
+        one-shot lifetime until a quote actually triggers them. The caller invokes this
+        only for MarketQuote events; informational trade prints never consume an attempt.
         """
         produced: list[Event] = []
         for order in book.working():
-            if order.time_in_force not in _ONE_SHOT_TIF:
+            if order.time_in_force not in _ONE_SHOT_TIF or order.needs_trigger:
                 continue
             reason = (
                 "FOK: could not be filled in full"
