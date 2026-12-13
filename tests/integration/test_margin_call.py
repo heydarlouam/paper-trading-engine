@@ -213,6 +213,45 @@ class TestTheAcceptanceScenario:
 
         assert scenario.gate.books.realized_pnl(ACCOUNT).is_negative
 
+    async def test_repeated_sweeps_do_not_submit_duplicate_liquidations(
+        self, scenario: Scenario
+    ) -> None:
+        await open_the_position(scenario)
+        await scenario.quote("55")
+        await scenario.beat()
+
+        working = scenario.gate.engine.working_orders()
+        assert len(working) == 1
+        assert working[0].order_id.startswith("liq-")
+        assert scenario.watch.liquidations == 1
+
+        repeated = await scenario.beat()
+
+        assert not any(isinstance(event, OrderRiskRejected) for event in repeated)
+        assert len(scenario.gate.engine.working_orders()) == 1
+        assert scenario.watch.liquidations == 1
+
+    async def test_partial_liquidation_reserves_only_the_remaining_position(
+        self, scenario: Scenario
+    ) -> None:
+        await open_the_position(scenario)
+        await scenario.quote("55")
+        await scenario.beat()
+
+        # The forced market order is 200 shares. Give the next quote only 50 shares
+        # of bid liquidity so it remains working with 150 shares left.
+        filled = await scenario.quote("55", size=50)
+        assert any(isinstance(event, OrderFilled) for event in filled)
+        assert scenario.position == Quantity.from_int(150)
+
+        repeated = await scenario.beat()
+
+        assert not any(isinstance(event, OrderRiskRejected) for event in repeated)
+        working = scenario.gate.engine.working_orders()
+        assert len(working) == 1
+        assert working[0].leaves_quantity == Quantity.from_int(150)
+        assert scenario.watch.liquidations == 1
+
 
 class TestTransitions:
     async def test_a_transition_is_published_once(self, scenario: Scenario) -> None:

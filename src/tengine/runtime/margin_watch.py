@@ -34,11 +34,13 @@ from tengine.core.clock import Clock, LiveClock
 from tengine.core.events import (
     AccountId,
     Event,
+    OrderAccepted,
     OrderId,
     OrderSubmitted,
     OrderType,
     TimeInForce,
 )
+from tengine.core.fixed import Quantity
 from tengine.risk.policy import MarginState
 from tengine.risk.pretrade import liquidation_orders
 from tengine.runtime.equity import EquityRecorder
@@ -155,7 +157,21 @@ class MarginWatch:
         assessment = self._gate.assess(account_id, now_ns)
 
         produced: list[Event] = []
+        exposures = {item.position_id: item for item in snapshot.positions}
         for position_id, instrument_id, side, quantity in liquidation_orders(snapshot, assessment):
+            exposure = exposures[position_id]
+            # Working reduce-only orders already reserve part of this exact hedge leg.
+            # Subtract them before submitting a forced close: otherwise each heartbeat
+            # retries the full position size, generating rejected duplicate orders (or,
+            # if reservation checks ever drift, risking an over-close).
+            reserved, _ = self._gate._position_reservations(
+                position_id, ignore_protection_groups=True
+            )
+            unreserved = abs(Quantity(exposure.quantity.raw)) - reserved
+            if not unreserved.is_positive:
+                continue
+            close_quantity = min(quantity, unreserved)
+
             order = OrderSubmitted(
                 ts_ns=now_ns,
                 account_id=account_id,
@@ -163,14 +179,16 @@ class MarginWatch:
                 instrument_id=instrument_id,
                 side=side,
                 order_type=OrderType.MARKET,
-                quantity=quantity,
+                quantity=close_quantity,
                 time_in_force=TimeInForce.DAY,
                 position_id=position_id,
             )
             logger.warning(
-                "liquidating %s: %s %s %s", account_id, side.value, quantity, instrument_id
+                "liquidating %s: %s %s %s", account_id, side.value, close_quantity, instrument_id
             )
-            self.liquidations += 1
-            produced.extend(await self._runner.submit(order))
+            submitted = await self._runner.submit(order)
+            produced.extend(submitted)
+            if any(isinstance(event, OrderAccepted) for event in submitted):
+                self.liquidations += 1
 
         return produced
