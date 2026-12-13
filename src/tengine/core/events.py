@@ -269,10 +269,12 @@ class MarketQuote(Event):
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MarketTrade(Event):
-    """A trade print whose size is expressed in standard lots.
+    """An informational external trade print, expressed in standard lots.
 
     Provider underlying-unit quantities are normalized before this event reaches the
-    engine. Limit fills require the market to trade through the print price.
+    engine. Prints may be retained for display and analytics, but never provide
+    executable liquidity and never trigger or fill an order; quote-side execution uses
+    MarketQuote.
     """
 
     EVENT_TYPE: ClassVar[str] = "market.trade"
@@ -521,18 +523,11 @@ class OrderTriggered(Event):
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TradeExecuted(Event):
-    """Two users' orders crossed inside the book. This is the public print.
+    """Legacy event for an internal customer-to-customer cross.
 
-    It carries no ``account_id`` and no order ids, because a tape does not have them:
-    at a real venue the print is public and says what traded, while who traded is
-    private to the two parties. That split is load-bearing here rather than cosmetic --
-    ``api/ws.py`` decides what to broadcast by exactly this rule, so a trade record
-    holding either party's identity would leak one account's activity to every
-    listening socket the moment it was published.
-
-    The money moves through the two ``OrderFilled`` events emitted immediately after
-    this one, one per side, which is what the books consume. Nothing accounting-related
-    reads this event; it exists for the chart, the tape, and the audit trail.
+    The accepted CFD runtime uses NoCrossing and does not emit this event. It remains
+    defined for legacy compatibility and historical engine tests; it is not a customer
+    product feature and must not be presented as external market liquidity.
     """
 
     EVENT_TYPE: ClassVar[str] = "market.trade_executed"
