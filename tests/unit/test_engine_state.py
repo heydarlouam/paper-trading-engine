@@ -516,7 +516,15 @@ class TestTimeInForce:
         self, engine: EngineState
     ) -> None:
         engine.apply(
-            submit(1, "stop-ioc", OrderType.STOP, side=Side.BUY, stop="105", quantity=10, tif=TimeInForce.IOC)
+            submit(
+                1,
+                "stop-ioc",
+                OrderType.STOP,
+                side=Side.BUY,
+                stop="105",
+                quantity=10,
+                tif=TimeInForce.IOC,
+            )
         )
 
         assert engine.apply(quote(2, "103", "104", ask_size=10)) == []
@@ -529,9 +537,7 @@ class TestTimeInForce:
         assert "IOC" in only(produced, OrderCanceled).reason
         assert engine.order(OrderId("stop-ioc")) is None
 
-    def test_stop_limit_ioc_is_not_cancelled_before_trigger(
-        self, engine: EngineState
-    ) -> None:
+    def test_stop_limit_ioc_is_not_cancelled_before_trigger(self, engine: EngineState) -> None:
         engine.apply(
             submit(
                 1,
