@@ -170,7 +170,7 @@ async def test_positive_equity_below_50_percent_maintenance_is_stopped_out(
 ) -> None:
     scenario.gate.staleness = StalenessTracker(threshold_ns=120 * SECOND_NS)
     await open_the_position(scenario)
-    await scenario.quote("50.01")
+    await scenario.quote("50.10")
 
     assessment = scenario.gate.assess(ACCOUNT, scenario.clock.now_ns())
     assert assessment.equity.is_positive
