@@ -11,7 +11,7 @@ import { AccountPanel } from "./components/AccountPanel";
 import { AdminEntry } from "./components/AdminEntry";
 import { UserCenter } from "./components/UserCenter";
 
-/** Depth and feed health have no event that announces every change, so they are polled. */
+/** Feed health has no event that announces every change, so it is polled. */
 const BOOK_POLL_MS = 1_500;
 const HEALTH_POLL_MS = 5_000;
 
