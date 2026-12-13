@@ -137,19 +137,25 @@ class MarketDataPump:
             logger.exception("market data pump stopped unexpectedly")
 
     async def _publish(self, event: MarketEvent) -> None:
-        self.staleness.observe(event)
         if self.store is not None:
             self.store.record([event])
 
         if self.reject_stale:
             age_ns = self._clock.now_ns() - event.ts_ns
             if abs(age_ns) > self.staleness.threshold_ns:
+                # A genuinely old quote is useful evidence that this symbol has gone
+                # stale, but a future-dated quote is invalid and must never make the
+                # health tracker report a fresh market that the engine rejected.
+                if age_ns > 0:
+                    self.staleness.observe(event)
                 logger.warning(
                     "dropping stale or future market event for %s (age %d ns)",
                     event.instrument_id,
                     age_ns,
                 )
                 return
+
+        self.staleness.observe(event)
 
         try:
             await self.runner.submit(event)
