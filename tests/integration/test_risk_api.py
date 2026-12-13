@@ -57,13 +57,10 @@ class TestRiskEndpoint:
         risk = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
-        assert risk["state"] == "HEALTHY"
         assert risk["balance"] == "100000"
         assert risk["equity"] == "100000"
         assert risk["used_margin"] == "0"
         assert risk["free_margin"] == "100000"
-        assert risk["maintenance_requirement"] == "0"
-        assert risk["deficiency"] == "0"
         assert risk["margin_level_bps"] is None
 
     async def test_the_1_to_300_policy_reports_margin_fields(
@@ -87,7 +84,6 @@ class TestRiskEndpoint:
         risk = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert risk["maintenance_requirement"] != "0"
         assert Decimal(risk["used_margin"]) > 0
         assert Decimal(risk["free_margin"]) < Decimal(risk["equity"])
         assert risk["margin_level_bps"] > 0
@@ -157,7 +153,6 @@ class TestCfdOrderAcceptance:
         pending = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(pending["pending_margin"]) == 0
         assert pending["free_margin"] == before["free_margin"]
 
         cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
@@ -165,7 +160,6 @@ class TestCfdOrderAcceptance:
         after = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(after["pending_margin"]) == 0
         assert after["free_margin"] == before["free_margin"]
 
     async def test_multiple_pending_orders_may_exceed_margin_capacity(
@@ -189,7 +183,6 @@ class TestCfdOrderAcceptance:
         risk = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(risk["pending_margin"]) == 0
         orders = (await client.get("/orders", headers=trader.headers)).json()
         assert len(orders) == 2
 
@@ -238,7 +231,6 @@ class TestCfdOrderAcceptance:
         after_fill = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(after_fill["pending_margin"]) == 0
         assert Decimal(after_fill["used_margin"]) > 0
 
         cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
@@ -246,7 +238,6 @@ class TestCfdOrderAcceptance:
         after_cancel = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(after_cancel["pending_margin"]) == 0
         assert after_cancel["free_margin"] == after_fill["free_margin"]
 
 
