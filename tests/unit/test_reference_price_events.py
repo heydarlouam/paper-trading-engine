@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from tengine.core import events, fixed
+import tengine.core.events as events
+import tengine.core.fixed as fixed
 
 
 BTC = events.InstrumentId("BTCUSD")
