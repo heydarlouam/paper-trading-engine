@@ -1,81 +1,83 @@
-# User panel gap audit
+# Web UI audit — Phase 6
 
-Audit target: `feature/hedge-mode-exchange-core` after user-center, event-sourced order amendment, and Hedge Mode runtime integration.
+Status: implementation complete; CI and local acceptance are tracked separately.
 
-This audit distinguishes backend capability from actual trader-facing UI. A route being present does not mean the user can use it from the web panel.
+This document records the current trader and administrator web surfaces. Backend calculations and authorization remain authoritative; the browser submits commands and renders server-owned projections.
 
-## Findings
+## Trader terminal
 
-| Capability | Backend | Trader web panel | Finding |
-|---|---|---|---|
-| Deposit request | Implemented: `POST/GET /accounts/{account_id}/deposits` in the user financial router | Added | User Center submits virtual-funds requests and displays request status/history. |
-| Withdrawal request | Implemented: `POST/GET /accounts/{account_id}/withdrawals` in the user financial router | Added | User Center submits virtual-funds requests and displays request status/history. |
-| Admin deposit/withdrawal decisions | Implemented under `/admin/*` | Admin UI exists | Keep decisions admin-only; never call these routes from the trader panel. |
-| Basic identity | `GET /auth/me` returns id, email, role, active status and creation timestamp | Added | Profile shows only fields stored by the user model. |
-| Profile details | User model currently stores email, password hash, role, active flag, and creation timestamp; it does not store a person's name, phone, address, or date of birth | Missing | Do not fabricate personal details. If those fields are desired, define optional fields, validation, migration, and update endpoint separately. |
-| Account details | `GET /accounts` returns id, name, base currency, and mode | Added | Profile shows account metadata; account-specific activity can be selected. |
-| Balances and ledger | `GET /accounts/{id}/balances`, `/ledger` | Ledger view added; trading summary remains in terminal | Financial activity shows exact server-returned ledger amounts. |
-| Risk and metrics | `/accounts/{id}/risk`, `/metrics` | Added in User Center | Risk state, buying power, maintenance, stale marks and performance statistics are displayed separately from the ledger. |
-| Orders | Place, list, get, cancel and event-sourced amend APIs exist | List, edit and cancel are present | Amendments preserve identity/fills, enforce stale-snapshot checks and re-run risk. |
-| Order edit | `PATCH /orders/{id}` plus `OrderAmendRequested` / `OrderAmended` / `OrderAmendRejected` | Added for all four order types | Only working orders; terminal immutable; filled quantity cannot be reduced; instrument lot and risk checks apply. Dedicated retry-idempotency and broader race tests remain release checks. |
-| Position close | `POST /positions/{position_id}/close` with a single-position symbol compatibility fallback | Added | UI passes the stable position ID; ambiguous symbol closes are refused. Pending close volume is reserved per position. |
-| Fills/history | `GET /orders/fills` exists | Fills tab exists | Keep append-only; do not edit/delete fills. |
+| Capability | UI | Contract |
+|---|---|---|
+| Instrument selection | Header | Selects one of the instruments returned by the API. |
+| Account selection | Header (when multiple accounts exist) | Switching accounts refreshes balances, positions, orders, fills, risk and metrics for that account only. Stale responses from a previously selected account are discarded. |
+| Market / limit / stop / stop-limit | Order ticket | Sends exact decimal strings, selected time-in-force and an idempotency key. |
+| Market data | Chart, depth ladder and tape | Outside market data and internal book executions remain distinct. |
+| Account summary | Account panel | Displays server balances, equity, buying power, maintenance, margin state and performance estimates. |
+| Positions | Positions blotter | Displays independent Hedge Mode position IDs, signed quantity, mark, PnL and active SL/TP. |
+| Full / partial close | Positions blotter | Sends the stable position ID; backend validates volume, reserves pending close volume and applies execution price and fees. |
+| Stop loss / take profit | Positions blotter | Sets or clears protection for one exact position; backend validates direction and levels. |
+| Working orders | Orders blotter | Shows fill/remaining quantities; amend and cancel actions are available only while the order is non-terminal. |
+| Fills | Fills blotter | Append-only execution history; no edit/delete actions. |
 
-## Important documentation correction
+## User Center
 
-The older `docs/user-api-coverage.md` statement that the API has no trader-facing deposit/withdrawal request endpoints is stale. The user financial router is mounted in `api/app.py` and exposes both request and list endpoints. The missing piece is the trader web UI and typed client integration, not the backend request endpoints.
+Available at /?user=1 after trader sign-in.
 
-## Required trader-panel sections
+- Profile: email, user ID, role, active state and registration date.
+- Account selector and account metadata.
+- Demo deposit and withdrawal requests, including request status and administrator decision reason.
+- Append-only financial ledger activity.
+- Risk state, equity, maintenance, pending margin, buying power, margin ratio and stale-mark state.
+- Performance figures with low-sample caveats.
+- Financial request and ledger data refresh after funding events on the shared event stream.
 
-1. **Overview** — account name, account ID, base currency, demo/margin mode, available balance/equity and risk summary.
-2. **Profile** — email, user ID, role, account-active status and account creation date. Only show personal fields that are actually stored.
-3. **Demo deposit** — submit amount and reason; show pending/approved/rejected state and administrator decision reason.
-4. **Demo withdrawal** — submit amount and reason; show pending/processing/approved/rejected state and decision reason. Explain that this is a simulated request and not a payment or transfer.
-5. **Financial activity** — append-only ledger history, deposits, withdrawals and admin adjustments visible to the account owner.
-6. **Trading** — open positions, working orders, order history and fills. Add edit/amend only for orders whose lifecycle permits it.
-7. **Risk and performance** — margin/risk state, buying power, maintenance requirement, PnL and performance metrics.
-8. **Instrument/options discovery** — available instruments and option-chain tools should be exposed only where the product intends ordinary traders to use them.
+The user model does not currently store name, phone, postal address or date of birth. Those fields are intentionally not shown or fabricated. All funding is virtual/demo-only; no payment provider or real-money transfer is involved.
 
-## Order amendment safety contract
+## Administrator console
 
-- Only working orders in amendable states may be edited; terminal orders are immutable.
-- An amendment must be submitted to the single-writer engine as a first-class command/event, not by mutating the SQL projection.
-- Preserve order ID and original creation timestamp; update the order's revision/update timestamp and append an auditable amendment event.
-- A partially filled order may only amend its remaining quantity; requested total quantity must never be below already-filled quantity.
-- Validate the new total/remaining quantity against instrument lot constraints and re-run pre-trade risk checks for any increase in exposure.
-- Re-run matching/trigger logic safely when price fields change; preserve MARKET/LIMIT/STOP/STOP_LIMIT semantics and reject fields irrelevant to the selected type.
-- Make retries idempotent and reject races with fills, cancels, or another amendment.
+Available at /?admin=1.
 
-**Phase 1 status:** order placement now accepts an optional `Idempotency-Key`; see `docs/order-idempotency.md`. With an Idempotency-Key, a retry never reaches the engine twice. Races with fills, cancels and amendments are a separate question and are not claimed here.
-- UI shows the current total, filled size and exact remaining size; the append-only amendment event preserves the prior terms, and the UI must never imply that prior fills were changed.
+- Separate administrator login and registration flow.
+- Registration requires the server-side TENGINE_ADMIN_REGISTRATION_KEY; the key is not stored in the browser.
+- The console verifies the signed-in user's administrator role before loading admin data.
+- Overview: users, accounts, pending/processing funding requests and service health.
+- User activation/suspension with a required reason.
+- Demo deposit/withdrawal decisions. PROCESSING requests can resume approval; rejection is available only for PENDING.
+- Virtual balance credit/debit through the backend financial ledger, with amount and reason.
+- Queues and overview refresh on financial events. Ordinary order events do not trigger financial-history reloads.
 
-## Hedge Mode dependency
+Administrator decision endpoints are never called from the trader-facing User Center.
 
-Hedge Mode is activated by a durable journal cutover. Bookkeeper accounting, independent SQL position projections, gross per-leg risk/liquidation, position-addressed close API, and trader position UI now use stable `position_id`. Legacy open positions are carried forward as one synthetic leg per account/instrument; legacy working orders are cancelled at cutover because they lack explicit reduce-only targets. Backend integration, migration, tenancy, margin-call, and property tests pass in CI; web typecheck and build pass. Local startup still requires applying migrations before launching against an existing database. Keep the PR unmerged until the user completes local smoke testing.
+## Realtime and account isolation
 
-## Release gate
+- Order lifecycle events invalidate the trading portfolio and book.
+- Funding events (funds.deposited, funds.withdrawn, funds.admin_adjusted) additionally increment the financial revision consumed by User Center and Admin.
+- Portfolio requests include the currently selected account ID for positions, orders and fills, as they already do for balances, risk and metrics.
+- A response started for a previously selected account cannot overwrite the current account's portfolio after a fast account switch.
+- The backend tenant scope remains the security boundary; frontend filtering is not authorization.
 
-CI gate passed for backend lint/format/type-check, PostgreSQL RLS integration tests, the complete backend test suite, web typecheck, and web build. Remaining release checks are local smoke tests of migration/cutover, multi-leg Hedge Mode trading, order amendments, and the complete trader/admin funding workflow. Amendment commands are serialized and stale snapshots are rejected; duplicate retries are not promised to be idempotent. No trader-facing page may invoke administrator decision routes. All funding remains virtual/demo-only.
+## Explicitly out of scope
 
+- Real-money deposits, withdrawals, payment gateways or wallet integrations.
+- Editing personal identity fields that the user model does not store.
+- Creating additional trading accounts from the web UI.
+- Ordinary trader access to administrator decision or balance-adjustment routes.
+- Option-chain discovery in the ordinary trader panel until product scope explicitly includes it.
 
-## Phase 1: risk presentation and placement (current)
+## Local acceptance checklist
 
-- **Day-trading regime:** the default is `intraday_margin` (FINRA Notice 26-10). The engine
-  approximates the rule and does not implement the intraday deficit test. Details in
-  `docs/data-caveats.md`. The regime does not change order acceptance.
-- **Margin ratio:** `margin_ratio_bps` is `null` when undefined (no exposure), in the risk
-  API, the valuation and status events, and the UI, which shows `—`. Zero now means a
-  defined ratio of zero.
-- **Performance:** Sharpe, Sortino and annualised return show `—` when the sample is below
-  30 periods, on both the dashboard and the User Center, through one helper
-  (`gatedByThisSample`). Observed figures (total return, drawdown) are not gated. The
-  numbers come from the same backend metrics endpoint in both places.
-- **Idempotency:** see `docs/order-idempotency.md`.
-- **Demo labelling:** both pages show "Demo Intraday Buying Power" with the FINRA disclaimer,
-  and the regime label says "demo intraday · not FINRA 4210".
-- **Buying power card:** shows overnight buying power on a margin account, which is the figure
-  the pre-trade gate checks against. It previously showed cash with a title that said the gate
-  used it, which was wrong.
-- **Not done in phase 1:** Add to Position UI, partial close UI, SL/TP and OCO, and the
-  intraday deficit test. Those belong to later phases. The backend SL/TP pair has since
-  shipped (`PUT /orders/positions/{id}/protection`); the UI for it has not.
+After pulling the final master commit and starting the synthetic-feed backend and Vite frontend:
+
+1. Register/sign in as a trader; confirm the terminal, instrument selector, account summary and WebSocket status load.
+2. Place one MARKET order and one LIMIT order; confirm fills/working orders and account values update.
+3. Place STOP and STOP_LIMIT orders; edit a working order and cancel another.
+4. Open opposing Hedge Mode positions in the same symbol; verify they remain separate rows/position IDs.
+5. Set SL and TP on one position; verify the other position is unchanged. Clear one protection leg.
+6. Partially close one position; verify only the requested quantity closes. Then close the remainder.
+7. Open the User Center; submit a demo deposit and withdrawal and confirm both appear as pending.
+8. Sign in separately as admin; approve a deposit, resume a PROCESSING request if available, reject a pending request, and apply a small demo balance adjustment.
+9. Return to the trader User Center without manually refreshing; confirm funding status, ledger and balance update.
+10. Switch accounts if more than one exists; confirm positions, orders, fills and account values belong only to the selected account.
+11. Confirm an ordinary trader cannot open or invoke administrator operations.
+
+A clean CI run is necessary but does not replace this local acceptance pass, especially for browser interactions, WebSocket refresh and the existing local database's migration state.
