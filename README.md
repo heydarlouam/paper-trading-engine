@@ -33,8 +33,8 @@ custody funds, or route orders to an external broker.
 
 The binding product decision and migration sequence are in
 [ADR-0018: CFD Demo Broker Product Model](docs/decisions/ADR-0018-cfd-demo-broker-model.md).
-Existing exchange-oriented components described later in this README are legacy prototype
-capabilities under audit; their presence does not make them supported product behavior.
+Older ADRs and legacy implementation code remain as design history or compatibility
+scaffolding; they do not define supported CFD customer behavior.
 
 ## Status
 
@@ -264,6 +264,7 @@ reserved. Ask the author before commercial use or redistribution.
 | [0014](docs/decisions/ADR-0014-postgresql-production-storage.md) | PostgreSQL for production, SQLite for development; RLS and one writer |
 | [0015](docs/decisions/ADR-0015-hedge-mode-exchange-account.md) | Superseded where it conflicts with the CFD demo-broker model |
 | [0016](docs/decisions/ADR-0016-canonical-market-data-invariants.md) | Canonical market-data invariants |
+| [0016](docs/decisions/ADR-0016-request-hardening-and-readiness.md) | HTTP request hardening, liveness and readiness |
 | [0017](docs/decisions/ADR-0017-durable-journal-recovery.md) | Durable journal recovery |
 | [0018](docs/decisions/ADR-0018-cfd-demo-broker-model.md) | Accepted product model: external-quote CFD demo broker; supersedes conflicting exchange assumptions |
 
