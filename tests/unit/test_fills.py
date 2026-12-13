@@ -165,7 +165,9 @@ class TestLimitOrders:
         result = aggressive.on_market_event(quote(1, "99.00", "101.00"), book)
         assert filled(result) == [("o1", "101", "10")]
 
-    def test_unfilled_fok_does_not_block_an_eligible_protection_sibling(self) -> None:
+    def test_unfilled_fok_does_not_block_an_eligible_protection_sibling(
+        self, model: QuoteDrivenFillModel
+    ) -> None:
         from dataclasses import replace
 
         from tengine.core.events import PositionId
