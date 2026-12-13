@@ -54,11 +54,14 @@ def test_leverage_is_300_to_1_for_every_legacy_regime(regime: DayTradingRegime) 
 
 
 @pytest.mark.parametrize("regime", REGIMES)
-def test_positive_equity_does_not_trigger_legacy_margin_calls(regime: DayTradingRegime) -> None:
-    # Equity is $10, even though it sits below the old maintenance threshold.
+def test_maintenance_margin_states_are_independent_of_day_trade_regime(
+    regime: DayTradingRegime,
+) -> None:
+    # Equity is $10 against a $17.017 maintenance requirement. The margin state is
+    # identical across day-trading regimes: this is a margin call, not a PDT decision.
     assessment = assess(snap("-10000", "10010"), policy_for(regime))
     assert assessment.equity == Money.parse("10")
-    assert assessment.state is MarginState.HEALTHY
+    assert assessment.state is MarginState.MARGIN_CALL
 
 
 @pytest.mark.parametrize("regime", REGIMES)
