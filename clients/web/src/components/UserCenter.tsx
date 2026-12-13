@@ -105,7 +105,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
       <nav className="flex flex-wrap gap-1 border-b border-hairline px-3 py-2">
         {(["profile","deposit","withdrawal","activity","risk"] as Tab[]).map((item) =>
           <Button key={item} variant={tab === item ? "primary" : "ghost"} onClick={() => setTab(item)}>
-            {{profile:"Profile",deposit:"Demo deposit",withdrawal:"Demo withdrawal",activity:"Financial activity",risk:"Risk & performance"}[item]}
+            {{profile:"Profile",deposit:"Demo deposit",withdrawal:"Demo withdrawal",activity:"Financial activity",risk:"Account & performance"}[item]}
           </Button>
         )}
       </nav>
@@ -157,7 +157,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
           </Panel>
         </div>}
         {tab === "risk" && <div className="grid gap-3 md:grid-cols-2">
-          <Panel title="Live account risk" bodyClassName="space-y-3 p-4">
+          <Panel title="Account margin" bodyClassName="space-y-3 p-4">
             {risk ? <>
               <Info label="Balance" value={money(risk.balance)} />
               <Info label="Equity" value={money(risk.equity)} />
