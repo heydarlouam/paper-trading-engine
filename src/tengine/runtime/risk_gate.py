@@ -135,9 +135,10 @@ class RiskGate:
     ) -> Price | None:
         """Conservative price used consistently by screening and pending reserves.
 
-        Prefer the executable side of a live quote. If there is no quote yet, a last
-        trade is still a defensible reference price; without either, an unpriced market
-        order remains unreserved until market data arrives.
+        Prefer the executable side of a fresh quote. In the live CFD runtime a stale or
+        missing quote is not replaced with a last trade, because a print is not an
+        executable price. Legacy isolated tests without a staleness tracker retain the
+        last-trade fallback.
         """
         quote = self.engine.last_quote(order.instrument_id)
         market_price: Price | None = None

@@ -1,9 +1,8 @@
 """Knowing when the data stopped being true.
 
 A feed does not usually fail loudly. It goes quiet -- the socket stays open, no error is
-raised, and the last quote sits there looking exactly like a current one. Every valuation
-downstream keeps using it, positions keep being marked, and margin keeps being assessed
-against a price from twenty minutes ago.
+raised, and the last executable quote sits there looking exactly like a current one.
+Valuation and margin checks must not keep treating it as live after the freshness window.
 
 That is the failure this module exists to make visible. It tracks when each instrument
 was last heard from and classifies the answer, so the API can say "this price is 40

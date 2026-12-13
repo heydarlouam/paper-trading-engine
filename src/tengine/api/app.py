@@ -310,7 +310,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.order_expiry_watch = expiry_watch
             app.state.equity = equity
             app.state.staleness = staleness
-            app.state.staleness = staleness
             app.state.market_store = market_store
             app.state.feed = selection
             app.state.writer_lock = writer_lock
