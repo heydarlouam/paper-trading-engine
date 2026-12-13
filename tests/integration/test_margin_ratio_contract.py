@@ -28,6 +28,6 @@ async def test_an_account_with_exposure_reports_a_number(
 ) -> None:
     await alice.place()
     await alice.quote(bid_size="1.00", ask_size="1.00")
-    ratio = (await _risk(client, alice))["margin_ratio_bps"]
+    ratio = (await _risk(client, alice))["margin_level_bps"]
     assert isinstance(ratio, int)
     assert ratio > 0
