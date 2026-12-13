@@ -126,11 +126,14 @@ class TestMarkPrice:
             now_ns=80,
         )
         assert index is not None
-        assert mark_price_from_index(
-            index,
-            policy=MarkPricePolicy(max_index_age_ns=10),
-            now_ns=100,
-        ) is None
+        assert (
+            mark_price_from_index(
+                index,
+                policy=MarkPricePolicy(max_index_age_ns=10),
+                now_ns=100,
+            )
+            is None
+        )
 
     def test_future_index_timestamp_is_not_used(self) -> None:
         index = index_price_from_sources(
@@ -140,11 +143,14 @@ class TestMarkPrice:
             now_ns=101,
         )
         assert index is not None
-        assert mark_price_from_index(
-            index,
-            policy=MarkPricePolicy(max_index_age_ns=10),
-            now_ns=100,
-        ) is None
+        assert (
+            mark_price_from_index(
+                index,
+                policy=MarkPricePolicy(max_index_age_ns=10),
+                now_ns=100,
+            )
+            is None
+        )
 
     def test_mark_policy_rejects_non_positive_result_configuration(self) -> None:
         with pytest.raises(ValueError, match="keep the resulting price positive"):
