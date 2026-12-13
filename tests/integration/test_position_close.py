@@ -108,14 +108,14 @@ class TestFullClose:
         credits = sum(Decimal(entry["credit"]) for entry in entries)
         assert debits == credits
 
-    async def test_the_maintenance_requirement_is_released(
+    async def test_used_margin_is_released(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
         await open_long(alice, client)
         held = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
-        assert Decimal(held["maintenance_requirement"]) > 0
+        assert Decimal(held["used_margin"]) > 0
 
         await close(alice, client)
         await alice.quote(bid_size="1.00", ask_size="1.00")
@@ -123,8 +123,9 @@ class TestFullClose:
         flat = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
-        assert flat["maintenance_requirement"] == "0"
-        assert flat["state"] == "HEALTHY"
+        assert flat["used_margin"] == "0"
+        assert flat["margin_level_bps"] is None
+        assert flat["free_margin"] == flat["equity"]
 
     async def test_another_user_cannot_close_your_position(
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader
