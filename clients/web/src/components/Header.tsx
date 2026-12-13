@@ -77,6 +77,7 @@ export function Header() {
 
   const stream = STREAM_TONE[status] ?? STREAM_TONE.idle!;
   const stale = health?.market_data.stale_symbols.length ?? 0;
+  const symbolStale = health?.market_data.stale_symbols.includes(symbol) ?? false;
 
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-hairline bg-surface px-4 py-2">
@@ -120,7 +121,17 @@ export function Header() {
           </div>
         )}
 
-        <div className="flex items-center gap-3 rounded border border-hairline bg-plane px-2.5 py-1">
+        <div
+          title={
+            symbolStale
+              ? "Last known quote only. This symbol is stale and the quote is not executable."
+              : "External executable Bid and Ask quote."
+          }
+          className="flex items-center gap-3 rounded border border-hairline bg-plane px-2.5 py-1"
+        >
+          {symbolStale && (
+            <span className="text-[9px] font-semibold tracking-wide text-amber-400">STALE</span>
+          )}
           <div className="flex items-baseline gap-1.5">
             <span className="text-[10px] tracking-[0.08em] text-ink-3 uppercase">Bid</span>
             <span className="tnum text-[12px] font-medium text-rose-400">
