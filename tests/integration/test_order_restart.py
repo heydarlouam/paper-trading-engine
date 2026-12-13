@@ -10,11 +10,15 @@ from __future__ import annotations
 import httpx
 import pytest
 from httpx import ASGITransport
+from sqlalchemy import delete
 
 from tengine.api.app import create_app
 from tengine.api.config import Settings
 from tengine.api.routers.orders import OrderRepository
 from tengine.core.events import OrderId
+from tengine.persistence import models
+from tengine.persistence.session import session_scope
+from tengine.tenancy.scoping import mark_unscoped
 from tests.integration.conftest import LOT, Trader
 
 KEY = "restart-key-0001"
@@ -127,6 +131,53 @@ class TestAfterRestart:
             monkeypatch.undo()
             orders = (await client2.get("/orders", headers=trader.headers)).json()
             assert len(orders) == 1, "the duplicate must not have been journalled"
+        finally:
+            await _close(life2, client2)
+
+
+    async def test_startup_rebuilds_a_projection_left_behind_by_a_crash(
+        self, settings: Settings
+    ) -> None:
+        """A committed fill must be visible after restart even if its SQL row was lost."""
+        app1, life1, client1 = await _session(settings)
+        trader = Trader(client1, "projection-recovery@example.com")
+        await trader.register()
+        placed = await client1.post(
+            "/orders",
+            headers={**trader.headers, "Idempotency-Key": "projection-recovery-0001"},
+            json={
+                "account_id": trader.account_id,
+                "symbol": trader.symbol,
+                "side": "BUY",
+                "order_type": "MARKET",
+                "quantity": LOT,
+            },
+        )
+        assert placed.status_code == 201
+        quoted = await trader.quote()
+        assert quoted.status_code == 202
+        before = (await client1.get("/orders/fills", headers=trader.headers)).json()
+        assert len(before) == 1
+
+        # Model the SQL projection transaction being lost after the durable journal write.
+        async with session_scope(app1.state.session_factory) as session:
+            mark_unscoped(session)
+            await session.execute(
+                delete(models.Fill).where(models.Fill.account_id == trader.account_id)
+            )
+        await _close(life1, client1)
+
+        app2, life2, client2 = await _session(settings)
+        try:
+            after = (await client2.get("/orders/fills", headers=trader.headers)).json()
+            assert len(after) == 1
+            assert after[0]["id"] == before[0]["id"]
+            balances = (
+                await client2.get(
+                    f"/accounts/{trader.account_id}/balances", headers=trader.headers
+                )
+            ).json()
+            assert balances
         finally:
             await _close(life2, client2)
 
