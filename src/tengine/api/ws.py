@@ -45,7 +45,6 @@ from tengine.core.events import (
     MarketQuote,
     MarketTrade,
     MarkPriceUpdated,
-    TradeExecuted,
     dumps_canonical,
     encode_event,
 )
@@ -71,7 +70,7 @@ def _is_public(event: Event) -> bool:
     """
     return isinstance(
         event,
-        MarketQuote | MarketTrade | IndexPriceUpdated | MarkPriceUpdated | TradeExecuted,
+        MarketQuote | MarketTrade | IndexPriceUpdated | MarkPriceUpdated,
     )
 
 
