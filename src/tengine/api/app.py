@@ -70,7 +70,7 @@ from tengine.runtime.feed import MarketDataPump
 from tengine.runtime.feeds import build_feed
 from tengine.runtime.margin_watch import MarginWatch
 from tengine.runtime.order_expiry import OrderExpiryWatch
-from tengine.runtime.recovery import recover
+from tengine.runtime.recovery import check_projections, rebuild_projections, recover
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
 from tengine.tenancy.scoping import TenantScopeMissing
@@ -190,6 +190,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 activation = HedgeModeActivated(ts_ns=LiveClock().now_ns(), mode_version=1)
             async with session_scope(factory) as session:
                 await ProjectionWriter(session).write(ProjectionBatch(source=activation), books)
+
+            # The journal may be ahead of SQL if the process stopped after committing
+            # an event but before its projection transaction. Verify every derived row
+            # against replay and rebuild before the API can serve stale balances/fills.
+            drift = await check_projections(
+                journal=journal,
+                session_factory=factory,
+                fee_model=PerLotFees(),
+                multipliers=multipliers,
+            )
+            if not drift.consistent:
+                logger.warning(
+                    "projection drift at journal seq %d (%d problems); rebuilding read model",
+                    drift.journal_last_seq,
+                    len(drift.problems),
+                )
+                rebuilt = await rebuild_projections(
+                    journal=journal,
+                    session_factory=factory,
+                    fee_model=PerLotFees(),
+                    multipliers=multipliers,
+                )
+                logger.info("rebuilt read model from %d journal records", rebuilt)
+
             logger.info(
                 "recovered %d events (seq %d), %d working orders across %d accounts",
                 report.events_replayed,
