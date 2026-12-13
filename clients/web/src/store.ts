@@ -235,6 +235,8 @@ export const useStore = create<State>((set, get) => {
       case "order.cancel_rejected":
       case "order.triggered":
       case "funds.deposited":
+      case "funds.withdrawn":
+      case "funds.admin_adjusted":
       case "option.settled":
         invalidatePortfolio();
         invalidateBook();
