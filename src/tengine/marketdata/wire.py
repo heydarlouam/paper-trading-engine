@@ -114,20 +114,24 @@ def decode_binance_book_ticker(payload: str | bytes, ts_ns: int) -> MarketQuote:
         message = inner
 
     symbol = _field(message, "s", "binance bookTicker")
-    quote = MarketQuote(
-        ts_ns=ts_ns,
-        instrument_id=InstrumentId(symbol.upper()),
-        bid=Price.parse(_field(message, "b", "binance bookTicker")),
-        ask=Price.parse(_field(message, "a", "binance bookTicker")),
-        bid_size=Quantity.parse(_field(message, "B", "binance bookTicker")),
-        ask_size=Quantity.parse(_field(message, "A", "binance bookTicker")),
-    )
-    if quote.bid >= quote.ask:
+    bid = Price.parse(_field(message, "b", "binance bookTicker"))
+    ask = Price.parse(_field(message, "a", "binance bookTicker"))
+    if bid >= ask:
         raise WireError(
-            f"binance bookTicker for {symbol}: bid {quote.bid} is not below ask {quote.ask}; "
+            f"binance bookTicker for {symbol}: bid {bid} is not below ask {ask}; "
             "a crossed book is not a quote the fill model can use"
         )
-    return quote
+    try:
+        return MarketQuote(
+            ts_ns=ts_ns,
+            instrument_id=InstrumentId(symbol.upper()),
+            bid=bid,
+            ask=ask,
+            bid_size=Quantity.parse(_field(message, "B", "binance bookTicker")),
+            ask_size=Quantity.parse(_field(message, "A", "binance bookTicker")),
+        )
+    except ValueError as exc:
+        raise WireError(f"binance bookTicker for {symbol}: invalid quote: {exc}") from exc
 
 
 def decode_binance_trade(payload: str | bytes) -> MarketTrade:
