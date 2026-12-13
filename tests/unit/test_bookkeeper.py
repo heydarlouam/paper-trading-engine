@@ -189,7 +189,6 @@ class TestWithTheEngine:
         assert assets == claims
 
 
-
 class TestCFDBalance:
     def test_opening_long_or_short_changes_cash_not_balance(self) -> None:
         long_books = funded("10000")
