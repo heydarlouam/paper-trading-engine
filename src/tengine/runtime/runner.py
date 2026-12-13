@@ -66,7 +66,6 @@ from tengine.ledger.entries import Transaction
 from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
 from tengine.persistence.session import session_scope
 from tengine.risk.margin import initial_requirement, maintenance_requirement
-from tengine.risk.monitor import assess
 from tengine.runtime.marks import marks_for
 from tengine.runtime.risk_gate import RiskGate
 
@@ -439,39 +438,28 @@ class EngineRunner:
         for outcome in produced:
             await self.bus.publish(outcome)
 
-        # 6. Day-trade accounting, which needs the fills the step produced.
-        if self.risk is not None:
-            for outcome in produced:
-                if isinstance(outcome, OrderFilled):
-                    self.risk.observe(outcome)
-
-        # A quote changes the mark-to-market value of every account holding that
-        # instrument. Publish a compact, private valuation after fills from this same
-        # quote have been applied. This is derived state, not a journalled business fact.
+        # Publish the live CFD account figures after the quote and its fills have
+        # been applied. Last known quotes remain the valuation basis while a market is
+        # closed; forced stop-out uses that same last executable side.
         if isinstance(event, MarketQuote) and self.risk is not None:
             for account_id in self.books.account_ids():
-                positions = self.books.portfolio.positions(account_id)
-                if not any(position.instrument_id == event.instrument_id for position in positions):
+                positions = self.books.hedge_positions(account_id)
+                if not any(
+                    position.instrument_id == event.instrument_id
+                    for position in positions
+                    if not position.position.is_flat
+                ):
                     continue
-                snapshot = self.risk.snapshot(account_id, event.ts_ns)
-                assessment = assess(snapshot, self.risk.policy)
-                marks = marks_for(self.engine, self.books, account_id)
-                if self.risk.staleness is not None:
-                    marks = {
-                        instrument_id: mark
-                        for instrument_id, mark in marks.items()
-                        if self.risk.staleness.freshness(instrument_id, event.ts_ns).is_usable
-                    }
-                used_margin = (
-                    initial_requirement(snapshot.gross_exposure, self.risk.policy)
-                    if snapshot.is_margin_account
-                    else Money.zero()
+                snapshot = self.risk.snapshot(
+                    account_id, event.ts_ns, include_stale_marks=True
                 )
+                marks = marks_for(self.engine, self.books, account_id)
+                used_margin = initial_requirement(snapshot.gross_exposure, self.risk.policy)
                 margin_level_bps = (
                     None
                     if used_margin.is_zero
                     else div_round(
-                        assessment.equity.raw * 10_000,
+                        snapshot.equity.raw * 10_000,
                         used_margin.raw,
                         Rounding.DOWN,
                     )
@@ -481,21 +469,13 @@ class EngineRunner:
                         ts_ns=event.ts_ns,
                         account_id=account_id,
                         balance=self.books.balance(account_id),
-                        cash=self.books.cash(account_id),
-                        equity=assessment.equity,
+                        equity=snapshot.equity,
                         used_margin=used_margin,
-                        free_margin=assessment.equity - used_margin - snapshot.pending_margin,
+                        free_margin=snapshot.equity - used_margin,
                         margin_level_bps=margin_level_bps,
                         unrealized_pnl=self.books.unrealized_pnl(account_id, marks),
                         realized_pnl=self.books.realized_pnl(account_id),
                         fees=self.books.fees_paid(account_id),
-                        maintenance_requirement=assessment.requirement.total,
-                        excess=assessment.excess,
-                        deficiency=assessment.deficiency,
-                        margin_ratio_bps=assessment.margin_ratio_bps,
-                        stale_marks=assessment.stale_marks,
-                        pending_margin=snapshot.pending_margin,
-                        pending_cash=snapshot.pending_cash,
                     )
                 )
 
