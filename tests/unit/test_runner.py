@@ -539,6 +539,7 @@ class TestFailureIsolation:
         await runner.submit(submit(2, "o1", OrderType.MARKET))
         assert runner.processed == 1, "the failed event was not counted as processed"
 
+
 class TestLifecycle:
     async def test_submitting_before_start_is_refused(self, tmp_path: Path) -> None:
         journal = EventJournal(tmp_path / "j.jsonl")
