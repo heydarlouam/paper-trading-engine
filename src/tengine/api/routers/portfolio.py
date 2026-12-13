@@ -150,9 +150,7 @@ async def positions(
     return out
 
 
-@router.get(
-    "/accounts/{account_id}/trade-results", response_model=list[TradeResultOut]
-)
+@router.get("/accounts/{account_id}/trade-results", response_model=list[TradeResultOut])
 async def trade_results(
     account_id: str,
     tenant: TenantContext = Depends(get_tenant),
