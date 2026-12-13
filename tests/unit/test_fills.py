@@ -70,9 +70,7 @@ class TestMarketOrders:
 
     def test_impact_for_later_orders_uses_only_remaining_quote_capacity(self) -> None:
         model = QuoteDrivenFillModel(
-            slippage=SpreadImpactSlippage(
-                base_bps=0, impact_bps=100, per_unit=Price.zero()
-            )
+            slippage=SpreadImpactSlippage(base_bps=0, impact_bps=100, per_unit=Price.zero())
         )
         book = booked(
             order("first", OrderType.MARKET, side=Side.BUY, quantity=50, arrival=1),
@@ -86,7 +84,6 @@ class TestMarketOrders:
             ("first", "100.5", "50"),
             ("second", "101", "50"),
         ]
-
 
     def test_buys_and_sells_draw_on_separate_pools(self, model: QuoteDrivenFillModel) -> None:
         """A buy consumes offered size; a sell consumes bid size. They do not compete."""
@@ -177,12 +174,27 @@ class TestLimitOrders:
         group_id = "oco-group"
         book = booked(
             replace(
-                order("large-fok", OrderType.LIMIT, side=Side.SELL, limit="90", quantity=100, tif=TimeInForce.FOK, arrival=1),
+                order(
+                    "large-fok",
+                    OrderType.LIMIT,
+                    side=Side.SELL,
+                    limit="90",
+                    quantity=100,
+                    tif=TimeInForce.FOK,
+                    arrival=1,
+                ),
                 position_id=position_id,
                 protection_group_id=group_id,
             ),
             replace(
-                order("small-tp", OrderType.LIMIT, side=Side.SELL, limit="95", quantity=10, arrival=2),
+                order(
+                    "small-tp",
+                    OrderType.LIMIT,
+                    side=Side.SELL,
+                    limit="95",
+                    quantity=10,
+                    arrival=2,
+                ),
                 position_id=position_id,
                 protection_group_id=group_id,
             ),
@@ -192,7 +204,6 @@ class TestLimitOrders:
             book,
         )
         assert filled(result) == [("small-tp", "100", "10")]
-
 
     def test_an_untriggered_stop_limit_does_not_fill_as_a_limit(
         self, model: QuoteDrivenFillModel
