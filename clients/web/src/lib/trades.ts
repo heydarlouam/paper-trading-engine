@@ -3,8 +3,8 @@ import type { Fill, Side } from "./types";
 const SCALE = 1_000_000_000n;
 
 function scaled(value: string): bigint {
-  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value);
-  if (!match) throw new Error(\`Invalid fixed-point quantity: \${value}\`);
+  const match = /^(-?)(\\d+)(?:\\.(\\d+))?$/.exec(value);
+  if (!match) throw new Error("Invalid fixed-point quantity: " + value);
   const fraction = (match[3] ?? "").padEnd(9, "0").slice(0, 9);
   const result = BigInt(match[2]) * SCALE + BigInt(fraction || "0");
   return match[1] === "-" ? -result : result;
@@ -15,7 +15,7 @@ function decimal(value: bigint): string {
   const absolute = negative ? -value : value;
   const whole = absolute / SCALE;
   const fraction = (absolute % SCALE).toString().padStart(9, "0").replace(/0+$/, "");
-  return \`\${negative ? "-" : ""}\${whole}\${fraction ? \`.\${fraction}\` : ""}\`;
+  return (negative ? "-" : "") + whole.toString() + (fraction ? "." + fraction : "");
 }
 
 export interface TradeCycle {
@@ -32,12 +32,12 @@ export interface TradeCycle {
 /**
  * A trade cycle is the lifecycle of one hedge position, not an individual order.
  * Fills are authoritative; position_id is the stable link shared by entry and exit
- * executions. Unknown legacy fills remain separate rather than being guessed together.
+ * executions. Unknown legacy fills are not guessed into a trade.
  */
 export function buildTradeCycles(fills: Fill[]): TradeCycle[] {
   const groups = new Map<string, Fill[]>();
   for (const fill of fills) {
-    const key = fill.position_id ? \`position:\${fill.position_id}\` : \`unlinked:\${fill.id}\`;
+    const key = fill.position_id ? "position:" + fill.position_id : "unlinked:" + fill.id;
     const group = groups.get(key);
     if (group) group.push(fill);
     else groups.set(key, [fill]);
