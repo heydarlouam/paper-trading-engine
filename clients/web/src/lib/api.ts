@@ -367,4 +367,9 @@ export const api = {
       headers: { "Idempotency-Key": crypto.randomUUID() },
       body: JSON.stringify({ account_id: accountId, ...(quantity ? { quantity } : {}) }),
     }),
+  setPositionProtection: (positionId: string, input: { stop_loss: string | null; take_profit: string | null }) =>
+    request<{ position_id: string; quantity: string; stop_loss_order_id: string | null; take_profit_order_id: string | null }>(
+      `/positions/${encodeURIComponent(positionId)}/protection`,
+      { method: "PUT", body: JSON.stringify(input) },
+    ),
 };

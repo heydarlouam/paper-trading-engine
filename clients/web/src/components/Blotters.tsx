@@ -63,17 +63,35 @@ function Td({
 
 function Positions() {
   const positions = useStore((state) => state.positions);
+  const orders = useStore((state) => state.orders);
   const accountId = useStore((state) => state.accountId);
   const refresh = useStore((state) => state.refreshPortfolio);
   const raise = useStore((state) => state.raise);
   const [closing, setClosing] = useState<string | null>(null);
+  const [savingProtection, setSavingProtection] = useState(false);
+  const [closeTarget, setCloseTarget] = useState<(typeof positions)[number] | null>(null);
+  const [closeQuantity, setCloseQuantity] = useState("");
+  const [protectionTarget, setProtectionTarget] = useState<(typeof positions)[number] | null>(null);
+  const [stopLoss, setStopLoss] = useState("");
+  const [takeProfit, setTakeProfit] = useState("");
 
-  async function close(positionId: string, symbol: string) {
+  function protectionFor(positionId: string) {
+    const active = orders.filter((order) => order.position_id === positionId && !TERMINAL.has(order.status));
+    return {
+      stop: active.find((order) => order.order_type === "STOP")?.stop_price ?? "",
+      take: active.find((order) => order.order_type === "LIMIT")?.limit_price ?? "",
+    };
+  }
+
+  async function close(positionId: string, symbol: string, quantity?: string) {
     if (!accountId || closing) return;
-    if (!window.confirm(`Close the entire ${symbol} position at market? The engine will apply the executable bid/ask and closing fee.`)) return;
+    const label = quantity ? `${quantity} lots of ${symbol}` : `the entire ${symbol} position`;
+    if (!window.confirm(`Close ${label} at market? The engine applies the executable bid/ask and closing fee.`)) return;
     setClosing(positionId);
     try {
-      await api.closePosition(positionId, accountId);
+      await api.closePosition(positionId, accountId, quantity);
+      setCloseTarget(null);
+      setCloseQuantity("");
       await refresh();
     } catch (error) {
       raise(error instanceof ApiError ? error.message : String(error));
@@ -82,54 +100,130 @@ function Positions() {
     }
   }
 
+  function beginProtection(position: (typeof positions)[number]) {
+    const current = protectionFor(position.position_id);
+    setProtectionTarget(position);
+    setStopLoss(current.stop);
+    setTakeProfit(current.take);
+  }
+
+  async function saveProtection(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!protectionTarget || savingProtection) return;
+    setSavingProtection(true);
+    try {
+      await api.setPositionProtection(protectionTarget.position_id, {
+        stop_loss: stopLoss.trim() || null,
+        take_profit: takeProfit.trim() || null,
+      });
+      setProtectionTarget(null);
+      await refresh();
+    } catch (error) {
+      raise(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setSavingProtection(false);
+    }
+  }
+
   if (positions.length === 0) return <Empty>No open positions.</Empty>;
 
   return (
-    <table className="w-full">
-      <thead className="sticky top-0 bg-surface">
-        <tr>
-          <Th>Symbol</Th>
-          <Th right>Quantity</Th>
-          <Th right>Avg cost</Th>
-          <Th right>Mark</Th>
-          <Th right>Unrealised</Th>
-          <Th right>Realised</Th>
-          <Th right>Action</Th>
-        </tr>
-      </thead>
-      <tbody>
-        {positions.map((position) => (
-          <tr key={position.position_id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
-            <Td className="font-medium">{position.symbol}</Td>
-            <Td right className={`tnum ${directionClass(position.quantity)}`}>
-              {Number(position.quantity) > 0 ? "+" : ""}
-              {fmtQuantity(position.quantity)}
-            </Td>
-            <Td right className="tnum text-ink-2">
-              {fmtPrice(position.average_cost)}
-            </Td>
-            <Td right className="tnum text-ink-2">
-              {position.mark ? fmtPrice(position.mark) : "—"}
-            </Td>
-            <Td right className={`tnum ${directionClass(position.unrealized_pnl)}`}>
-              {position.unrealized_pnl === null ? "—" : signedMoney(position.unrealized_pnl)}
-            </Td>
-            <Td right className={`tnum ${directionClass(position.realized_pnl)}`}>
-              {signedMoney(position.realized_pnl)}
-            </Td>
-            <Td right>
-              <Button
-                variant="ghost"
-                disabled={!accountId || closing !== null}
-                onClick={() => void close(position.position_id, position.symbol)}
-              >
-                {closing === position.position_id ? "Closing…" : "Close"}
-              </Button>
-            </Td>
+    <>
+      <table className="w-full">
+        <thead className="sticky top-0 bg-surface">
+          <tr>
+            <Th>Symbol</Th>
+            <Th right>Quantity</Th>
+            <Th right>Avg cost</Th>
+            <Th right>Mark</Th>
+            <Th right>Unrealised</Th>
+            <Th right>Realised</Th>
+            <Th>SL / TP</Th>
+            <Th right>Action</Th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {positions.map((position) => {
+            const protection = protectionFor(position.position_id);
+            return (
+              <tr key={position.position_id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
+                <Td className="font-medium">{position.symbol}</Td>
+                <Td right className={`tnum ${directionClass(position.quantity)}`}>
+                  {Number(position.quantity) > 0 ? "+" : ""}
+                  {fmtQuantity(position.quantity)}
+                </Td>
+                <Td right className="tnum text-ink-2">{fmtPrice(position.average_cost)}</Td>
+                <Td right className="tnum text-ink-2">{position.mark ? fmtPrice(position.mark) : "—"}</Td>
+                <Td right className={`tnum ${directionClass(position.unrealized_pnl)}`}>
+                  {position.unrealized_pnl === null ? "—" : signedMoney(position.unrealized_pnl)}
+                </Td>
+                <Td right className={`tnum ${directionClass(position.realized_pnl)}`}>{signedMoney(position.realized_pnl)}</Td>
+                <Td className="text-[10px] text-ink-3">
+                  <div>SL: {protection.stop ? fmtPrice(protection.stop) : "—"}</div>
+                  <div>TP: {protection.take ? fmtPrice(protection.take) : "—"}</div>
+                </Td>
+                <Td right>
+                  <div className="flex justify-end gap-1">
+                    <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => beginProtection(position)}>SL / TP</Button>
+                    <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => { setCloseTarget(position); setCloseQuantity(""); }}>Partial</Button>
+                    <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => void close(position.position_id, position.symbol)}>
+                      {closing === position.position_id ? "Closing…" : "Close"}
+                    </Button>
+                  </div>
+                </Td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      {closeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            className="w-full max-w-sm space-y-3 rounded-lg border border-hairline bg-surface p-4 shadow-xl"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const open = Math.abs(Number(closeTarget.quantity));
+              const requested = Number(closeQuantity);
+              if (!/^\\d+(\\.\\d+)?$/.test(closeQuantity.trim()) || !Number.isFinite(requested) || requested <= 0 || requested > open) {
+                raise(`Enter a positive close quantity no greater than ${fmtQuantity(String(open))} lots.`);
+                return;
+              }
+              void close(closeTarget.position_id, closeTarget.symbol, closeQuantity.trim());
+            }}
+          >
+            <h3 className="text-sm font-semibold">Partial close · {closeTarget.symbol}</h3>
+            <p className="text-[11px] text-ink-3">Open quantity: {fmtQuantity(String(Math.abs(Number(closeTarget.quantity))))} lots. Enter the amount to close; the remaining position stays open.</p>
+            <label className="block text-xs text-ink-3">Quantity to close
+              <input autoFocus className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" inputMode="decimal" value={closeQuantity} onChange={(event) => setCloseQuantity(event.target.value)} placeholder="0.01" required />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setCloseTarget(null)}>Cancel</Button>
+              <Button variant="primary" type="submit" disabled={closing !== null || !closeQuantity.trim()}>Close quantity</Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {protectionTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form className="w-full max-w-sm space-y-3 rounded-lg border border-hairline bg-surface p-4 shadow-xl" onSubmit={(event) => void saveProtection(event)}>
+            <h3 className="text-sm font-semibold">Position protection · {protectionTarget.symbol}</h3>
+            <p className="text-[11px] text-ink-3">Set levels for this exact Hedge Mode position. Leave a field empty to remove that protection leg.</p>
+            <label className="block text-xs text-ink-3">Stop loss
+              <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" inputMode="decimal" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} placeholder="Disabled" />
+            </label>
+            <label className="block text-xs text-ink-3">Take profit
+              <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" inputMode="decimal" value={takeProfit} onChange={(event) => setTakeProfit(event.target.value)} placeholder="Disabled" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setProtectionTarget(null)}>Cancel</Button>
+              <Button variant="primary" type="submit" disabled={savingProtection}>{savingProtection ? "Saving…" : "Save protection"}</Button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
   );
 }
 
