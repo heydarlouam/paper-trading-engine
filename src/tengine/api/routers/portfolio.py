@@ -42,7 +42,7 @@ from tengine.core.events import (
     Side,
     TimeInForce,
 )
-from tengine.core.fixed import Price, Quantity
+from tengine.core.fixed import Quantity
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence import models
