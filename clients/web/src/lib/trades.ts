@@ -6,7 +6,7 @@ function scaled(value: string): bigint {
   const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value);
   if (!match) throw new Error("Invalid fixed-point quantity: " + value);
   const fraction = (match[3] ?? "").padEnd(9, "0").slice(0, 9);
-  const result = BigInt(match[2]) * SCALE + BigInt(fraction || "0");
+  const result = BigInt(match[2] ?? "0") * SCALE + BigInt(fraction || "0");
   return match[1] === "-" ? -result : result;
 }
 
@@ -48,7 +48,9 @@ export function buildTradeCycles(fills: Fill[]): TradeCycle[] {
     const sorted = [...executions].sort(
       (a, b) => a.executed_at_ns - b.executed_at_ns || a.id.localeCompare(b.id),
     );
-    const first = sorted[0];
+    const first = sorted.at(0);
+    const last = sorted.at(-1);
+    if (!first || !last) continue;
     const side = first.side;
     const entrySide = side;
     const exitSide: Side = side === "BUY" ? "SELL" : "BUY";
@@ -70,7 +72,7 @@ export function buildTradeCycles(fills: Fill[]): TradeCycle[] {
       symbol: first.symbol,
       side,
       openedAtNs: first.executed_at_ns,
-      closedAtNs: sorted[sorted.length - 1].executed_at_ns,
+      closedAtNs: last.executed_at_ns,
       entryQuantity: decimal(entryQuantity),
       fills: sorted,
     });
