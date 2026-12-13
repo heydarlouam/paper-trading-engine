@@ -287,14 +287,12 @@ class TestProcessing:
         assert runner.engine.order(OrderId("second-sl")) is not None
         assert runner.engine.order(OrderId("second-tp")) is not None
 
-    async def test_manual_market_close_retires_active_protection_pair(
+    async def test_manual_market_close_preserves_protection_until_fill_and_sl_wins_race(
         self, runner: EngineRunner
     ) -> None:
         await runner.submit(HedgeModeActivated(ts_ns=0))
         await runner.submit(deposit("100000"))
-        await runner.submit(
-            submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10)
-        )
+        await runner.submit(submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10))
         await runner.submit(quote(2, "99", "100"))
 
         position_id = PositionId("manual-close-open")
@@ -348,10 +346,122 @@ class TestProcessing:
                 position_id=position_id,
             )
         )
-        assert sum(isinstance(event, OrderCanceled) for event in produced) == 2
+
+        # Acceptance is not execution: both protective legs stay live while waiting
+        # for an executable quote, and the close is journalled in the same OCO group.
+        assert not any(isinstance(event, OrderCanceled) for event in produced)
+        assert runner.engine.order(stop_id) is not None
+        assert runner.engine.order(take_profit_id) is not None
+        close_order = runner.engine.order(close_id)
+        assert close_order is not None
+        assert close_order.protection_group_id == group_id
+
+        # A shallow quote partially fills the manual close. The remaining position
+        # and both protective leaves must be reconciled before the next quote.
+        partial = await runner.submit(quote(5, "99", "100", bid_size=5))
+        close_fill = next(
+            event for event in partial
+            if isinstance(event, OrderFilled) and event.order_id == close_id
+        )
+        assert close_fill.quantity == Quantity.parse("5")
+        close_order = runner.engine.order(close_id)
+        stop_order = runner.engine.order(stop_id)
+        take_profit_order = runner.engine.order(take_profit_id)
+        assert close_order is not None and close_order.leaves_quantity == Quantity.parse("5")
+        assert stop_order is not None and stop_order.leaves_quantity == Quantity.parse("5")
+        assert take_profit_order is not None
+        assert take_profit_order.leaves_quantity == Quantity.parse("5")
+        assert runner.books.position_by_id(position_id).quantity == Quantity.parse("5")
+
+        # If SL crosses while the close remainder is still working, the older
+        # protective stop wins the shared group and retires the manual close.
+        stopped = await runner.submit(quote(6, "89", "90", bid_size=5))
+        assert any(
+            isinstance(event, OrderFilled) and event.order_id == stop_id
+            for event in stopped
+        )
+        assert not any(
+            isinstance(event, OrderFilled) and event.order_id == close_id
+            for event in stopped
+        )
+        assert runner.engine.order(close_id) is None
         assert runner.engine.order(stop_id) is None
         assert runner.engine.order(take_profit_id) is None
-        assert runner.engine.order(close_id) is not None
+        assert runner.books.position_by_id(position_id).is_flat
+
+    async def test_manual_market_close_and_marketable_tp_share_quote_capacity(
+        self, runner: EngineRunner
+    ) -> None:
+        await runner.submit(HedgeModeActivated(ts_ns=0))
+        await runner.submit(deposit("100000"))
+        await runner.submit(submit(1, "tp-race-open", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("tp-race-open")
+        group_id = "tp-race-protection"
+        runner.risk = RiskGate(engine=runner.engine, books=runner.books)
+        runner.risk.register_account(ALICE, is_margin=True)
+        stop_id = OrderId("tp-race-sl")
+        take_profit_id = OrderId("tp-race-tp")
+        for order_id, order_type, price in (
+            (stop_id, OrderType.STOP, "90"),
+            (take_profit_id, OrderType.LIMIT, "110"),
+        ):
+            await runner.submit(
+                OrderSubmitted(
+                    ts_ns=3,
+                    account_id=ALICE,
+                    order_id=order_id,
+                    instrument_id=InstrumentId("AAPL"),
+                    side=Side.SELL,
+                    order_type=order_type,
+                    quantity=Quantity.parse("10"),
+                    time_in_force=TimeInForce.GTC,
+                    stop_price=Price.parse(price) if order_type is OrderType.STOP else None,
+                    limit_price=Price.parse(price) if order_type is OrderType.LIMIT else None,
+                    position_id=position_id,
+                    protection_group_id=group_id,
+                )
+            )
+
+        close_id = OrderId("tp-race-close")
+        await runner.submit(
+            OrderSubmitted(
+                ts_ns=4,
+                account_id=ALICE,
+                order_id=close_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.MARKET,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.DAY,
+                position_id=position_id,
+            )
+        )
+
+        first = await runner.submit(quote(5, "111", "112", bid_size=5))
+        assert any(
+            isinstance(event, OrderFilled) and event.order_id == close_id
+            for event in first
+        )
+        assert not any(
+            isinstance(event, OrderFilled) and event.order_id == take_profit_id
+            for event in first
+        )
+        stop_order = runner.engine.order(stop_id)
+        take_profit_order = runner.engine.order(take_profit_id)
+        assert stop_order is not None and stop_order.leaves_quantity == Quantity.parse("5")
+        assert take_profit_order is not None
+        assert take_profit_order.leaves_quantity == Quantity.parse("5")
+
+        second = await runner.submit(quote(6, "112", "113", bid_size=5))
+        assert any(
+            isinstance(event, OrderFilled) and event.order_id == close_id
+            for event in second
+        )
+        assert runner.books.position_by_id(position_id).is_flat
+        assert runner.engine.order(stop_id) is None
+        assert runner.engine.order(take_profit_id) is None
 
     async def test_partial_tp_fill_resizes_sl_and_later_closes_remaining_position(
         self, runner: EngineRunner
@@ -588,6 +698,79 @@ class TestRecovery:
         assert engine.to_snapshot() == live.engine.to_snapshot()
         assert books.ledger.balances(ALICE) == live.books.ledger.balances(ALICE)
         assert report.working_orders == 1, "the resting limit order survived the restart"
+
+    async def test_recovery_preserves_protection_group_after_partial_manual_close(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "protected-close-journal.jsonl"
+        journal = EventJournal(path)
+        live = EngineRunner(
+            engine=EngineState(),
+            books=Bookkeeper(),
+            journal=journal,
+            bus=InProcessBus(),
+        )
+        await live.start()
+        await live.submit(HedgeModeActivated(ts_ns=0))
+        await live.submit(deposit("100000"))
+        await live.submit(submit(1, "replay-protected-open", OrderType.MARKET, side=Side.BUY))
+        await live.submit(quote(2, "99", "100"))
+
+        position_id = PositionId("replay-protected-open")
+        group_id = "replay-protection-group"
+        for order_id, order_type, price in (
+            ("replay-sl", OrderType.STOP, "90"),
+            ("replay-tp", OrderType.LIMIT, "110"),
+        ):
+            await live.submit(
+                OrderSubmitted(
+                    ts_ns=3,
+                    account_id=ALICE,
+                    order_id=OrderId(order_id),
+                    instrument_id=InstrumentId("AAPL"),
+                    side=Side.SELL,
+                    order_type=order_type,
+                    quantity=Quantity.parse("10"),
+                    time_in_force=TimeInForce.GTC,
+                    stop_price=Price.parse(price) if order_type is OrderType.STOP else None,
+                    limit_price=Price.parse(price) if order_type is OrderType.LIMIT else None,
+                    position_id=position_id,
+                    protection_group_id=group_id,
+                )
+            )
+        close_id = OrderId("replay-manual-close")
+        await live.submit(
+            OrderSubmitted(
+                ts_ns=4,
+                account_id=ALICE,
+                order_id=close_id,
+                instrument_id=InstrumentId("AAPL"),
+                side=Side.SELL,
+                order_type=OrderType.MARKET,
+                quantity=Quantity.parse("10"),
+                time_in_force=TimeInForce.DAY,
+                position_id=position_id,
+            )
+        )
+        await live.submit(quote(5, "99", "100", bid_size=5))
+        await live.stop()
+        journal.close()
+
+        recovered_engine = EngineState()
+        recovered_books = Bookkeeper()
+        with EventJournal(path) as reopened:
+            report = recover(engine=recovered_engine, books=recovered_books, journal=reopened)
+
+        assert report.working_orders == 3
+        recovered_close = recovered_engine.order(close_id)
+        recovered_stop = recovered_engine.order(OrderId("replay-sl"))
+        recovered_tp = recovered_engine.order(OrderId("replay-tp"))
+        assert recovered_close is not None
+        assert recovered_close.protection_group_id == group_id
+        assert recovered_close.leaves_quantity == Quantity.parse("5")
+        assert recovered_stop is not None and recovered_stop.leaves_quantity == Quantity.parse("5")
+        assert recovered_tp is not None and recovered_tp.leaves_quantity == Quantity.parse("5")
+        assert recovered_books.position_by_id(position_id).quantity == Quantity.parse("5")
 
     async def test_recovery_rebuilds_accounting_if_a_crash_happened_before_fill_output_was_journalled(
         self, tmp_path: Path

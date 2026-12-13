@@ -78,6 +78,15 @@ Stop-limit orders use the same quote-side trigger rules and then wait for their 
 condition. Protective SL/TP closes also use the executable close side: Bid for a Long,
 Ask for a Short.
 
+A manual market close submitted against a position with an active SL/TP pair joins that
+pair's protection group as an alternative exit. Acceptance alone never cancels SL/TP.
+The quote fill model allocates a given position/group to only one eligible exit per quote:
+a triggered stop retains its market-order arrival priority; otherwise the manual market
+close takes priority over a marketable take-profit limit. Partial fills resize every
+remaining group leg to the open position quantity. A fully closed position retires the
+whole group. This keeps protection live while a close waits for a quote without allowing
+the close and its protective sibling to consume the same position twice.
+
 Trade prints can update informational last-traded-price data, but **never fill or trigger
 orders**. A print is not an executable Bid/Ask and does not prove that liquidity was
 available at that price. Quote size caps simulated fills; adverse slippage is applied

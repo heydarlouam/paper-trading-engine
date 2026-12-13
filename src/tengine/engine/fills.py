@@ -35,6 +35,7 @@ from tengine.core.events import (
     MarketQuote,
     MarketTrade,
     OrderId,
+    PositionId,
     Side,
     TimeInForce,
 )
@@ -151,7 +152,23 @@ class QuoteDrivenFillModel:
         )
         live.extend(book.resting(side))
         live.sort(key=lambda order: self._quote_priority(order, side))
-        return live
+
+        # SL, TP, and a manual market close attached to the same protection group
+        # are alternative exits for one position. Only the highest-priority eligible
+        # leg may consume this quote. A triggered stop is a market order and retains
+        # its earlier arrival priority; otherwise a manual market close precedes TP.
+        selected: list[Order] = []
+        selected_groups: set[tuple[PositionId, str]] = set()
+        for order in live:
+            group_id = order.protection_group_id
+            position_id = order.position_id
+            if group_id is not None and position_id is not None:
+                group = (position_id, group_id)
+                if group in selected_groups:
+                    continue
+                selected_groups.add(group)
+            selected.append(order)
+        return selected
 
     @staticmethod
     def _quote_priority(order: Order, side: Side) -> tuple[int, int, int]:
