@@ -57,6 +57,7 @@ __all__ = [
     "ProjectionDrift",
     "RecoveryReport",
     "check_projections",
+    "expected_fill_position_id",
     "rebuild_projections",
     "recover",
 ]
@@ -168,6 +169,41 @@ _HEDGE_FIELDS = ("account_id", "instrument_id", "quantity", "cost_basis", "reali
 _TERMINAL_STATUSES = frozenset({"FILLED", "CANCELED", "REJECTED", "EXPIRED"})
 
 
+def expected_fill_position_id(
+    event: OrderFilled, *, hedge_mode_active: bool
+) -> tuple[str, str | None]:
+    """The position key a fill row must hold, and a note when the event has no identity.
+
+    ``OrderFilled.position_id`` is the identity the engine decided, so after the
+    hedge-mode cutover it is used exactly as written: no account/instrument key and no
+    order-ID fallback.
+
+    Two shapes have no event identity to read:
+
+    * A fill that happened before the cutover. The writer stored the legacy
+      account/instrument key for those rows, and that is what the row must still say --
+      the regenerated event is not the authority for pre-cutover history.
+    * A post-cutover fill whose ``position_id`` is absent. ``OrderFilled`` allows it and
+      the option-settlement producer emits it that way; the writer then uses the order
+      ID as the leg key.
+
+    In both cases the returned note says that the value is the writer's rule, not a
+    value the journal stated, and callers put it in the drift message.
+    """
+    if not hedge_mode_active:
+        return (
+            f"legacy:{event.account_id}:{event.instrument_id}",
+            "this fill predates the hedge-mode cutover, so the legacy "
+            "account/instrument key is the writer's rule rather than the event's identity",
+        )
+    if event.position_id is not None:
+        return str(event.position_id), None
+    return (
+        str(event.order_id),
+        "the event carries no position_id, so the order ID is the writer's rule",
+    )
+
+
 def _value(enum_value: object) -> str:
     """The stored form of an enum column, or the value itself for a plain string."""
     return str(getattr(enum_value, "value", enum_value))
@@ -213,6 +249,11 @@ async def check_projections(
     derived. A checker that repaired would be a second writer with its own opinion about
     what the journal meant.
 
+    Fill position identity comes from ``OrderFilled.position_id`` when the event has
+    one. A fill that carries none -- option settlement legs, and every fill written
+    before the hedge-mode cutover -- has no journal identity to compare, so the checker
+    reproduces the writer's rule and says so in the message.
+
     Two things are deliberately not checked: ``created_at_ns``, which is presentation
     rather than meaning, and the ordering of rows, which carries no information. And
     ``admin_adjustments`` is an append-only audit table rather than a cache -- a rebuild
@@ -252,17 +293,13 @@ async def check_projections(
             return
         order["status"] = status
 
-    def fill_position_id(event: OrderFilled) -> str:
-        """The fill's position key, computed the same way the writer computes it.
+    fill_identity_notes: dict[str, str] = {}
 
-        Both branches are functions of the journal alone: the legacy key is built from
-        the event's account and instrument, and the hedge key is the event's own
-        ``position_id`` (or the order ID for an opening fill). Hedge mode is known from
-        the replayed ``HedgeModeActivated`` event, not from the tables.
-        """
-        if not books.hedge_mode_active:
-            return f"legacy:{event.account_id}:{event.instrument_id}"
-        return str(event.position_id or event.order_id)
+    def fill_position_id(event: OrderFilled) -> str:
+        value, note = expected_fill_position_id(event, hedge_mode_active=books.hedge_mode_active)
+        if note is not None:
+            fill_identity_notes[str(event.fill_id)] = note
+        return value
 
     def record_output(event: object) -> None:
         if isinstance(event, OrderAmended):
@@ -428,8 +465,10 @@ async def check_projections(
         if fill_row is None:
             problems.append(f"fill {fill_id} is in the journal and missing from the projection")
             continue
+        note = fill_identity_notes.get(fill_id)
+        label = f"fill {fill_id}" if note is None else f"fill {fill_id} ({note})"
         _compare(
-            f"fill {fill_id}",
+            label,
             _FILL_FIELDS,
             expected_fill,
             (

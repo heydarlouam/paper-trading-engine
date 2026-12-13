@@ -121,11 +121,21 @@ Guarantees:
     does **not** clear or rewrite an existing row. A corrupted audit row therefore
     makes the rebuild refuse (the writer sees the same idempotency key with different
     data) rather than silently correct it. Repair it by hand.
-  - Fill `position_id` is a projection key, not a journal field: the checker rebuilds
-    it the same way the writer does -- `legacy:<account>:<instrument>` before hedge
-    mode, otherwise the event's `position_id` or the order ID. It is derived from
-    replayed events only, but it is derived, so a change in that rule is a projection
-    change, not an integrity failure.
+  - Fill `position_id` comes from the `OrderFilled` event itself, but only for fills
+    after the hedge-mode cutover. The shapes are:
+    - post-cutover with `position_id` set (every engine fill): the stock value is the
+      event's value, compared directly.
+    - post-cutover with `position_id` absent: the event names no position, so the
+      order ID is the writer's rule. The check reports that in the message instead of
+      claiming the journal stated it.
+    - pre-cutover: the row holds the legacy `legacy:<account>:<instrument>` key. Replay
+      with current code regenerates a position ID that the old row never had, so the
+      checker keeps the legacy rule for those rows and says so in the message.
+
+    No producer in the current runtime writes a post-cutover fill without a position
+    ID. `OrderFilled` allows it and the option-settlement producer emits it that way,
+    but settlement is not wired into the journal yet, so that branch is proven by unit
+    tests rather than by a projected row.
 - **Rebuild repairs it.** `runtime.recovery.rebuild_projections` clears the read model
   and replays the journal with the same fee model and contract multipliers the live
   runtime uses. Those arguments are required: a silent default would produce plausible
