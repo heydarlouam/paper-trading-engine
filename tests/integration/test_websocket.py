@@ -18,6 +18,9 @@ from fastapi.testclient import TestClient
 
 from tengine.api.app import create_app
 from tengine.api.config import Settings
+from tengine.api.ws import _is_public
+from tengine.core.events import InstrumentId, Side, TradeExecuted, TradeId
+from tengine.core.fixed import Price, Quantity
 
 PASSWORD = "correct horse battery staple"
 
@@ -121,6 +124,19 @@ class TestAuthentication:
                 client.websocket_connect(f"/ws?token={tokens['refresh_token']}") as socket,
             ):
                 socket.receive_json()
+
+
+class TestMarketDataVisibility:
+    def test_legacy_customer_cross_is_not_public_market_data(self) -> None:
+        event = TradeExecuted(
+            ts_ns=1,
+            trade_id=TradeId("legacy-trade"),
+            instrument_id=InstrumentId("BTCUSD"),
+            price=Price.parse("60000"),
+            quantity=Quantity.parse("0.1"),
+            aggressor=Side.BUY,
+        )
+        assert not _is_public(event)
 
 
 class TestStreaming:
