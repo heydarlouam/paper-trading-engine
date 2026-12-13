@@ -90,9 +90,27 @@ def assess(snapshot: AccountSnapshot, policy: RiskPolicy) -> MarginAssessment:
 
 
 def _classify(equity: Money, requirement: Money, policy: RiskPolicy) -> MarginState:
-    """The CFD demo has one stop-out rule: liquidate only below zero equity."""
-    del requirement, policy
-    return MarginState.LIQUIDATING if equity.is_negative else MarginState.HEALTHY
+    """Classify equity against maintenance, including the configured liquidation floor.
+
+    Threshold comparisons stay in integer fixed-point arithmetic. The liquidation
+    boundary is inclusive: at or below the configured cushion the account is stopped
+    out. With no maintenance requirement, positive or zero equity is healthy; negative
+    equity remains a liquidation condition.
+    """
+    if equity.is_negative:
+        return MarginState.LIQUIDATING
+    if not requirement.is_positive:
+        return MarginState.HEALTHY
+
+    scaled_equity = equity.raw * _BPS
+    scaled_requirement = requirement.raw
+    if scaled_equity <= scaled_requirement * policy.liquidation_cushion_bps:
+        return MarginState.LIQUIDATING
+    if scaled_equity < scaled_requirement * _BPS:
+        return MarginState.MARGIN_CALL
+    if scaled_equity < scaled_requirement * policy.healthy_cushion_bps:
+        return MarginState.AT_RISK
+    return MarginState.HEALTHY
 
 
 def _ratio_bps(equity: Money, exposure: Money) -> int | None:
