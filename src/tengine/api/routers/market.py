@@ -135,6 +135,8 @@ async def order_book(
     quote = engine.last_quote(instrument_id)
     last = engine.last_trade(instrument_id)
     reference = engine.reference_price(instrument_id)
+    index = engine.index_price(instrument_id)
+    mark = engine.mark_price(instrument_id)
 
     return BookOut(
         symbol=instrument.symbol,
@@ -147,32 +149,12 @@ async def order_book(
         quote_ts_ns=None if quote is None else quote.ts_ns,
         last_trade=None if last is None else str(last),
         reference=None if reference is None else str(reference),
-        index_price=(
-            None
-            if engine.index_price(instrument_id) is None
-            else str(engine.index_price(instrument_id).price)
-        ),
-        index_ts_ns=(
-            None if engine.index_price(instrument_id) is None else engine.index_price(instrument_id).ts_ns
-        ),
-        mark_price=(
-            None
-            if engine.mark_price(instrument_id) is None
-            else str(engine.mark_price(instrument_id).price)
-        ),
-        mark_ts_ns=(
-            None if engine.mark_price(instrument_id) is None else engine.mark_price(instrument_id).ts_ns
-        ),
-        mark_index_price=(
-            None
-            if engine.mark_price(instrument_id) is None
-            else str(engine.mark_price(instrument_id).index_price)
-        ),
-        mark_premium_bps=(
-            None
-            if engine.mark_price(instrument_id) is None
-            else engine.mark_price(instrument_id).premium_bps
-        ),
+        index_price=None if index is None else str(index.price),
+        index_ts_ns=None if index is None else index.ts_ns,
+        mark_price=None if mark is None else str(mark.price),
+        mark_ts_ns=None if mark is None else mark.ts_ns,
+        mark_index_price=None if mark is None else str(mark.index_price),
+        mark_premium_bps=None if mark is None else mark.premium_bps,
     )
 
 
