@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from tengine.core.events import AccountId, InstrumentId, PositionId
 from tengine.core.fixed import Money, Price
 from tengine.ledger.bookkeeper import Bookkeeper
-from tengine.portfolio.state import Marks
+from tengine.portfolio.state import Marks, mark_for_position
 
 __all__ = ["AccountSnapshot", "PositionExposure", "snapshot_of"]
 
@@ -120,7 +120,7 @@ def snapshot_of(
     for hedge_position in books.hedge_positions(account_id):
         position = hedge_position.position
         multiplier = books.multiplier(position.instrument_id)
-        mark: Price | None = marks.get(position.instrument_id)
+        mark = mark_for_position(marks, position.instrument_id, is_long=position.is_long)
 
         if mark is None:
             stale.append(position.instrument_id)
