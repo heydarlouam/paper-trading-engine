@@ -42,7 +42,7 @@ The mechanism is a **session-level advisory lock** (`pg_try_advisory_lock` on a 
    be the writer must not serve traffic at all.
 3. **Release on shutdown, explicitly.** Shutdown and a failed startup share one cleanup
    list, run in reverse creation order: the market pump is stopped first, then the
-   margin and expiry watches, then the runner, then the journal, the market store, the
+   market store, the margin watch, the expiry watch, the runner, the journal, the
    writer lock, and finally the database engine. Each step is attempted even when an
    earlier one raises -- a stop that throws must not strand the lock. Shutdown runs `pg_advisory_unlock` before
    returning the connection to the pool. Returning a connection to the pool does *not*
@@ -61,6 +61,11 @@ Keep one API/Uvicorn worker and one API replica. The in-process `EngineState` an
 local event journal are what make the single-writer rule necessary; PostgreSQL does not
 make them safe for horizontal scaling.
 
+The lock key is one fixed constant, not derived from the database name. One PostgreSQL
+cluster therefore admits **one Tengine writer in total**: two deployments with separate
+databases on the same cluster cannot both start. Give each production deployment its
+own cluster, and treat a shared cluster as a configuration that will refuse to start.
+
 **Known limitation:** losing the lock makes the process report *not ready*, which is the
 signal to stop routing traffic to it. It does not stop the already-running writer task,
 and the process still projects through its own pool. Rolling the pod is the remedy; the
@@ -69,9 +74,10 @@ check is deliberately not coupled into the engine loop.
 ## Tenant enforcement
 
 PostgreSQL row-level security is enabled and forced for users, accounts, orders, fills,
-positions, balances, ledger_entries, admin_adjustments, withdrawal_requests,
-deposit_requests, and user_status_events. The application sets transaction-local tenant
-context from TenantContext on ORM execution and before flush. Internal projection and
+positions, hedge_positions, balances, ledger_entries, admin_adjustments,
+withdrawal_requests, deposit_requests, close_requests, and user_status_events. The
+application sets transaction-local tenant context from TenantContext on ORM execution
+and before flush. Internal projection and
 recovery sessions explicitly use the unscoped context; request sessions are bound to a
 tenant before accessing account-scoped data.
 
@@ -156,6 +162,7 @@ job is the intended use.
   PostgreSQL database created before it will reject every timestamp with
   "value out of int32 range" until the migration runs.
 - A PostgreSQL advisory lock rejects a second API process before its EngineRunner starts.
+  The key is global, so the exclusion covers the whole cluster, not one database.
 - Back up PostgreSQL and the durable event journal. DuckDB market history is a separate
   analytical store and should be backed up according to its retention policy.
 - Use a dedicated migration/admin credential for schema changes and a restricted
