@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tengine.core.fixed import Money, Rounding, div_round
-from tengine.risk.margin import MarginRequirement, maintenance_requirement
+from tengine.risk.margin import MarginRequirement, initial_requirement, maintenance_requirement
 from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.risk.snapshot import AccountSnapshot
 
@@ -84,7 +84,9 @@ def assess(snapshot: AccountSnapshot, policy: RiskPolicy) -> MarginAssessment:
         equity=equity,
         requirement=requirement,
         excess=excess,
-        margin_ratio_bps=_ratio_bps(equity, snapshot.gross_exposure),
+        margin_ratio_bps=_ratio_bps(
+            equity, initial_requirement(snapshot.gross_exposure, policy)
+        ),
         stale_marks=snapshot.has_stale_marks,
     )
 
