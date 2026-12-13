@@ -494,31 +494,60 @@ class ExplodingEngine(EngineState):
 
 
 class TestFailureIsolation:
-    async def test_one_bad_event_does_not_kill_the_writer(self, runner: EngineRunner) -> None:
-        """If the drain loop died, every later request would hang on a queue nobody is
-        draining -- a far worse failure than the one that caused it."""
-        runner.engine = ExplodingEngine()
+    async def test_a_pre_journal_failure_does_not_kill_the_writer(
+        self, runner: EngineRunner
+    ) -> None:
+        """A rejected precondition has not changed durable state, so the writer can continue."""
 
-        with pytest.raises(RuntimeError, match="simulated engine failure"):
-            await runner.submit(quote(1, "99", "101"))
+        def fail_precondition() -> str:
+            raise RuntimeError("simulated preflight failure")
 
-        # The writer is still alive and still serving.
+        with pytest.raises(RuntimeError, match="simulated preflight failure"):
+            await runner.submit_checked(
+                submit(1, "refused", OrderType.MARKET), fail_precondition
+            )
+
         produced = await runner.submit(submit(2, "o1", OrderType.MARKET))
         assert [type(event).__name__ for event in produced] == ["OrderAccepted"]
 
-    async def test_the_failing_caller_sees_the_error(self, runner: EngineRunner) -> None:
-        """The exception is delivered to whoever submitted it, not swallowed."""
+    async def test_the_failing_caller_sees_a_pre_journal_error(
+        self, runner: EngineRunner
+    ) -> None:
+        def fail_precondition() -> str:
+            raise RuntimeError("simulated preflight failure")
+
+        with pytest.raises(RuntimeError, match="simulated preflight failure"):
+            await runner.submit_checked(
+                submit(1, "refused", OrderType.MARKET), fail_precondition
+            )
+
+    async def test_a_failure_after_journalling_stops_the_writer(
+        self, runner: EngineRunner
+    ) -> None:
+        """Never keep trading after durable history moved but live state did not."""
+
         runner.engine = ExplodingEngine()
+        before = runner.journal.last_seq
         with pytest.raises(RuntimeError, match="simulated engine failure"):
             await runner.submit(quote(1, "99", "101"))
 
-    async def test_the_writer_keeps_counting_after_a_failure(self, runner: EngineRunner) -> None:
-        runner.engine = ExplodingEngine()
+        assert runner.journal.last_seq == before + 1
+        assert not runner.running
+        with pytest.raises(RunnerStopped, match="not running"):
+            await runner.submit(submit(2, "o1", OrderType.MARKET))
+
+    async def test_the_writer_keeps_counting_after_a_pre_journal_failure(
+        self, runner: EngineRunner
+    ) -> None:
+        def fail_precondition() -> str:
+            raise RuntimeError("simulated preflight failure")
+
         with pytest.raises(RuntimeError):
-            await runner.submit(quote(1, "99", "101"))
+            await runner.submit_checked(
+                submit(1, "refused", OrderType.MARKET), fail_precondition
+            )
         await runner.submit(submit(2, "o1", OrderType.MARKET))
         assert runner.processed == 1, "the failed event was not counted as processed"
-
 
 class TestLifecycle:
     async def test_submitting_before_start_is_refused(self, tmp_path: Path) -> None:
