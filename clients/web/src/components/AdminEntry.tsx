@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, isSignedIn, signOut } from "../lib/api";
+import { useStore } from "../store";
 import { Admin } from "./Admin";
 import { Button, Field, inputClass } from "./ui";
 
@@ -10,6 +11,7 @@ function message(error: unknown): string {
 }
 
 export function AdminEntry({ onBack }: { onBack: () => void }) {
+  const bootstrap = useStore((state) => state.bootstrap);
   const [mode, setMode] = useState<Mode>("login");
   const [authorized, setAuthorized] = useState(false);
   const [checking, setChecking] = useState(isSignedIn());
@@ -36,6 +38,10 @@ export function AdminEntry({ onBack }: { onBack: () => void }) {
     try {
       if (mode === "register") await api.adminRegister(email, password, registrationKey);
       else await api.adminLogin(email, password);
+      // Establish the shared authenticated event stream for this freshly logged-in
+      // administrator. Without this bootstrap, live financial queue refresh only
+      // works after a full page reload when the admin session was just created.
+      await bootstrap();
       setAuthorized(true);
     } catch (problem) { setError(message(problem)); }
     finally { setBusy(false); }
