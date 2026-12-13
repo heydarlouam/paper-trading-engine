@@ -505,4 +505,4 @@ class TestTheDashboardMount:
                 transport=transport, base_url="http://testserver"
             ) as web_client:
                 assert (await web_client.get("/")).status_code == 404
-            assert (await web_client.get("/health")).status_code == 200
+                assert (await web_client.get("/health")).status_code == 200
