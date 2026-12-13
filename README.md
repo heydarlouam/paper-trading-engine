@@ -272,6 +272,15 @@ tolerance — see [ADR-0008](docs/decisions/ADR-0008-double-entry-ledger.md) for
 positions store total cost rather than an average price, which is what makes exactness
 possible.
 
+## Futures/Perpetual direction
+
+The target product is a linear, USD-settled perpetual paper exchange with Hedge Mode,
+server-owned Mark/Index pricing, Cross and Isolated margin, periodic funding settlement,
+and a virtual wallet reconciled to the double-entry ledger. The accepted domain contract
+and delivery sequence are in [ADR-0017](docs/decisions/ADR-0017-linear-usd-perpetual-contracts.md).
+These capabilities are being delivered incrementally; the ADR is a target specification,
+not a claim that every Futures feature is already implemented.
+
 ## Productization work
 
 The API includes durable administrator-approved demo deposit and withdrawal requests,
