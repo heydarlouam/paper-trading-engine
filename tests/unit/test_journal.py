@@ -81,15 +81,15 @@ class TestDurableWrites:
         def record_fsync(fd: int) -> None:
             calls.append(fd)
 
-        with EventJournal(tmp_path / "durable.jsonl", sync_on_append=True) as journal:
-            with monkeypatch.context() as patch:
-                patch.setattr(journal_module.os, "fsync", record_fsync)
-                journal.append(make_quote(1, "1", "2"))
-                assert len(calls) == 1
-                journal.append_all(
-                    [make_quote(2, "1", "2"), make_quote(3, "1", "2")]
-                )
-                assert len(calls) == 2
+        with (
+            EventJournal(tmp_path / "durable.jsonl", sync_on_append=True) as journal,
+            monkeypatch.context() as patch,
+        ):
+            patch.setattr(journal_module.os, "fsync", record_fsync)
+            journal.append(make_quote(1, "1", "2"))
+            assert len(calls) == 1
+            journal.append_all([make_quote(2, "1", "2"), make_quote(3, "1", "2")])
+            assert len(calls) == 2
 
     def test_a_failed_fsync_poison_the_journal_until_reopen(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -99,15 +99,17 @@ class TestDurableWrites:
         def fail_fsync(fd: int) -> None:
             raise OSError("simulated fsync failure")
 
-        with EventJournal(path, sync_on_append=True) as journal:
-            with monkeypatch.context() as patch:
-                patch.setattr(journal_module.os, "fsync", fail_fsync)
-                with pytest.raises(OSError, match="simulated fsync failure"):
-                    journal.append(make_quote(1, "1", "2"))
-                assert journal.failed
-                assert "failed write state" in (journal.readiness() or "")
-                with pytest.raises(RuntimeError, match="failed write state"):
-                    journal.append(make_quote(2, "1", "2"))
+        with (
+            EventJournal(path, sync_on_append=True) as journal,
+            monkeypatch.context() as patch,
+        ):
+            patch.setattr(journal_module.os, "fsync", fail_fsync)
+            with pytest.raises(OSError, match="simulated fsync failure"):
+                journal.append(make_quote(1, "1", "2"))
+            assert journal.failed
+            assert "failed write state" in (journal.readiness() or "")
+            with pytest.raises(RuntimeError, match="failed write state"):
+                journal.append(make_quote(2, "1", "2"))
 
         # The failed fsync has an ambiguous outcome: the complete record may be present.
         # Reopening rescans the file and establishes its actual durable sequence.
