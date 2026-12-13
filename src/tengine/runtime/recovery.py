@@ -267,7 +267,7 @@ async def check_projections(
     re-inserts a deleted row but refuses to overwrite a corrupted one, so that repair is
     manual.
     """
-    engine = EngineState(fee_model=fee_model)
+    engine = EngineState(fee_model=fee_model, multipliers=multipliers)
     books = Bookkeeper(multipliers)
 
     expected_orders: dict[str, dict[str, object]] = {}
@@ -629,7 +629,7 @@ async def rebuild_projections(
     async with session_scope(session_factory) as session:
         await clear_read_model(session)
 
-    engine = EngineState(fee_model=fee_model)
+    engine = EngineState(fee_model=fee_model, multipliers=multipliers)
     books = Bookkeeper(multipliers)
     written = 0
 
