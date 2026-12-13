@@ -38,6 +38,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     ForeignKey,
     Index,
@@ -125,7 +126,7 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_admin: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     accounts: Mapped[list[Account]] = relationship(back_populates="user", lazy="raise")
 
@@ -141,7 +142,7 @@ class UserStatusEvent(Base):
     is_active: Mapped[bool] = mapped_column(nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False, unique=True)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     target: Mapped[User] = relationship(foreign_keys=[target_user_id], lazy="raise")
     actor: Mapped[User] = relationship(foreign_keys=[actor_user_id], lazy="raise")
@@ -159,7 +160,7 @@ class Account(Base):
     name: Mapped[str] = mapped_column(String(64), nullable=False)
     base_currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
     mode: Mapped[str] = mapped_column(String(16), nullable=False, default="CASH")
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     user: Mapped[User] = relationship(back_populates="accounts", lazy="raise")
 
@@ -214,8 +215,8 @@ class Order(AccountScoped, Base):
     stop_price: Mapped[Price | None] = mapped_column(PriceColumn(), nullable=True)
     position_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
-    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")
     instrument: Mapped[Instrument] = relationship(lazy="raise")
@@ -257,7 +258,7 @@ class Fill(AccountScoped, Base):
     quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
     fees: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
     position_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    executed_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    executed_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     order: Mapped[Order] = relationship(lazy="raise")
     account: Mapped[Account] = relationship(lazy="raise")
@@ -292,7 +293,7 @@ class CloseRequest(AccountScoped, Base):
     position_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), nullable=False)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     __table_args__ = (
         UniqueConstraint("account_id", "idempotency_key", name="uq_close_requests_account_key"),
@@ -329,7 +330,7 @@ class LedgerEntry(AccountScoped, Base):
     credit: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
 
     idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")
 
@@ -359,7 +360,7 @@ class AdminAdjustment(AccountScoped, Base):
     amount: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False, unique=True)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
     account: Mapped[Account] = relationship(lazy="raise")
     actor: Mapped[User] = relationship(lazy="raise")
     __table_args__ = (
@@ -383,8 +384,8 @@ class WithdrawalRequest(AccountScoped, Base):
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
-    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")
     requester: Mapped[User] = relationship(foreign_keys=[requester_user_id], lazy="raise")
@@ -418,8 +419,8 @@ class DepositRequest(AccountScoped, Base):
     decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
-    created_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
-    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")
     requester: Mapped[User] = relationship(foreign_keys=[requester_user_id], lazy="raise")
@@ -455,7 +456,7 @@ class Position(AccountScoped, Base):
     """
 
     realized_pnl: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
-    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")
     instrument: Mapped[Instrument] = relationship(lazy="raise")
@@ -472,7 +473,7 @@ class HedgePositionRecord(AccountScoped, Base):
     quantity: Mapped[Quantity] = mapped_column(QuantityColumn(), nullable=False)
     cost_basis: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
     realized_pnl: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
-    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")
     instrument: Mapped[Instrument] = relationship(lazy="raise")
@@ -491,6 +492,6 @@ class Balance(AccountScoped, Base):
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
     currency: Mapped[str] = mapped_column(String(8), primary_key=True)
     amount: Mapped[Money] = mapped_column(MoneyColumn(), nullable=False)
-    updated_at_ns: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_at_ns: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     account: Mapped[Account] = relationship(lazy="raise")

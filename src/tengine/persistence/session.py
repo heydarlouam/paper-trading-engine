@@ -29,8 +29,10 @@ and I/O-free by design; persistence happens at the boundary around it.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -51,16 +53,20 @@ from tengine.persistence.models import Base
 # control at all. Anything holding a session has necessarily imported this module.
 from tengine.tenancy import scoping as _scoping  # noqa: F401  (imported for its side effect)
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
+    "PostgresWriterLock",
     "acquire_postgres_writer_lock",
     "create_engine",
     "create_session_factory",
+    "postgres_writer_lock_held",
     "release_postgres_writer_lock",
     "session_scope",
     "verify_schema",
 ]
 
-_POSTGRES_SCHEMA_REVISION = "c8d9e0f1a2b3"
+_POSTGRES_SCHEMA_REVISION = "d4e5f6a7b8c9"
 """The Alembic revision a PostgreSQL deployment must be on before it serves traffic."""
 
 
@@ -182,8 +188,34 @@ async def verify_pragmas(engine: AsyncEngine) -> dict[str, str]:
 _POSTGRES_WRITER_LOCK_ID = 9042026121001
 
 
-async def acquire_postgres_writer_lock(engine: AsyncEngine) -> AsyncConnection | None:
-    """Hold a session-level advisory lock so only one PostgreSQL engine writer runs."""
+def _lock_key_parts() -> tuple[int, int]:
+    """The advisory lock key split the way ``pg_locks`` stores it (classid, objid)."""
+    lock_id = _POSTGRES_WRITER_LOCK_ID
+    return lock_id >> 32, lock_id & 0xFFFFFFFF
+
+
+@dataclass(frozen=True, slots=True)
+class PostgresWriterLock:
+    """A held single-writer lock: its connection, and that session's backend id.
+
+    The pid is what makes ownership checkable from a *different* connection later. A
+    session-level advisory lock disappears with its session, so "is our pid still in
+    ``pg_locks``" is the honest answer to "are we still the writer" -- the held
+    connection cannot answer it, because a dead server-side session leaves the client
+    object looking fine until the next statement.
+    """
+
+    connection: AsyncConnection
+    backend_pid: int
+
+
+async def acquire_postgres_writer_lock(engine: AsyncEngine) -> PostgresWriterLock | None:
+    """Hold a session-level advisory lock so only one PostgreSQL engine writer runs.
+
+    Non-blocking on purpose. Waiting would mean the second process hangs instead of
+    failing, and starting after the first one exits is a deployment decision -- not
+    something a request thread should discover by timing.
+    """
     if engine.dialect.name != "postgresql":
         return None
     connection = await engine.connect()
@@ -192,25 +224,64 @@ async def acquire_postgres_writer_lock(engine: AsyncEngine) -> AsyncConnection |
             text("SELECT pg_try_advisory_lock(:lock_id)"),
             {"lock_id": _POSTGRES_WRITER_LOCK_ID},
         )
-    except Exception:
+        if not acquired:
+            raise RuntimeError(
+                "another TEngine process already holds the PostgreSQL single-writer lock"
+            )
+        backend_pid = await connection.scalar(text("SELECT pg_backend_pid()"))
+    except BaseException:
         await connection.close()
         raise
-    if not acquired:
-        await connection.close()
-        raise RuntimeError(
-            "another TEngine process already holds the PostgreSQL single-writer lock"
-        )
-    return connection
+    return PostgresWriterLock(connection=connection, backend_pid=int(backend_pid or 0))
 
 
-async def release_postgres_writer_lock(connection: AsyncConnection | None) -> None:
-    """Release the PostgreSQL single-writer lock and return its connection to the pool."""
-    if connection is None:
+async def postgres_writer_lock_held(engine: AsyncEngine, lock: PostgresWriterLock | None) -> bool:
+    """Whether this process still holds the single-writer lock.
+
+    Asked of the catalogue, from a fresh connection, by backend id. A lock acquired on
+    a connection that has since died is gone -- PostgreSQL releases session-level
+    advisory locks when the session ends -- so this reports ``False`` in the one case
+    that matters, and no local flag can hide it.
+    """
+    if lock is None:
+        # SQLite has no cross-process writer mechanism here; the file lock and the
+        # single process are the whole guarantee, so there is nothing to check.
+        return engine.dialect.name != "postgresql"
+    classid, objid = _lock_key_parts()
+    try:
+        async with engine.connect() as probe:
+            held = await probe.scalar(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks "
+                    "WHERE locktype = 'advisory' AND pid = :pid "
+                    "AND classid = :classid AND objid = :objid)"
+                ),
+                {"pid": lock.backend_pid, "classid": classid, "objid": objid},
+            )
+    except Exception:
+        return False
+    return bool(held)
+
+
+async def release_postgres_writer_lock(lock: PostgresWriterLock | None) -> None:
+    """Release the PostgreSQL single-writer lock and return its connection to the pool.
+
+    The unlock is explicit rather than left to the pool, because returning the
+    connection to the pool does **not** end the server session -- and an advisory lock
+    outlives a checkin. A released-then-pooled connection would keep the lock for the
+    life of the process, which is the opposite of what shutdown needs.
+    """
+    if lock is None:
         return
     try:
-        await connection.execute(
+        await lock.connection.execute(
             text("SELECT pg_advisory_unlock(:lock_id)"),
             {"lock_id": _POSTGRES_WRITER_LOCK_ID},
         )
+    except Exception as error:
+        # A session that already died released its lock with it, so there is nothing to
+        # release and nothing to raise: shutdown must not fail because the connection it
+        # was going to unlock had already gone away.
+        logger.warning("writer lock connection was already gone during release: %s", error)
     finally:
-        await connection.close()
+        await lock.connection.close()
