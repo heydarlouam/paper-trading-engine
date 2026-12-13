@@ -35,16 +35,12 @@ from tengine.core.clock import Clock, LiveClock
 from tengine.core.events import (
     AccountId,
     Event,
-    OrderAccepted,
+    ForcedPositionCloseRequested,
+    OrderCancelRequested,
     OrderId,
-    OrderSubmitted,
-    OrderType,
-    TimeInForce,
+    Side,
 )
-from tengine.core.fixed import Quantity
 from tengine.risk.monitor import assess
-from tengine.risk.policy import MarginState
-from tengine.risk.pretrade import liquidation_orders
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped
@@ -124,9 +120,9 @@ class MarginWatch:
         emitted: list[Event] = []
 
         for account_id in self._gate.books.account_ids():
-            snapshot = self._gate.snapshot(account_id, now)
-            if snapshot.has_stale_marks:
-                continue
+            # Stop-out valuation deliberately includes the last quote even when stale:
+            # if the market is closed, that is the price the user instructed us to use.
+            snapshot = self._gate.snapshot(account_id, now, include_stale_marks=True)
             assessment = assess(snapshot, self._gate.policy)
 
             # The sweep has already valued the account, so sampling here costs nothing
@@ -146,54 +142,68 @@ class MarginWatch:
                     assessment.describe(),
                 )
 
-            if assessment.state is MarginState.LIQUIDATING:
+            if assessment.equity.is_negative:
                 emitted.extend(await self._liquidate(account_id, now))
 
         return emitted
 
     async def _liquidate(self, account_id: AccountId, now_ns: int) -> list[Event]:
-        """Submit market orders to close the account's positions.
+        """Cancel every working order and close every position at its last quote.
 
-        Market, not limit: a liquidating order has to fill, and naming a price it might
-        not reach would leave the account exposed while looking as though something was
-        being done about it.
+        The stop-out command is distinct from an ordinary market order: it executes at
+        the last known Bid for longs or Ask for shorts, even while the market is closed.
         """
-        snapshot = self._gate.snapshot(account_id, now_ns)
-        assessment = self._gate.assess(account_id, now_ns)
-
+        snapshot = self._gate.snapshot(
+            account_id, now_ns, include_stale_marks=True
+        )
         produced: list[Event] = []
-        exposures = {item.position_id: item for item in snapshot.positions}
-        for position_id, instrument_id, side, quantity in liquidation_orders(snapshot, assessment):
-            exposure = exposures[position_id]
-            # Working reduce-only orders already reserve part of this exact hedge leg.
-            # Subtract them before submitting a forced close: otherwise each heartbeat
-            # retries the full position size, generating rejected duplicate orders (or,
-            # if reservation checks ever drift, risking an over-close).
-            reserved, _ = self._gate._position_reservations(
-                position_id, ignore_protection_groups=True
-            )
-            unreserved = abs(Quantity(exposure.quantity.raw)) - reserved
-            if not unreserved.is_positive:
-                continue
-            close_quantity = min(quantity, unreserved)
 
-            order = OrderSubmitted(
+        # Pending orders are not positions and incur no commission. Cancel all of them
+        # before closing the live legs, including protection orders on those positions.
+        for working in self._gate.engine.working_orders():
+            if working.account_id != account_id:
+                continue
+            canceled = await self._runner.submit(
+                OrderCancelRequested(
+                    ts_ns=now_ns,
+                    account_id=account_id,
+                    order_id=working.order_id,
+                )
+            )
+            produced.extend(canceled)
+
+        for exposure in snapshot.positions:
+            quote = self._gate.engine.last_quote(exposure.instrument_id)
+            if quote is None:
+                logger.error(
+                    "cannot stop out %s position %s: no market quote has ever been received",
+                    account_id,
+                    exposure.position_id,
+                )
+                continue
+
+            side = Side.SELL if exposure.is_long else Side.BUY
+            close_price = quote.bid if exposure.is_long else quote.ask
+            order_id = OrderId(
+                "liq-"
+                + uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"tengine:stop-out:{account_id}:{exposure.position_id}:{now_ns}",
+                ).hex[:24]
+            )
+            close = ForcedPositionCloseRequested(
                 ts_ns=now_ns,
                 account_id=account_id,
-                order_id=OrderId(f"liq-{uuid.uuid4().hex[:16]}"),
-                instrument_id=instrument_id,
+                order_id=order_id,
+                instrument_id=exposure.instrument_id,
+                position_id=exposure.position_id,
                 side=side,
-                order_type=OrderType.MARKET,
-                quantity=close_quantity,
-                time_in_force=TimeInForce.DAY,
-                position_id=position_id,
+                quantity=abs(exposure.quantity),
+                price=close_price,
             )
-            logger.warning(
-                "liquidating %s: %s %s %s", account_id, side.value, close_quantity, instrument_id
-            )
-            submitted = await self._runner.submit(order)
-            produced.extend(submitted)
-            if any(isinstance(event, OrderAccepted) for event in submitted):
+            outcomes = await self._runner.submit(close)
+            produced.extend(outcomes)
+            if outcomes:
                 self.liquidations += 1
 
         return produced
