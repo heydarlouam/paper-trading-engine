@@ -390,6 +390,27 @@ class OrderAmendRejected(Event):
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ForcedPositionCloseRequested(Event):
+    """Close one position immediately at the last known executable quote.
+
+    This command is reserved for the negative-equity stop-out path. Unlike an ordinary
+    market order it carries the last known close-side price, so a closed market does not
+    leave the account exposed while waiting for another quote.
+    """
+
+    EVENT_TYPE: ClassVar[str] = "position.forced_close_requested"
+
+    account_id: AccountId
+    order_id: OrderId
+    instrument_id: InstrumentId
+    position_id: PositionId
+    side: Side
+    quantity: Quantity
+    price: Price
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
 class OrderFilled(Event):
     """An execution; quantity and leaves_quantity are standard lots."""
 
