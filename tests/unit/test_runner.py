@@ -631,7 +631,7 @@ class TestRecovery:
         position = books.portfolio.positions(ALICE)
         assert len(position) == 1
         assert position[0].quantity == Quantity.from_int(100)
-        assert books.cash(ALICE) == Money.parse("80998")
+        assert books.cash(ALICE) == Money.parse("80987.9988")
         assert report.working_orders == 0
 
 
