@@ -1,7 +1,7 @@
 # Paper Trading Engine (`tengine`)
 
-A multi-asset, multi-tenant paper-trading engine built around a deterministic,
-event-sourced fill core.
+A multi-tenant CFD demo-broker platform in active product conversion, built around a deterministic,
+event-sourced trading core. External market quotes drive simulated execution; all account capital is virtual.
 
 Python 3.12 · FastAPI · SQLite + DuckDB · React + TypeScript · fully embedded, zero
 infrastructure.
@@ -26,13 +26,28 @@ infrastructure.
 - [PostgreSQL in production](#postgresql-in-production)
 - [Licence](#licence)
 
+## Product direction
+
+**The accepted product is a CFD demo broker, not an exchange.** Users trade against simulated
+executions derived from external Bid/Ask quotes; users never match with one another. All balances,
+credits, positions and P&L are virtual. The platform does not accept real deposits or withdrawals,
+custody funds, or route orders to an external broker.
+
+The binding product decision and migration sequence are in
+[ADR-0018: CFD Demo Broker Product Model](docs/decisions/ADR-0018-cfd-demo-broker-model.md).
+Existing exchange-oriented components described later in this README are legacy prototype
+capabilities under audit; their presence does not make them supported product behavior.
+
 ## Status
 
-**Phase 7 complete** — the engine, the books, a live API, the risk that governs them,
-real market data feeding all of it, options priced and settled, a true price-time-priority
-matching engine where users trade with *each other*, and a dashboard to watch it happen.
-See [docs/architecture.md](docs/architecture.md) for the design and
-[docs/decisions/](docs/decisions/) for the reasoning behind each choice.
+The event-sourced engine, ledger, API, authentication, market-data adapters, and React client
+are existing foundations. **CFD product conversion is in progress and the platform is not yet
+validated as a production CFD demo broker.** Execution pricing, account valuation, margin/Stop Out,
+API contracts, and broker-style web/mobile workflows must pass the acceptance tests defined by
+ADR-0018 before the product can be called complete.
+
+See [docs/architecture.md](docs/architecture.md) for the current technical design and
+[docs/decisions/](docs/decisions/) for the accepted decisions.
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -181,9 +196,9 @@ that review is the whole value of the suite:
 uv run python -m tests.golden.regenerate
 ```
 
-## Users trade with each other, and the maker sets the price
+## Legacy exchange prototype: peer matching (not part of the CFD product)
 
-Phase 7 adds an optional real limit order book: when `TENGINE_INTERNAL_MATCHING=1`, an
+**Legacy implementation note — this behavior is not the accepted product model and must not be enabled for CFD customer trading.** The current prototype adds an optional internal limit order book: when `TENGINE_INTERNAL_MATCHING=1`, an
 arriving order is matched against other accounts' resting orders in strict price-then-arrival
 order, before anything touches the outside market. It **composes with** the quote-driven
 model rather than replacing it. This option is **disabled by default**, so a shared demo
