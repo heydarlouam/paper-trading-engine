@@ -45,7 +45,7 @@ class FeeModel(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ZeroFees:
-    """Commission-free. The realistic default for US equities."""
+    """Explicitly selected commission-free model, mainly for isolated tests."""
 
     def compute(
         self,
