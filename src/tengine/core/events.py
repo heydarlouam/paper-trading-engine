@@ -614,7 +614,6 @@ class AccountValuationUpdated(Event):
 
     account_id: AccountId
     balance: Money
-    cash: Money
     equity: Money
     used_margin: Money
     free_margin: Money
@@ -622,13 +621,6 @@ class AccountValuationUpdated(Event):
     unrealized_pnl: Money
     realized_pnl: Money
     fees: Money
-    maintenance_requirement: Money
-    excess: Money
-    deficiency: Money
-    margin_ratio_bps: int | None
-    stale_marks: bool
-    pending_margin: Money
-    pending_cash: Money
 
 
 # --------------------------------------------------------------------------------------
