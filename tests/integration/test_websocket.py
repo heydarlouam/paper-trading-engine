@@ -49,7 +49,6 @@ def register(client: TestClient, email: str, mode: str | None = None) -> tuple[s
     return tokens["access_token"], account
 
 
-
 class TestAuthentication:
     def test_a_valid_token_is_accepted(self, client: TestClient) -> None:
         with client:
@@ -223,4 +222,3 @@ class TestStreaming:
                 # missing, Alice's acceptance would have arrived before it.
                 received = json.loads(bob_socket.receive_text())
                 assert received["event_type"] == "market.quote"
-
