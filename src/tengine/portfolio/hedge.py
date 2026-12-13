@@ -92,9 +92,12 @@ class HedgePortfolioState:
             (
                 leg.position.unrealized_pnl(mark, self.multiplier(leg.position.instrument_id))
                 for leg in self.positions(account_id)
-                if (mark := mark_for_position(
-                    marks, leg.position.instrument_id, is_long=leg.position.is_long
-                )) is not None
+                if (
+                    mark := mark_for_position(
+                        marks, leg.position.instrument_id, is_long=leg.position.is_long
+                    )
+                )
+                is not None
             ),
             Money.zero(),
         )
