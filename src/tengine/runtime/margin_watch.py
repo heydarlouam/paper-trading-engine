@@ -121,9 +121,11 @@ class MarginWatch:
         emitted: list[Event] = []
 
         for account_id in self._gate.books.account_ids():
-            # Stop-out valuation deliberately includes the last quote even when stale:
-            # if the market is closed, that is the price the user instructed us to use.
-            snapshot = self._gate.snapshot(account_id, now, include_stale_marks=True)
+            snapshot = self._gate.snapshot(account_id, now)
+            if snapshot.has_stale_marks:
+                # A stale or missing quote is not an executable liquidation price.
+                # Defer the whole account until every open leg has a fresh close-side mark.
+                continue
             assessment = assess(snapshot, self._gate.policy)
 
             # The sweep has already valued the account, so sampling here costs nothing
@@ -149,14 +151,14 @@ class MarginWatch:
         return emitted
 
     async def _liquidate(self, account_id: AccountId, now_ns: int) -> list[Event]:
-        """Cancel every working order and close every position at its last quote.
+        """Cancel working orders and close positions using fresh executable quotes.
 
-        The stop-out command is distinct from an ordinary market order: it executes at
-        the last known Bid for longs or Ask for shorts, even while the market is closed.
+        The sweep calls this only after every open leg has a fresh quote. Longs close at
+        Bid and shorts at Ask; stale or missing prices never manufacture a forced fill.
         """
-        snapshot = self._gate.snapshot(
-            account_id, now_ns, include_stale_marks=True
-        )
+        snapshot = self._gate.snapshot(account_id, now_ns)
+        if snapshot.has_stale_marks:
+            return []
         produced: list[Event] = []
 
         # Pending orders are not positions and incur no commission. Cancel all of them

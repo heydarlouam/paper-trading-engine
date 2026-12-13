@@ -136,11 +136,11 @@ async def test_positive_equity_never_triggers_stop_out(scenario: Scenario) -> No
     assert scenario.watch.liquidations == 0
 
 
-async def test_negative_equity_closes_position_at_last_quote_even_when_stale(
+async def test_negative_equity_closes_position_at_fresh_executable_quote(
     scenario: Scenario,
 ) -> None:
+    scenario.gate.staleness = StalenessTracker(threshold_ns=120 * SECOND_NS)
     await open_the_position(scenario)
-    scenario.gate.staleness = StalenessTracker(threshold_ns=30 * SECOND_NS)
     await scenario.quote("40")
 
     emitted = await scenario.beat()
@@ -152,6 +152,20 @@ async def test_negative_equity_closes_position_at_last_quote_even_when_stale(
     assert scenario.position.is_zero
     assert scenario.watch.liquidations == 1
     assert scenario.gate.books.ledger.is_balanced
+
+
+async def test_negative_equity_does_not_trigger_stop_out_from_a_stale_quote(
+    scenario: Scenario,
+) -> None:
+    scenario.gate.staleness = StalenessTracker(threshold_ns=30 * SECOND_NS)
+    await open_the_position(scenario)
+    await scenario.quote("40")
+
+    emitted = await scenario.beat()
+
+    assert emitted == []
+    assert scenario.position == Quantity.from_int(200)
+    assert scenario.watch.liquidations == 0
 
 
 async def test_negative_equity_cancels_pending_orders_without_a_fill_or_fee(
