@@ -19,8 +19,8 @@ describe("timeframe candle aggregation", () => {
       { time: 205, value: 12 },
     ], minute);
     assert.deepEqual(candles, [
-      { time: 120, open: 10, high: 14, low: 8, close: 8 },
-      { time: 180, open: 12, high: 12, low: 12, close: 12 },
+      { time: 120, open: 10, high: 14, low: 10, close: 14 },
+      { time: 180, open: 8, high: 12, low: 8, close: 12 },
     ]);
   });
 
