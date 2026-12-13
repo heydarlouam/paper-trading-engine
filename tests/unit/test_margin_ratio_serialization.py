@@ -34,6 +34,7 @@ def valuation(level: int | None) -> AccountValuationUpdated:
         fees=Money.zero(),
     )
 
+
 def status(ratio: int | None) -> MarginStatusChanged:
     return MarginStatusChanged(
         ts_ns=1,
