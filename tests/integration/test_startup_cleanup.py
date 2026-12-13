@@ -56,8 +56,8 @@ class RecordingJournal(EventJournal):
 
     opened: ClassVar[list[RecordingJournal]] = []
 
-    def __init__(self, path: Path) -> None:
-        super().__init__(path)
+    def __init__(self, path: Path, *, sync_on_append: bool = False) -> None:
+        super().__init__(path, sync_on_append=sync_on_append)
         RecordingJournal.opened.append(self)
 
 
