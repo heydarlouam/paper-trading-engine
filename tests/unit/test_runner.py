@@ -513,13 +513,9 @@ class TestFailureIsolation:
             raise RuntimeError("simulated preflight failure")
 
         with pytest.raises(RuntimeError, match="simulated preflight failure"):
-            await runner.submit_checked(
-                submit(1, "refused", OrderType.MARKET), fail_precondition
-            )
+            await runner.submit_checked(submit(1, "refused", OrderType.MARKET), fail_precondition)
 
-    async def test_a_failure_after_journalling_stops_the_writer(
-        self, runner: EngineRunner
-    ) -> None:
+    async def test_a_failure_after_journalling_stops_the_writer(self, runner: EngineRunner) -> None:
         """Never keep trading after durable history moved but live state did not."""
 
         runner.engine = ExplodingEngine()
@@ -539,9 +535,7 @@ class TestFailureIsolation:
             raise RuntimeError("simulated preflight failure")
 
         with pytest.raises(RuntimeError):
-            await runner.submit_checked(
-                submit(1, "refused", OrderType.MARKET), fail_precondition
-            )
+            await runner.submit_checked(submit(1, "refused", OrderType.MARKET), fail_precondition)
         await runner.submit(submit(2, "o1", OrderType.MARKET))
         assert runner.processed == 1, "the failed event was not counted as processed"
 
