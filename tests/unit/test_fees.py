@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from tengine.core.events import Side
+from tengine.core.events import OrderFilled, OrderType, Side
 from tengine.core.fixed import Money, Price, Quantity
 from tengine.engine.fees import BasisPointFees, FeeModel, PerLotFees, PerUnitFees, ZeroFees
+from tengine.engine.state import EngineState
+from tests.support import AAPL, quote, submit
 
 
 def charge(model: FeeModel, quantity: int = 100, price: str = "50", multiplier: int = 1) -> Money:
@@ -38,6 +40,24 @@ class TestEngineDefaultFees:
             price=Price.parse("100"),
             quantity=Quantity.parse("0.01"),
         ) == Money.parse("0.40")
+
+
+def test_engine_notional_commission_uses_instrument_contract_multiplier() -> None:
+    engine = EngineState(
+        fee_model=BasisPointFees(bps=10),
+        multipliers={AAPL: 100},
+    )
+    engine.apply(submit(1, "multiplier-fee", OrderType.MARKET, side=Side.BUY, quantity=1))
+
+    fills = [
+        event
+        for event in engine.apply(quote(2, "99", "100"))
+        if isinstance(event, OrderFilled)
+    ]
+
+    assert len(fills) == 1
+    # 1 lot x 100 underlying units x $100 Ask x 10 bps = $10 commission.
+    assert fills[0].fees == Money.parse("10")
 
 
 class TestPerUnitFees:
