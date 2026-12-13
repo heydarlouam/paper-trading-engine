@@ -101,11 +101,12 @@ class Settings:
     """
 
     feed: str = field(default_factory=lambda: _env("FEED", "none").lower())
-    """Which market data source to run: ``none``, ``synthetic``, ``binance``, ``alpaca``.
+    """Which market data source to run: ``none``, ``synthetic``, ``binance``, ``alpaca``, or ``biquote``.
 
-    ``none`` in tests, which drive every market event by hand -- a background feed
-    filling orders mid-assertion is the nondeterminism the engine design exists to
-    avoid. ``synthetic`` keeps a deployed demo alive without an external dependency.
+    ``none`` is used by deterministic tests, which drive market events by hand.
+    ``synthetic`` is for local development and repeatable tests. ``biquote`` is the
+    selected live CFD product feed. Binance and Alpaca adapters remain available for
+    legacy and adapter testing; they are not automatic backups for BiQuote.
     """
 
     feed_interval_seconds: float = 1.0

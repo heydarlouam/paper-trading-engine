@@ -83,9 +83,12 @@ orders**. A print is not an executable Bid/Ask and does not prove that liquidity
 available at that price. Quote size caps simulated fills; adverse slippage is applied
 according to the configured fill model.
 
-The CFD terminal does not render a depth ladder or tape. BiQuote provides Bid/Ask, not
-verified market depth. Any displayed provider size is not a public order book and must
-not be described as measured liquidity.
+The CFD terminal does not render a depth ladder or tape. BiQuote provides Bid/Ask
+prices only and no verified depth. The adapter supplies a configured displayed-size
+assumption (currently 1,000,000 underlying units per side by default) because the fill
+model requires finite capacity. It is converted to lots at the feed boundary. This is
+demo execution capacity, not provider-reported volume, observed liquidity, or market
+depth; it must never be labelled or exposed as such.
 
 ## Account and margin model
 
