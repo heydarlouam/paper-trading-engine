@@ -162,4 +162,10 @@ class TestTheBookEndpoint:
             "quote_ts_ns": None,
             "last_trade": None,
             "reference": None,
+            "index_price": None,
+            "index_ts_ns": None,
+            "mark_price": None,
+            "mark_ts_ns": None,
+            "mark_index_price": None,
+            "mark_premium_bps": None,
         }
