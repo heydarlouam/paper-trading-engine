@@ -78,6 +78,7 @@ class ProjectedRows:
     positions: tuple[models.Position, ...]
     hedge_positions: tuple[models.HedgePositionRecord, ...]
     balances: tuple[models.Balance, ...]
+    admin_adjustments: tuple[models.AdminAdjustment, ...]
 
 
 async def read_read_model(session: AsyncSession) -> ProjectedRows:
@@ -98,6 +99,9 @@ async def read_read_model(session: AsyncSession) -> ProjectedRows:
             (await session.execute(select(models.HedgePositionRecord))).scalars().all()
         ),
         balances=tuple((await session.execute(select(models.Balance))).scalars().all()),
+        admin_adjustments=tuple(
+            (await session.execute(select(models.AdminAdjustment))).scalars().all()
+        ),
     )
 
 

@@ -76,6 +76,33 @@ async def _filled_order(app: FastAPI, client: httpx.AsyncClient) -> tuple[Trader
     return trader, placed.json()["id"]
 
 
+async def _admin_credit_message(
+    app: FastAPI, client: httpx.AsyncClient, reason: str = "projection drift fixture"
+) -> str:
+    """Promote a fresh user to admin and credit another account, returning the key.
+
+    The adjustment goes through the real endpoint, so the journal holds a real
+    ``AdminBalanceAdjusted`` event and the audit row is whatever production wrote.
+    """
+    admin = await Trader(client, f"projection-admin-{uuid4()}@example.com").register()
+    async with app.state.session_factory() as session:
+        mark_unscoped(session)
+        user = (
+            await session.execute(select(models.User).where(models.User.email == admin.email))
+        ).scalar_one()
+        user.is_admin = True
+        await session.commit()
+    target = await Trader(client, f"projection-target-{uuid4()}@example.com").register()
+    key = f"adjust-{uuid4()}"
+    response = await client.post(
+        f"/admin/accounts/{target.account_id}/adjustments",
+        headers={**admin.headers, "Idempotency-Key": key},
+        json={"direction": "CREDIT", "amount": "12.34", "reason": reason},
+    )
+    assert response.status_code == 201, response.text
+    return key
+
+
 class TestHealth:
     async def test_a_consistent_projection_reports_no_problems(
         self, app: FastAPI, client: httpx.AsyncClient
@@ -513,6 +540,214 @@ class TestFieldLevelDetection:
         assert any(
             "balance" in problem and "not in the journal" in problem for problem in report.problems
         )
+
+    async def test_an_order_position_id_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        _trader, order_id = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = await session.get(models.Order, order_id)
+            assert row is not None
+            row.position_id = "ghost-position"
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(order_id in problem and "position_id" in problem for problem in report.problems)
+
+    async def test_a_fill_position_id_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.Fill))).scalars().first()
+            assert row is not None
+            row.position_id = "ghost-leg"
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any("fill" in problem and "position_id" in problem for problem in report.problems)
+        assert any("ghost-leg" in problem for problem in report.problems)
+
+    async def test_a_ledger_idempotency_key_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.LedgerEntry))).scalars().first()
+            assert row is not None
+            row.idempotency_key = "corrupted-key"
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "ledger entry" in problem and "idempotency_key" in problem
+            for problem in report.problems
+        )
+
+    async def test_a_missing_admin_adjustment_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _admin_credit_message(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.AdminAdjustment))).scalars().one()
+            adjustment_id = row.id
+            await session.delete(row)
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "admin adjustment" in problem and "missing" in problem for problem in report.problems
+        )
+
+        # A deleted audit row is restored from the journal by a rebuild.
+        await rebuild_projections(
+            journal=app.state.journal,
+            session_factory=app.state.session_factory,
+            fee_model=PerLotFees(),
+            multipliers=await _multipliers(app),
+        )
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            restored = await session.get(models.AdminAdjustment, adjustment_id)
+            assert restored is not None
+        assert (await _drift(app)).consistent
+
+    async def test_an_admin_adjustment_field_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _admin_credit_message(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.AdminAdjustment))).scalars().one()
+            row.reason = "edited after the fact"
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "admin adjustment" in problem and "reason" in problem for problem in report.problems
+        )
+        assert any(
+            "edited after the fact" in problem and "projection drift fixture" in problem
+            for problem in report.problems
+        )
+
+    async def test_an_unexpected_admin_adjustment_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _admin_credit_message(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            existing = (await session.execute(select(models.AdminAdjustment))).scalars().one()
+            session.add(
+                models.AdminAdjustment(
+                    id="adjustment-not-in-the-journal",
+                    account_id=existing.account_id,
+                    actor_user_id=existing.actor_user_id,
+                    direction="CREDIT",
+                    amount=Money.parse("1"),
+                    reason="never happened",
+                    idempotency_key=f"unexpected-{uuid4()}",
+                    created_at_ns=1,
+                )
+            )
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any("adjustment-not-in-the-journal" in problem for problem in report.problems)
+
+    async def test_a_corrupted_admin_adjustment_stops_a_rebuild(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        """The audit table is append-only, so a rebuild refuses rather than rewrites it.
+
+        ``clear_read_model`` does not delete ``admin_adjustments`` (it is an audit log,
+        not a cache), so a corrupted row cannot be repaired by replay: the writer
+        compares the event with the row and raises. This test pins that behaviour so the
+        limitation stays visible instead of becoming a silent inconsistency.
+        """
+        await _admin_credit_message(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.AdminAdjustment))).scalars().one()
+            row.reason = "edited after the fact"
+
+        with pytest.raises(ValueError, match="idempotency key reused"):
+            await rebuild_projections(
+                journal=app.state.journal,
+                session_factory=app.state.session_factory,
+                fee_model=PerLotFees(),
+                multipliers=await _multipliers(app),
+            )
+
+        # The refused rebuild rolled back, so the rest of the read model is intact and
+        # the corruption is still reported rather than half-repaired.
+        report = await _drift(app)
+        assert any("reason" in problem for problem in report.problems)
+
+    async def test_a_rebuild_restores_position_ids_and_entry_keys(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        _trader, order_id = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            order = await session.get(models.Order, order_id)
+            assert order is not None
+            order.position_id = "ghost-position"
+            fill = (await session.execute(select(models.Fill))).scalars().first()
+            assert fill is not None
+            original_fill_position = fill.position_id
+            fill.position_id = "ghost-leg"
+            entry = (await session.execute(select(models.LedgerEntry))).scalars().first()
+            assert entry is not None
+            entry.idempotency_key = "corrupted-key"
+
+        assert not (await _drift(app)).consistent
+
+        await rebuild_projections(
+            journal=app.state.journal,
+            session_factory=app.state.session_factory,
+            fee_model=PerLotFees(),
+            multipliers=await _multipliers(app),
+        )
+
+        report = await _drift(app)
+        assert report.consistent, report.problems
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            rebuilt_order = await session.get(models.Order, order_id)
+            assert rebuilt_order is not None
+            # This order has no target position, so the journal says None -- and the
+            # rebuild must produce exactly that, not "ghost-position".
+            assert rebuilt_order.position_id is None
+            rebuilt_fill = (await session.execute(select(models.Fill))).scalars().first()
+            assert rebuilt_fill is not None
+            # The check above already proved this value is the journal's; here we only
+            # show the rebuild wrote that same value back over the corrupted one.
+            assert rebuilt_fill.position_id == original_fill_position
+            assert rebuilt_fill.position_id != "ghost-leg"
+            rebuilt_entry = (await session.execute(select(models.LedgerEntry))).scalars().first()
+            assert rebuilt_entry is not None
+            assert rebuilt_entry.idempotency_key.endswith("#0")
 
     async def test_a_rebuild_repairs_every_covered_projection(
         self, app: FastAPI, client: httpx.AsyncClient

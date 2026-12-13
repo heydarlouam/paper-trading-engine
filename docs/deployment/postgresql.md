@@ -104,14 +104,28 @@ Guarantees:
   double anything. Verified on SQLite and PostgreSQL.
 - **Drift is detectable without a second source of truth.**
   `runtime.recovery.check_projections` replays the journal in memory and compares every
-  derived table with the result: orders (identity, terms and status), fills, ledger
-  entries, netted positions, hedge positions and balances. It reports missing rows
+  derived table with the result: orders (identity, terms, status and target position),
+  fills (amounts and position), ledger entries (amounts and idempotency key), netted
+  positions, hedge positions, balances and admin adjustments. It reports missing rows
   (projection behind the journal), field-level mismatches that name the field and both
   values, and rows the journal never produced. Every expected value comes from the
   replay, never from the tables being checked. It writes nothing, so it is safe to run
   while the process serves traffic. Verified by deleting or corrupting one projection
   type at a time, including a hedge leg that changed instrument -- a different position,
   not an edit.
+- **Three limits, stated precisely.**
+  - `admin_adjustments` is checked column by column except `created_at_ns`, which the
+    checker treats as presentation rather than material. Every other column comes
+    straight from the `AdminBalanceAdjusted` event.
+  - The audit table is append-only: a rebuild re-inserts a deleted adjustment, but it
+    does **not** clear or rewrite an existing row. A corrupted audit row therefore
+    makes the rebuild refuse (the writer sees the same idempotency key with different
+    data) rather than silently correct it. Repair it by hand.
+  - Fill `position_id` is a projection key, not a journal field: the checker rebuilds
+    it the same way the writer does -- `legacy:<account>:<instrument>` before hedge
+    mode, otherwise the event's `position_id` or the order ID. It is derived from
+    replayed events only, but it is derived, so a change in that rule is a projection
+    change, not an integrity failure.
 - **Rebuild repairs it.** `runtime.recovery.rebuild_projections` clears the read model
   and replays the journal with the same fee model and contract multipliers the live
   runtime uses. Those arguments are required: a silent default would produce plausible

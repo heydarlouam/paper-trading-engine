@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tengine.core.events import (
+    AdminBalanceAdjusted,
     InstrumentId,
     OrderAccepted,
     OrderAmended,
@@ -134,6 +135,7 @@ class _ExpectedOrder:
     filled_quantity: int
     limit_price: int | None
     stop_price: int | None
+    position_id: str | None
 
 
 _ORDER_FIELDS = (
@@ -147,9 +149,20 @@ _ORDER_FIELDS = (
     "filled_quantity",
     "limit_price",
     "stop_price",
+    "position_id",
 )
-_FILL_FIELDS = ("order_id", "account_id", "instrument_id", "side", "price", "quantity", "fees")
-_ENTRY_FIELDS = ("txn_id", "account_id", "account_type", "debit", "credit")
+_FILL_FIELDS = (
+    "order_id",
+    "account_id",
+    "instrument_id",
+    "side",
+    "price",
+    "quantity",
+    "fees",
+    "position_id",
+)
+_ENTRY_FIELDS = ("txn_id", "account_id", "account_type", "debit", "credit", "idempotency_key")
+_ADMIN_FIELDS = ("account_id", "actor_user_id", "direction", "amount", "reason", "idempotency_key")
 _POSITION_FIELDS = ("quantity", "cost_basis", "realized_pnl")
 _HEDGE_FIELDS = ("account_id", "instrument_id", "quantity", "cost_basis", "realized_pnl")
 _TERMINAL_STATUSES = frozenset({"FILLED", "CANCELED", "REJECTED", "EXPIRED"})
@@ -188,8 +201,10 @@ async def check_projections(
     """Compare the read model with what the journal says it should be.
 
     The journal is replayed into memory -- the same pure functions the live runtime
-    uses -- and the result is compared with every derived table: orders (identity, terms
-    and status), fills, ledger entries, netted positions, hedge positions and balances.
+    uses -- and the result is compared with every derived table: orders (identity, terms,
+    status and target position), fills (amounts and position), ledger entries (amounts
+    and idempotency key), netted positions, hedge positions, balances and admin
+    adjustments (every column except the event timestamp).
     Each comparison reports the field that differs, so the answer names the corruption
     instead of announcing that one exists.
 
@@ -197,6 +212,12 @@ async def check_projections(
     report is an instruction to rebuild, which is safe precisely because these tables are
     derived. A checker that repaired would be a second writer with its own opinion about
     what the journal meant.
+
+    Two things are deliberately not checked: ``created_at_ns``, which is presentation
+    rather than meaning, and the ordering of rows, which carries no information. And
+    ``admin_adjustments`` is an append-only audit table rather than a cache -- a rebuild
+    re-inserts a deleted row but refuses to overwrite a corrupted one, so that repair is
+    manual.
     """
     engine = EngineState(fee_model=fee_model)
     books = Bookkeeper(multipliers)
@@ -204,6 +225,7 @@ async def check_projections(
     expected_orders: dict[str, dict[str, object]] = {}
     expected_fills: dict[str, tuple[object, ...]] = {}
     expected_entries: dict[str, tuple[object, ...]] = {}
+    expected_adjustments: dict[str, tuple[object, ...]] = {}
     last_seq = 0
 
     def record_order(event: OrderSubmitted) -> None:
@@ -218,6 +240,7 @@ async def check_projections(
             "filled_quantity": 0,
             "limit_price": _raw(event.limit_price),
             "stop_price": _raw(event.stop_price),
+            "position_id": None if event.position_id is None else str(event.position_id),
         }
 
     def set_status(order_id: str, status: str) -> None:
@@ -228,6 +251,18 @@ async def check_projections(
         if order["status"] in _TERMINAL_STATUSES and status == "PENDING":
             return
         order["status"] = status
+
+    def fill_position_id(event: OrderFilled) -> str:
+        """The fill's position key, computed the same way the writer computes it.
+
+        Both branches are functions of the journal alone: the legacy key is built from
+        the event's account and instrument, and the hedge key is the event's own
+        ``position_id`` (or the order ID for an opening fill). Hedge mode is known from
+        the replayed ``HedgeModeActivated`` event, not from the tables.
+        """
+        if not books.hedge_mode_active:
+            return f"legacy:{event.account_id}:{event.instrument_id}"
+        return str(event.position_id or event.order_id)
 
     def record_output(event: object) -> None:
         if isinstance(event, OrderAmended):
@@ -255,6 +290,7 @@ async def check_projections(
                 event.price.raw,
                 event.quantity.raw,
                 event.fees.raw,
+                fill_position_id(event),
             )
         elif isinstance(event, OrderAccepted):
             set_status(str(event.order_id), "PENDING")
@@ -271,6 +307,18 @@ async def check_projections(
         transactions = books.apply(event)
         transactions.extend(books.apply_all(produced))
         last_seq = record.seq
+
+        if isinstance(event, AdminBalanceAdjusted):
+            # Every column is a field of the event or of its transaction, so this table
+            # is checkable in full. ``created_at_ns`` is the event timestamp.
+            expected_adjustments[event.adjustment_id] = (
+                str(event.account_id),
+                event.actor_user_id,
+                event.direction.value,
+                event.amount.raw,
+                event.reason,
+                event.idempotency_key,
+            )
 
         if isinstance(event, OrderSubmitted):
             rejected = any(
@@ -291,6 +339,7 @@ async def check_projections(
                     _value(entry.account),
                     entry.debit.raw,
                     entry.credit.raw,
+                    f"{transaction.idempotency_key}#{index}",
                 )
 
     orders: dict[str, _ExpectedOrder] = {
@@ -330,6 +379,7 @@ async def check_projections(
     projected_positions = {(row.account_id, row.instrument_id): row for row in rows.positions}
     projected_hedges = {row.position_id: row for row in rows.hedge_positions}
     projected_balances = {(row.account_id, row.currency): row for row in rows.balances}
+    projected_adjustments = {row.id: row for row in rows.admin_adjustments}
 
     for order_id, order in orders.items():
         order_row = projected_orders.get(order_id)
@@ -350,6 +400,7 @@ async def check_projections(
                 order.filled_quantity,
                 order.limit_price,
                 order.stop_price,
+                order.position_id,
             ),
             (
                 order_row.account_id,
@@ -362,6 +413,7 @@ async def check_projections(
                 order_row.filled_quantity.raw,
                 _raw(order_row.limit_price),
                 _raw(order_row.stop_price),
+                order_row.position_id,
             ),
             problems,
         )
@@ -388,6 +440,7 @@ async def check_projections(
                 fill_row.price.raw,
                 fill_row.quantity.raw,
                 fill_row.fees.raw,
+                fill_row.position_id,
             ),
             problems,
         )
@@ -412,6 +465,7 @@ async def check_projections(
                 entry_row.account_type,
                 entry_row.debit.raw,
                 entry_row.credit.raw,
+                entry_row.idempotency_key,
             ),
             problems,
         )
@@ -419,6 +473,35 @@ async def check_projections(
         if projected_entry_id not in expected_entries:
             problems.append(
                 f"ledger entry {projected_entry_id} is in the projection and not in the journal"
+            )
+
+    for adjustment_id, expected_adjustment in expected_adjustments.items():
+        adjustment_row = projected_adjustments.get(adjustment_id)
+        if adjustment_row is None:
+            problems.append(
+                f"admin adjustment {adjustment_id} is in the journal "
+                "and missing from the projection"
+            )
+            continue
+        _compare(
+            f"admin adjustment {adjustment_id}",
+            _ADMIN_FIELDS,
+            expected_adjustment,
+            (
+                adjustment_row.account_id,
+                adjustment_row.actor_user_id,
+                adjustment_row.direction,
+                adjustment_row.amount.raw,
+                adjustment_row.reason,
+                adjustment_row.idempotency_key,
+            ),
+            problems,
+        )
+    for projected_adjustment_id in projected_adjustments:
+        if projected_adjustment_id not in expected_adjustments:
+            problems.append(
+                f"admin adjustment {projected_adjustment_id} is in the projection "
+                "and not in the journal"
             )
 
     for (account_id, instrument_id), expected_position in expected_positions.items():
