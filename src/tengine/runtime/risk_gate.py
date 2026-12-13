@@ -164,11 +164,15 @@ class RiskGate:
         valid_side = target is not None and current.side is (
             Side.SELL if target.is_long else Side.BUY
         )
+        # Members of one protection group are alternative exits. When a partial
+        # fill shrinks the position, the runner amends each sibling sequentially in
+        # the same writer step; the not-yet-amended sibling may temporarily retain
+        # its old leaves. Validate this amendment against other reservations and the
+        # target position, not against that transient sibling size.
         valid_size = (
             target is not None
             and new_leaves.is_positive
-            and other_reserved + max(new_leaves, group_reserved)
-            <= abs(Quantity(target.quantity.raw))
+            and other_reserved + new_leaves <= abs(Quantity(target.quantity.raw))
         )
         if valid_side and valid_size:
             return None
