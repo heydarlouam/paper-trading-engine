@@ -66,7 +66,7 @@ class JournalRecord:
 class EventJournal:
     """Append-only JSONL journal. Assigns monotonic sequence numbers from 1."""
 
-    __slots__ = ("_handle", "_last_seq", "_sync_on_append", "path")
+    __slots__ = ("_failed", "_handle", "_last_seq", "_sync_on_append", "path")
 
     def __init__(self, path: Path | str, *, sync_on_append: bool = False) -> None:
         """Open (creating if needed) and repair any torn trailing record.
@@ -78,6 +78,7 @@ class EventJournal:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._sync_on_append = sync_on_append
+        self._failed = False
         self._last_seq = self._repair_and_scan()
         self._handle: IO[str] = self.path.open("a", encoding="utf-8", newline="\n")
 
@@ -128,6 +129,8 @@ class EventJournal:
         place.
         """
         handle = self._handle
+        if self._failed:
+            return "journal is in a failed write state; reopen it after recovery"
         if handle.closed:
             return "journal handle is closed"
         try:
@@ -143,25 +146,53 @@ class EventJournal:
 
     # ---- writing ------------------------------------------------------------
 
+    @property
+    def failed(self) -> bool:
+        """Whether a write or durability operation failed and the journal must be reopened."""
+        return self._failed
+
     def append(self, event: Event) -> JournalRecord:
         """Append one event and return it with its assigned sequence number."""
+        if self._failed:
+            raise RuntimeError("journal is in a failed write state; reopen it after recovery")
         seq = self._last_seq + 1
         record = encode_event(event)
         record["seq"] = seq
 
-        self._handle.write(dumps_canonical(record) + "\n")
-        self._handle.flush()
-        if self._sync_on_append:
-            os.fsync(self._handle.fileno())
+        try:
+            self._handle.write(dumps_canonical(record) + "\n")
+            self._handle.flush()
+            if self._sync_on_append:
+                os.fsync(self._handle.fileno())
+        except Exception:
+            # A failed write/fsync has an ambiguous commit outcome. Never reuse the
+            # sequence number or accept more events in this process.
+            self._failed = True
+            raise
 
         self._last_seq = seq
         return JournalRecord(seq=seq, event=event)
 
     def append_all(self, events: list[Event]) -> list[JournalRecord]:
-        """Append a batch, fsyncing once at the end rather than per record."""
-        written = [self.append(event) for event in events]
-        if self._sync_on_append and written:
-            os.fsync(self._handle.fileno())
+        """Append a batch and sync it once, preserving one durable batch boundary."""
+        if self._failed:
+            raise RuntimeError("journal is in a failed write state; reopen it after recovery")
+        written: list[JournalRecord] = []
+        try:
+            for event in events:
+                seq = self._last_seq + 1
+                record = encode_event(event)
+                record["seq"] = seq
+                self._handle.write(dumps_canonical(record) + "\n")
+                self._last_seq = seq
+                written.append(JournalRecord(seq=seq, event=event))
+            if written:
+                self._handle.flush()
+                if self._sync_on_append:
+                    os.fsync(self._handle.fileno())
+        except Exception:
+            self._failed = True
+            raise
         return written
 
     # ---- reading ------------------------------------------------------------
