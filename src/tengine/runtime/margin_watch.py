@@ -156,6 +156,7 @@ class MarginWatch:
                 quantity=abs(Quantity(exposure.quantity.raw)),
                 price=quote.bid if is_long else quote.ask,
             )
+
             def still_matches(
                 target_exposure: PositionExposure = exposure,
                 target_quote: MarketQuote = quote,
@@ -171,7 +172,11 @@ class MarginWatch:
                     owner_account_id, self._clock.now_ns(), include_stale_marks=True
                 )
                 current_exposure = next(
-                    (item for item in current.positions if item.position_id == target_exposure.position_id),
+                    (
+                        item
+                        for item in current.positions
+                        if item.position_id == target_exposure.position_id
+                    ),
                     None,
                 )
                 if current_exposure is None:
