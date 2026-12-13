@@ -292,7 +292,9 @@ class TestProcessing:
     ) -> None:
         await runner.submit(HedgeModeActivated(ts_ns=0))
         await runner.submit(deposit("100000"))
-        await runner.submit(submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10))
+        await runner.submit(
+            submit(1, "manual-close-open", OrderType.MARKET, side=Side.BUY, quantity=10)
+        )
         await runner.submit(quote(2, "99", "100"))
 
         position_id = PositionId("manual-close-open")
@@ -360,7 +362,8 @@ class TestProcessing:
         # and both protective leaves must be reconciled before the next quote.
         partial = await runner.submit(quote(5, "99", "100", bid_size=5))
         close_fill = next(
-            event for event in partial
+            event
+            for event in partial
             if isinstance(event, OrderFilled) and event.order_id == close_id
         )
         assert close_fill.quantity == Quantity.parse("5")
@@ -377,12 +380,10 @@ class TestProcessing:
         # protective stop wins the shared group and retires the manual close.
         stopped = await runner.submit(quote(6, "89", "90", bid_size=5))
         assert any(
-            isinstance(event, OrderFilled) and event.order_id == stop_id
-            for event in stopped
+            isinstance(event, OrderFilled) and event.order_id == stop_id for event in stopped
         )
         assert not any(
-            isinstance(event, OrderFilled) and event.order_id == close_id
-            for event in stopped
+            isinstance(event, OrderFilled) and event.order_id == close_id for event in stopped
         )
         assert runner.engine.order(close_id) is None
         assert runner.engine.order(stop_id) is None
@@ -440,13 +441,9 @@ class TestProcessing:
         )
 
         first = await runner.submit(quote(5, "111", "112", bid_size=5))
-        assert any(
-            isinstance(event, OrderFilled) and event.order_id == close_id
-            for event in first
-        )
+        assert any(isinstance(event, OrderFilled) and event.order_id == close_id for event in first)
         assert not any(
-            isinstance(event, OrderFilled) and event.order_id == take_profit_id
-            for event in first
+            isinstance(event, OrderFilled) and event.order_id == take_profit_id for event in first
         )
         stop_order = runner.engine.order(stop_id)
         take_profit_order = runner.engine.order(take_profit_id)
@@ -456,8 +453,7 @@ class TestProcessing:
 
         second = await runner.submit(quote(6, "112", "113", bid_size=5))
         assert any(
-            isinstance(event, OrderFilled) and event.order_id == close_id
-            for event in second
+            isinstance(event, OrderFilled) and event.order_id == close_id for event in second
         )
         assert runner.books.position_by_id(position_id).is_flat
         assert runner.engine.order(stop_id) is None
