@@ -432,9 +432,15 @@ class TestMarketEventDeduplication:
         restored = EngineState()
         restored.restore(engine.to_snapshot())
         assert restored.apply(market) == []
+        # The persisted trade timestamp still rejects an older print after recovery.
+        assert restored.apply(trade(1, "98", 10)) == []
+        snapshot = restored.to_snapshot()
+        assert snapshot["print_timestamps"] == [["AAPL", "2"]]
+        assert snapshot["prints"] == [["AAPL", "99"]]
+        assert snapshot["print_sizes"] == [["AAPL", "5"]]
         order = restored.order(OrderId("trade-dedup"))
         assert order is not None
-        assert order.leaves_quantity == Quantity.parse("5")
+        assert order.leaves_quantity == Quantity.parse("10")
 
 
 class TestCancellation:
