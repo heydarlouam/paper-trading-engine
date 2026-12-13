@@ -18,7 +18,7 @@ from httpx import ASGITransport
 
 from tengine.api.app import create_app
 from tengine.api.config import Settings
-from tests.integration.conftest import ASK, BID, LOT, MID, PASSWORD, SYMBOL, Trader
+from tests.integration.conftest import ASK, BID, LOT, PASSWORD, SYMBOL, Trader
 
 
 class TestRegistrationAndAuth:
