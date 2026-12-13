@@ -136,7 +136,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await seed_instruments(session, config.symbols)
                 multipliers = await load_instrument_multipliers(session)
 
-            journal = EventJournal(config.journal_path, sync_on_append=config.journal_sync_on_append)
+            journal = EventJournal(
+                config.journal_path, sync_on_append=config.journal_sync_on_append
+            )
 
             async def _close_journal() -> None:
                 journal.close()
