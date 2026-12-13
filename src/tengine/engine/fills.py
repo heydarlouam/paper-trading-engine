@@ -122,18 +122,30 @@ class QuoteDrivenFillModel:
             displayed = quote.ask_size if side.is_buy else quote.bid_size
             remaining = displayed
 
+            filled_groups: set[tuple[PositionId, str]] = set()
             for order in self._live_for_side(book, side, newly_triggered):
                 if not remaining.is_positive:
                     break
+                group_id = order.protection_group_id
+                position_id = order.position_id
+                group = (
+                    (position_id, group_id)
+                    if position_id is not None and group_id is not None
+                    else None
+                )
+                if group is not None and group in filled_groups:
+                    continue
                 fill = self._fill_against(
                     order,
                     reference=reference,
                     remaining=remaining,
-                    displayed=displayed,
+                    available=remaining,
                 )
                 if fill is not None:
                     fills.append(fill)
                     remaining = remaining - fill.quantity
+                    if group is not None:
+                        filled_groups.add(group)
 
         return MatchResult(triggers=tuple(triggers), fills=tuple(fills))
 
@@ -153,22 +165,10 @@ class QuoteDrivenFillModel:
         live.extend(book.resting(side))
         live.sort(key=lambda order: self._quote_priority(order, side))
 
-        # SL, TP, and a manual market close attached to the same protection group
-        # are alternative exits for one position. Only the highest-priority eligible
-        # leg may consume this quote. A triggered stop is a market order and retains
-        # its earlier arrival priority; otherwise a manual market close precedes TP.
-        selected: list[Order] = []
-        selected_groups: set[tuple[PositionId, str]] = set()
-        for order in live:
-            group_id = order.protection_group_id
-            position_id = order.position_id
-            if group_id is not None and position_id is not None:
-                group = (position_id, group_id)
-                if group in selected_groups:
-                    continue
-                selected_groups.add(group)
-            selected.append(order)
-        return selected
+        # SL, TP, and manual closes in one protection group are alternatives. The
+        # caller suppresses siblings only after one leg actually fills; an unmarketable
+        # limit or an unfilled FOK must not prevent another eligible leg from executing.
+        return live
 
     @staticmethod
     def _quote_priority(order: Order, side: Side) -> tuple[int, int, int]:
@@ -222,7 +222,7 @@ class QuoteDrivenFillModel:
         *,
         reference: Price,
         remaining: Quantity,
-        displayed: Quantity,
+        available: Quantity,
     ) -> Fill | None:
         """Size and price one fill, or None if the order cannot fill here."""
         limit = order.effective_limit
@@ -247,7 +247,7 @@ class QuoteDrivenFillModel:
             side=order.side,
             reference=reference,
             quantity=quantity,
-            available=displayed,
+            available=available,
         )
 
         # The limit is a hard contract: slippage may never carry a fill through it.
