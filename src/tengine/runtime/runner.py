@@ -222,6 +222,8 @@ class EngineRunner:
     async def _drain(self) -> None:
         while True:
             submission = await self._queue.get()
+            seq_before = self.journal.last_seq
+            durable_failure = False
             try:
                 produced = await self._step(submission.event, submission.precondition)
             except asyncio.CancelledError:
@@ -230,15 +232,33 @@ class EngineRunner:
                 self._queue.task_done()
                 raise
             except Exception as error:
-                # One bad event must not kill the writer: the next request would hang
-                # forever on a queue nobody is draining. Fail this caller, keep going.
                 if not submission.future.done():
                     submission.future.set_exception(error)
+                # Before the first journal append, a failed request has changed no
+                # durable state and the writer can safely continue. After an append,
+                # however, the in-memory engine/books may be only partly advanced or
+                # the SQL projection may be behind. Continuing would accept trades
+                # against a state that cannot be reconciled until replay.
+                durable_failure = self.journal.last_seq > seq_before
+                if durable_failure:
+                    self._running = False
             else:
                 if not submission.future.done():
                     submission.future.set_result(produced)
             finally:
                 self._queue.task_done()
+
+            if durable_failure:
+                # Fail every request already queued behind the broken transition rather
+                # than leaving callers waiting forever or processing against bad state.
+                while not self._queue.empty():
+                    pending = self._queue.get_nowait()
+                    if not pending.future.done():
+                        pending.future.set_exception(
+                            RunnerStopped("engine stopped after a durable processing failure")
+                        )
+                    self._queue.task_done()
+                return
 
     async def _step(
         self, event: Event, precondition: Callable[[], str | None] | None = None
