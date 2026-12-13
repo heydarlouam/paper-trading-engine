@@ -462,3 +462,58 @@ class TestStaleMarketData:
         assert pump.published == 0
         assert engine.last_quote(BTC) is None
         assert tracker.freshness(BTC, now_ns=clock.now_ns()).state.value == "STALE"
+
+    async def test_future_quotes_cannot_make_an_old_market_look_fresh(
+        self, tmp_path: Path
+    ) -> None:
+        journal = EventJournal(tmp_path / "future.jsonl")
+        engine = EngineState()
+        runner = EngineRunner(
+            engine=engine, books=Bookkeeper(), journal=journal, bus=InProcessBus()
+        )
+        await runner.start()
+
+        tracker = StalenessTracker(threshold_ns=10)
+        previous = MarketQuote(
+            ts_ns=80,
+            instrument_id=BTC,
+            bid=Price.parse("99"),
+            ask=Price.parse("100"),
+            bid_size=Quantity.from_int(1),
+            ask_size=Quantity.from_int(1),
+        )
+        tracker.observe(previous)
+
+        future = MarketQuote(
+            ts_ns=111,
+            instrument_id=BTC,
+            bid=Price.parse("101"),
+            ask=Price.parse("102"),
+            bid_size=Quantity.from_int(1),
+            ask_size=Quantity.from_int(1),
+        )
+
+        async def future_events() -> AsyncIterator[MarketEvent]:
+            yield future
+
+        clock = ManualClock(start_ns=100)
+        pump = MarketDataPump(
+            runner,
+            future_events(),
+            staleness=tracker,
+            clock=clock,
+            reject_stale=True,
+        )
+        await pump.start()
+        await pump.join()
+        await runner.drain()
+        await pump.stop()
+        await runner.stop()
+        journal.close()
+
+        freshness = tracker.freshness(BTC, now_ns=clock.now_ns())
+        assert pump.published == 0
+        assert engine.last_quote(BTC) is None
+        assert freshness.state.value == "STALE"
+        assert freshness.last_seen_ns == 80
+        assert freshness.updates == 1
