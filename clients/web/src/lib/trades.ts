@@ -3,7 +3,7 @@ import type { Fill, Side } from "./types";
 const SCALE = 1_000_000_000n;
 
 function scaled(value: string): bigint {
-  const match = /^(-?)(\\d+)(?:\\.(\\d+))?$/.exec(value);
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value);
   if (!match) throw new Error("Invalid fixed-point quantity: " + value);
   const fraction = (match[3] ?? "").padEnd(9, "0").slice(0, 9);
   const result = BigInt(match[2]) * SCALE + BigInt(fraction || "0");
