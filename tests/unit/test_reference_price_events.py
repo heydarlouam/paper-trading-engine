@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from tengine.core.fixed import Price
 from tengine.core.events import (
     IndexPriceUpdated,
     InstrumentId,
@@ -12,6 +11,7 @@ from tengine.core.events import (
     decode_event,
     encode_event,
 )
+from tengine.core.fixed import Price
 
 
 BTC = InstrumentId("BTCUSD")
