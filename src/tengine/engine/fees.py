@@ -4,12 +4,10 @@ Fees are computed at fill time and carried on ``OrderFilled``, so the ledger's `
 account has something real to post and the "err toward pessimistic" rule extends past
 slippage into the cost of trading.
 
-The default is ``ZeroFees``, which is worth defending rather than apologising for:
-commission-free equity trading is what retail brokers actually offer, so zero is the
-*realistic* number for the asset class this system starts with, not a convenient
-simplification. It is not realistic for options or crypto, which is exactly why the
-other two models exist and why the choice is a constructor argument rather than a
-constant.
+The CFD demo's fixed commission is ``PerLotFees``: USD 40 per standard lot on every
+executed side. ``ZeroFees`` remains available only when a caller explicitly requests a
+commission-free model (for example, in isolated tests); production startup selects
+``PerLotFees``.
 
 Fees always round **up**. A fee is a cost, and a cost rounded down in the trader's
 favour is the same category of small lie as a favourable fill.
@@ -17,7 +15,7 @@ favour is the same category of small lie as a favourable fill.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Final, Protocol, runtime_checkable
 
 from tengine.core.events import Side
@@ -26,6 +24,7 @@ from tengine.core.fixed import SCALE_FACTOR, Money, Price, Quantity, Rounding, d
 __all__ = ["BasisPointFees", "FeeModel", "PerLotFees", "PerUnitFees", "ZeroFees"]
 
 _ZERO: Final = Money(0)
+_PER_LOT_COMMISSION: Final = Money.from_int(40)
 
 
 @runtime_checkable
@@ -61,19 +60,13 @@ class ZeroFees:
 
 @dataclass(frozen=True, slots=True)
 class PerLotFees:
-    """USD 40 per full lot, charged on every executed fill side.
+    """Hardcoded USD 40 per standard lot, charged separately on each fill side.
 
     Quantity is expressed in lots. 0.01 lot costs USD 0.40, 0.02 costs USD 0.80,
-    and 1.00 costs USD 40.00. The fixed-point linear calculation is exact, so
-    partial-fill fees sum to the fee on the cumulative filled quantity. Only fills
-    reach this model; resting or cancelled pending orders incur no fee.
+    and 1.00 costs USD 40.00. The rate is a code constant, not an account, database,
+    or environment setting. Only actual fills reach this model; pending and cancelled
+    orders incur no fee.
     """
-
-    per_lot: Money = field(default_factory=lambda: Money.from_int(40))
-
-    def __post_init__(self) -> None:
-        if not self.per_lot.is_positive:
-            raise ValueError("per-lot commission must be positive")
 
     def compute(
         self,
@@ -85,7 +78,13 @@ class PerLotFees:
     ) -> Money:
         if not quantity.is_positive:
             raise ValueError("commission quantity must be positive")
-        return Money(div_round(self.per_lot.raw * quantity.raw, SCALE_FACTOR, Rounding.UP))
+        return Money(
+            div_round(
+                _PER_LOT_COMMISSION.raw * quantity.raw,
+                SCALE_FACTOR,
+                Rounding.UP,
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
