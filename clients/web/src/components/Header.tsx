@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
-import { money, relativeAge } from "../lib/format";
+import { money, price as fmtPrice, relativeAge } from "../lib/format";
 import { Badge, Button } from "./ui";
 
 const STREAM_TONE: Record<string, { tone: string; icon: string; label: string }> = {
@@ -69,6 +69,7 @@ export function Header() {
   const accountId = useStore((state) => state.accountId);
   const setAccount = useStore((state) => state.setAccount);
   const balances = useStore((state) => state.balances);
+  const quote = useStore((state) => state.quote);
   const status = useStore((state) => state.status);
   const lastEventAt = useStore((state) => state.lastEventAt);
   const health = useStore((state) => state.health);
@@ -118,6 +119,21 @@ export function Header() {
             <span className="tnum text-[14px] font-medium">{money(balances.equity)}</span>
           </div>
         )}
+
+        <div className="flex items-center gap-3 rounded border border-hairline bg-plane px-2.5 py-1">
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[10px] tracking-[0.08em] text-ink-3 uppercase">Bid</span>
+            <span className="tnum text-[12px] font-medium text-rose-400">
+              {quote?.bid ? fmtPrice(quote.bid) : "—"}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[10px] tracking-[0.08em] text-ink-3 uppercase">Ask</span>
+            <span className="tnum text-[12px] font-medium text-emerald-400">
+              {quote?.ask ? fmtPrice(quote.ask) : "—"}
+            </span>
+          </div>
+        </div>
 
         {health && (
           <Badge
