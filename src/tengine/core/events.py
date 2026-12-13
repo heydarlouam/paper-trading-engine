@@ -50,6 +50,8 @@ __all__ = [
     "InstrumentId",
     "JsonValue",
     "MarginStatusChanged",
+    "IndexPriceUpdated",
+    "MarkPriceUpdated",
     "MarketQuote",
     "MarketTrade",
     "OptionSettled",
@@ -199,6 +201,43 @@ def event_class_for(event_type: str) -> type[Event]:
 # --------------------------------------------------------------------------------------
 # Market data events
 # --------------------------------------------------------------------------------------
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class IndexPriceUpdated(Event):
+    """Durable, independently sourced Index Price snapshot for one instrument."""
+
+    EVENT_TYPE: ClassVar[str] = "market.index_price_updated"
+
+    instrument_id: InstrumentId
+    price: Price
+    source_count: int
+
+    def __post_init__(self) -> None:
+        if not self.price.is_positive:
+            raise ValueError("index price must be positive")
+        if self.source_count < 1:
+            raise ValueError("index price source_count must be positive")
+
+
+@register_event
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MarkPriceUpdated(Event):
+    """Durable Mark Price derived from an Index Price and configured premium."""
+
+    EVENT_TYPE: ClassVar[str] = "market.mark_price_updated"
+
+    instrument_id: InstrumentId
+    price: Price
+    index_price: Price
+    premium_bps: int
+
+    def __post_init__(self) -> None:
+        if not self.price.is_positive or not self.index_price.is_positive:
+            raise ValueError("mark and index prices must be positive")
+        if self.premium_bps <= -10_000:
+            raise ValueError("mark premium must keep the resulting price positive")
 
 
 @register_event
