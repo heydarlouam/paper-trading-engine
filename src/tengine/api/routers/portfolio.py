@@ -141,9 +141,7 @@ async def positions(
                 average_cost=str(live.average_cost(multiplier)),
                 realized_pnl=str(row.realized_pnl),
                 unrealized_pnl=(
-                    None
-                    if close_mark is None
-                    else str(live.unrealized_pnl(close_mark, multiplier))
+                    None if close_mark is None else str(live.unrealized_pnl(close_mark, multiplier))
                 ),
                 mark=None if close_mark is None else str(close_mark),
             )

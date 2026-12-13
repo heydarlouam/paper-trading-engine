@@ -84,9 +84,7 @@ def assess(snapshot: AccountSnapshot, policy: RiskPolicy) -> MarginAssessment:
         equity=equity,
         requirement=requirement,
         excess=excess,
-        margin_ratio_bps=_ratio_bps(
-            equity, initial_requirement(snapshot.gross_exposure, policy)
-        ),
+        margin_ratio_bps=_ratio_bps(equity, initial_requirement(snapshot.gross_exposure, policy)),
         stale_marks=snapshot.has_stale_marks,
     )
 

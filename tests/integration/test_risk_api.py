@@ -141,9 +141,7 @@ class TestCfdOrderAcceptance:
         )
         assert response.status_code == 201, response.text
 
-    async def test_pending_orders_do_not_reserve_margin(
-        self, client: httpx.AsyncClient
-    ) -> None:
+    async def test_pending_orders_do_not_reserve_margin(self, client: httpx.AsyncClient) -> None:
         trader = await margin_trader(client, "pending-margin@example.com")
         await trader.quote(symbol="XAUUSD", bid="3001", ask="3002", bid_size="10", ask_size="10")
         before = (

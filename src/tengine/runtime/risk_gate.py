@@ -223,9 +223,7 @@ class RiskGate:
         for order in self.engine.working_orders():
             if order.position_id is None:
                 continue
-            snapshot = self.snapshot(
-                order.account_id, market_event.ts_ns, include_stale_marks=True
-            )
+            snapshot = self.snapshot(order.account_id, market_event.ts_ns, include_stale_marks=True)
             target = next(
                 (
                     item
@@ -243,11 +241,9 @@ class RiskGate:
                 protection_group_id=order.protection_group_id,
                 exclude_order_id=order.order_id,
             )
-            valid_size = (
-                target is not None
-                and other_reserved + max(order.leaves_quantity, group_reserved)
-                <= abs(Quantity(target.quantity.raw))
-            )
+            valid_size = target is not None and other_reserved + max(
+                order.leaves_quantity, group_reserved
+            ) <= abs(Quantity(target.quantity.raw))
             if not valid_side or not valid_size:
                 rejected.append(
                     OrderTriggerRejectRequested(
@@ -284,10 +280,8 @@ class RiskGate:
                 order.order_type is OrderType.MARKET and order.protection_group_id is None
             ),
         )
-        valid_size = (
-            target is not None
-            and reserved + max(order.quantity, group_reserved)
-            <= abs(Quantity(target.quantity.raw))
+        valid_size = target is not None and reserved + max(order.quantity, group_reserved) <= abs(
+            Quantity(target.quantity.raw)
         )
         if valid_side and valid_size:
             return None
