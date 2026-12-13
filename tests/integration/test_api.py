@@ -483,7 +483,8 @@ class TestTheDashboardMount:
         assert (await client.get("/health")).status_code == 200
         assert (await client.get("/nothing-here")).status_code == 404
 
-    async def test_a_built_bundle_is_served_at_the_root(self, tmp_path: Path) -> None:
+    async def test_api_root_does_not_serve_a_web_bundle(self, tmp_path: Path) -> None:
+        """The frontend is served by Vite or a dedicated web host, never by the API."""
         web = tmp_path / "web"
         web.mkdir()
         (web / "index.html").write_text("<!doctype html><title>tengine</title>", encoding="utf-8")
@@ -503,8 +504,5 @@ class TestTheDashboardMount:
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://testserver"
             ) as web_client:
-                page = await web_client.get("/")
-                assert page.status_code == 200
-                assert "tengine" in page.text
-                # And the API is still reachable underneath it.
+                assert (await web_client.get("/")).status_code == 404
                 assert (await web_client.get("/health")).status_code == 200
