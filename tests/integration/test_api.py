@@ -9,6 +9,7 @@ fills happen exactly when the test says they do.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -241,6 +242,35 @@ class TestTheFullPath:
         ).json()
         assert float(balances["realized_pnl"]) > 0
         assert (await client.get("/positions", headers=alice.headers)).json() == []
+
+    async def test_closed_trade_result_includes_gross_pnl_fees_and_net_pnl(
+        self, client: httpx.AsyncClient, alice: Trader
+    ) -> None:
+        await alice.place()
+        await alice.quote(bid_size="1.00", ask_size="1.00")
+        position = (await client.get("/positions", headers=alice.headers)).json()[0]
+
+        closed = await client.post(
+            f"/positions/{position['position_id']}/close",
+            headers={**alice.headers, "Idempotency-Key": "trade-result-close-0001"},
+            json={"account_id": alice.account_id},
+        )
+        assert closed.status_code == 201
+        await alice.quote(bid="60390", ask="60410", bid_size="1.00", ask_size="1.00")
+
+        response = await client.get(
+            f"/accounts/{alice.account_id}/trade-results", headers=alice.headers
+        )
+        assert response.status_code == 200
+        results = response.json()
+        assert len(results) == 1
+        result = results[0]
+        assert result["position_id"] == position["position_id"]
+        gross = Decimal(result["realized_pnl"])
+        fees = Decimal(result["fees"])
+        net = Decimal(result["net_pnl"])
+        assert fees > 0
+        assert net == gross - fees
 
 
 class TestOrderLifecycle:
