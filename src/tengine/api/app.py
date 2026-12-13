@@ -35,7 +35,7 @@ from tengine.api.middleware import (
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
 )
-from tengine.api.routers import admin, auth, market, options, orders, portfolio, risk
+from tengine.api.routers import admin, auth, market, orders, portfolio, risk
 from tengine.api.ws import router as ws_router
 from tengine.core.bus import InProcessBus
 from tengine.core.clock import LiveClock
@@ -476,7 +476,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(orders.router)
     app.include_router(portfolio.router)
     app.include_router(market.router)
-    app.include_router(options.router)
     app.include_router(risk.router)
     app.include_router(ws_router)
 
