@@ -18,17 +18,38 @@ dropped.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from tengine.core.events import AccountId, InstrumentId, OrderFilled
 from tengine.core.fixed import Money, Price
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
 
-__all__ = ["PortfolioState"]
+__all__ = ["Marks", "PortfolioState", "QuoteMark", "mark_for_position"]
 
 _ZERO: Money = Money(0)
 
 type _Key = tuple[AccountId, InstrumentId]
-type Marks = Mapping[InstrumentId, Price]
+@dataclass(frozen=True, slots=True)
+class QuoteMark:
+    """Two-sided executable valuation for a CFD instrument."""
+
+    bid: Price
+    ask: Price
+
+    def __post_init__(self) -> None:
+        if not self.bid.is_positive or not self.ask.is_positive or self.ask < self.bid:
+            raise ValueError("quote mark must contain a valid positive bid/ask market")
+
+
+type Marks = Mapping[InstrumentId, Price | QuoteMark]
+
+
+def mark_for_position(marks: Marks, instrument_id: InstrumentId, *, is_long: bool) -> Price | None:
+    """Return the executable close price; legacy scalar marks remain supported."""
+    mark = marks.get(instrument_id)
+    if isinstance(mark, QuoteMark):
+        return mark.bid if is_long else mark.ask
+    return mark
 
 
 class PortfolioState:
@@ -114,11 +135,11 @@ class PortfolioState:
         """Signed value of all marked positions: negative for a net short book."""
         return sum(
             (
-                position.market_value(
-                    marks[position.instrument_id], self.multiplier(position.instrument_id)
-                )
+                position.market_value(mark, self.multiplier(position.instrument_id))
                 for position in self.positions(account_id)
-                if position.instrument_id in marks
+                if (mark := mark_for_position(
+                    marks, position.instrument_id, is_long=position.is_long
+                )) is not None
             ),
             _ZERO,
         )
@@ -126,11 +147,11 @@ class PortfolioState:
     def unrealized_pnl(self, account_id: AccountId, marks: Marks) -> Money:
         return sum(
             (
-                position.unrealized_pnl(
-                    marks[position.instrument_id], self.multiplier(position.instrument_id)
-                )
+                position.unrealized_pnl(mark, self.multiplier(position.instrument_id))
                 for position in self.positions(account_id)
-                if position.instrument_id in marks
+                if (mark := mark_for_position(
+                    marks, position.instrument_id, is_long=position.is_long
+                )) is not None
             ),
             _ZERO,
         )
