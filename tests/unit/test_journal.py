@@ -8,10 +8,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import tengine.core.journal as journal_module
-
 import pytest
 
+import tengine.core.journal as journal_module
 from tengine.core.events import (
     AccountId,
     Event,
