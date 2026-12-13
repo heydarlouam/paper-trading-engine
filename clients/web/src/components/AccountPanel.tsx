@@ -18,34 +18,17 @@ import { directionClass, marginRatio, money, signedMoney } from "../lib/format";
 import { performanceFigures } from "../lib/performance";
 import { Badge, Empty, Panel, Stat } from "./ui";
 
-const MARGIN_TONE: Record<string, { tone: string; icon: string }> = {
-  HEALTHY: { tone: "good", icon: "●" },
-  AT_RISK: { tone: "warning", icon: "▲" },
-  MARGIN_CALL: { tone: "serious", icon: "▲" },
-  LIQUIDATING: { tone: "critical", icon: "■" },
-};
-
 export function AccountPanel() {
   const balances = useStore((state) => state.balances);
   const risk = useStore((state) => state.risk);
   const metrics = useStore((state) => state.metrics);
   const figures = metrics ? performanceFigures(metrics) : null;
 
-  const state = risk?.state ?? "HEALTHY";
-  const badge = MARGIN_TONE[state] ?? MARGIN_TONE.HEALTHY!;
-
   return (
     <Panel
       title="Account"
       hint="CFD demo"
       bodyClassName="p-3 space-y-3"
-      actions={
-        risk ? (
-          <Badge tone={badge.tone} icon={badge.icon} title={`Margin state: ${state}`}>
-            {state.replace("_", " ")}
-          </Badge>
-        ) : null
-      }
     >
       {!balances ? (
         <Empty>Loading.</Empty>
