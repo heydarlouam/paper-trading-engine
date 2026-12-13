@@ -53,9 +53,7 @@ def test_engine_notional_commission_uses_instrument_contract_multiplier() -> Non
     engine.apply(submit(1, "multiplier-fee", OrderType.MARKET, side=Side.BUY, quantity=1))
 
     fills = [
-        event
-        for event in engine.apply(quote(2, "99", "100"))
-        if isinstance(event, OrderFilled)
+        event for event in engine.apply(quote(2, "99", "100")) if isinstance(event, OrderFilled)
     ]
 
     assert len(fills) == 1
