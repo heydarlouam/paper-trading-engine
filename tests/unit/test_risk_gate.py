@@ -14,6 +14,7 @@ from tengine.core.events import (
     PositionId,
     Side,
 )
+from tengine.core.fixed import Quantity
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.staleness import StalenessTracker
