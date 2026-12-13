@@ -497,6 +497,63 @@ class TestTimeInForce:
         engine.apply(submit(1, "o1", OrderType.MARKET, quantity=100, tif=TimeInForce.FOK))
         assert kinds(engine.apply(quote(2, "99", "101", ask_size=100))) == ["OrderFilled"]
 
+    @pytest.mark.parametrize("tif", [TimeInForce.IOC, TimeInForce.FOK])
+    def test_trade_print_does_not_consume_one_shot_attempt(
+        self, engine: EngineState, tif: TimeInForce
+    ) -> None:
+        engine.apply(submit(1, "print-safe", OrderType.MARKET, quantity=10, tif=tif))
+
+        assert engine.apply(trade(2, "100", 500)) == []
+        order = engine.order(OrderId("print-safe"))
+        assert order is not None
+        assert order.status is OrderStatus.PENDING
+
+        produced = engine.apply(quote(3, "99", "101", ask_size=10))
+        assert kinds(produced) == ["OrderFilled"]
+        assert engine.order(OrderId("print-safe")) is None
+
+    def test_stop_ioc_waits_until_trigger_then_cancels_unfilled_remainder(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(
+            submit(1, "stop-ioc", OrderType.STOP, side=Side.BUY, stop="105", quantity=10, tif=TimeInForce.IOC)
+        )
+
+        assert engine.apply(quote(2, "103", "104", ask_size=10)) == []
+        pending = engine.order(OrderId("stop-ioc"))
+        assert pending is not None and not pending.triggered
+
+        produced = engine.apply(quote(3, "104", "105", ask_size=4))
+        assert kinds(produced) == ["OrderTriggered", "OrderFilled", "OrderCanceled"]
+        assert only(produced, OrderFilled).quantity == Quantity.from_int(4)
+        assert "IOC" in only(produced, OrderCanceled).reason
+        assert engine.order(OrderId("stop-ioc")) is None
+
+    def test_stop_limit_ioc_is_not_cancelled_before_trigger(
+        self, engine: EngineState
+    ) -> None:
+        engine.apply(
+            submit(
+                1,
+                "stop-limit-ioc",
+                OrderType.STOP_LIMIT,
+                side=Side.SELL,
+                stop="98",
+                limit="97",
+                quantity=10,
+                tif=TimeInForce.IOC,
+            )
+        )
+
+        assert engine.apply(quote(2, "99", "99.1")) == []
+        pending = engine.order(OrderId("stop-limit-ioc"))
+        assert pending is not None and not pending.triggered
+
+        produced = engine.apply(quote(3, "90", "90.1"))
+        assert kinds(produced) == ["OrderTriggered", "OrderCanceled"]
+        assert "IOC" in only(produced, OrderCanceled).reason
+        assert engine.order(OrderId("stop-limit-ioc")) is None
+
     def test_day_orders_survive_many_events(self, engine: EngineState) -> None:
         engine.apply(submit(1, "o1", OrderType.LIMIT, limit="50", tif=TimeInForce.DAY))
         for ts in range(2, 6):
