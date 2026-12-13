@@ -68,6 +68,26 @@ class TestMarketOrders:
         result = model.on_market_event(quote(1, "99.00", "101.00", ask_size=100), book)
         assert filled(result) == [("first", "101", "80"), ("second", "101", "20")]
 
+    def test_impact_for_later_orders_uses_only_remaining_quote_capacity(self) -> None:
+        model = QuoteDrivenFillModel(
+            slippage=SpreadImpactSlippage(
+                base_bps=0, impact_bps=100, per_unit=Price.zero()
+            )
+        )
+        book = booked(
+            order("first", OrderType.MARKET, side=Side.BUY, quantity=50, arrival=1),
+            order("second", OrderType.MARKET, side=Side.BUY, quantity=50, arrival=2),
+        )
+        result = model.on_market_event(
+            quote(1, "99", "100", ask_size=100),
+            book,
+        )
+        assert filled(result) == [
+            ("first", "100.5", "50"),
+            ("second", "101", "50"),
+        ]
+
+
     def test_buys_and_sells_draw_on_separate_pools(self, model: QuoteDrivenFillModel) -> None:
         """A buy consumes offered size; a sell consumes bid size. They do not compete."""
         book = booked(
@@ -147,6 +167,32 @@ class TestLimitOrders:
         book = booked(order("o1", OrderType.LIMIT, limit="101.00", quantity=10))
         result = aggressive.on_market_event(quote(1, "99.00", "101.00"), book)
         assert filled(result) == [("o1", "101", "10")]
+
+    def test_unfilled_fok_does_not_block_an_eligible_protection_sibling(self) -> None:
+        from dataclasses import replace
+
+        from tengine.core.events import PositionId
+
+        position_id = PositionId("oco-position")
+        group_id = "oco-group"
+        book = booked(
+            replace(
+                order("large-fok", OrderType.LIMIT, side=Side.SELL, limit="90", quantity=100, tif=TimeInForce.FOK, arrival=1),
+                position_id=position_id,
+                protection_group_id=group_id,
+            ),
+            replace(
+                order("small-tp", OrderType.LIMIT, side=Side.SELL, limit="95", quantity=10, arrival=2),
+                position_id=position_id,
+                protection_group_id=group_id,
+            ),
+        )
+        result = model.on_market_event(
+            quote(1, "100", "101", bid_size=10),
+            book,
+        )
+        assert filled(result) == [("small-tp", "100", "10")]
+
 
     def test_an_untriggered_stop_limit_does_not_fill_as_a_limit(
         self, model: QuoteDrivenFillModel
