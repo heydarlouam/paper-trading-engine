@@ -77,13 +77,13 @@ def test_zero_equity_reaches_the_liquidation_threshold() -> None:
 
 
 def test_125_percent_of_maintenance_is_healthy() -> None:
-    held = account("-8750", longs="10000", positions=(holding(200, "10000"),))
-    # Maintenance is 17.00; equity is 1,250% of that requirement.
+    held = account("-9978.75", longs="10000", positions=(holding(200, "10000"),))
+    # Maintenance is 17.00; equity is exactly 125% of that requirement.
     assert assess(held, POLICY).state is MarginState.HEALTHY
 
 
 def test_between_100_and_125_percent_of_maintenance_is_at_risk() -> None:
-    held = account("-9978", longs="10000", positions=(holding(200, "10000"),))
+    held = account("-9979", longs="10000", positions=(holding(200, "10000"),))
     assert assess(held, POLICY).state is MarginState.AT_RISK
 
 
