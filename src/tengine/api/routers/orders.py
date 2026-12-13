@@ -214,10 +214,10 @@ async def place_order(
         return _replay(recorded, body, instrument.id)
 
     for event in produced:
-        # Two refusals, both 422 and both carrying the reason. The engine rejects an
-        # order whose *shape* is wrong; the risk gate rejects one the account cannot
-        # afford. They arrive as different events because only one of them ever reaches
-        # the engine -- see runtime.risk_gate -- but the caller does not care which.
+        # Two refusals, both 422 and both carrying the reason. The engine rejects
+        # invalid order terms; the risk gate rejects invalid position-bound reductions.
+        # The current CFD policy does not reject opening orders for buying power or
+        # margin affordability -- see runtime.risk_gate.
         if isinstance(event, OrderRejected | OrderRiskRejected):
             raise HTTPException(status_code=_UNPROCESSABLE, detail=event.reason)
 
