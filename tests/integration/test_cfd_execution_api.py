@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import httpx
 
-from tests.integration.conftest import SYMBOL, Trader
+from tests.integration.conftest import LOT, SYMBOL, Trader
 
 
 async def rest_limit(trader: Trader, side: str, price: str, quantity: str) -> httpx.Response:
