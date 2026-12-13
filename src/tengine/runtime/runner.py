@@ -42,8 +42,10 @@ from tengine.core.events import (
     Event,
     FundsDeposited,
     FundsWithdrawn,
+    IndexPriceUpdated,
     MarketQuote,
     MarketTrade,
+    MarkPriceUpdated,
     OrderAmendRejected,
     OrderAmendRequested,
     OrderCancelRequested,
@@ -431,7 +433,7 @@ class EngineRunner:
         # Other inputs are deliberately not forwarded -- broadcasting OrderSubmitted
         # would publish one account's intent to every listener before the tenancy
         # filter in the WebSocket handler had any account id to check it against.
-        if isinstance(event, MarketQuote | MarketTrade):
+        if isinstance(event, MarketQuote | MarketTrade | IndexPriceUpdated | MarkPriceUpdated):
             await self.bus.publish(event)
         for outcome in produced:
             await self.bus.publish(outcome)

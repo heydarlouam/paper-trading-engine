@@ -567,9 +567,14 @@ class BookOut(Base):
     """The most recent print, including crosses between this system's own users."""
 
     reference: Annotated[str, _DECIMAL] | None = None
-    """What the engine believes the instrument is worth: the quote mid, else the last
-    print, else nothing. Market orders are collared against this, so it is worth being
-    able to see it."""
+    """Execution reference: quote mid, else last print. Used for order collars."""
+
+    index_price: Annotated[str, _DECIMAL] | None = None
+    index_ts_ns: int | None = None
+    mark_price: Annotated[str, _DECIMAL] | None = None
+    mark_ts_ns: int | None = None
+    mark_index_price: Annotated[str, _DECIMAL] | None = None
+    mark_premium_bps: int | None = None
 
 
 # ---- options ---------------------------------------------------------------

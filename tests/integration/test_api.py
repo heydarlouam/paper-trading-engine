@@ -417,6 +417,39 @@ class TestMarketData:
         assert quote["bid"] == BID
         assert quote["ask"] == ASK
 
+    async def test_book_exposes_independent_index_and_mark_prices(
+        self, app: FastAPI, client: httpx.AsyncClient, alice: Trader
+    ) -> None:
+        from tengine.core.events import IndexPriceUpdated, InstrumentId, MarkPriceUpdated
+        from tengine.core.fixed import Price
+
+        instrument = InstrumentId(SYMBOL)
+        await app.state.runner.submit(
+            IndexPriceUpdated(
+                ts_ns=1_700_000_000_000_000_000,
+                instrument_id=instrument,
+                price=Price.parse("60005"),
+                source_count=2,
+            )
+        )
+        await app.state.runner.submit(
+            MarkPriceUpdated(
+                ts_ns=1_700_000_000_000_000_001,
+                instrument_id=instrument,
+                price=Price.parse("60006"),
+                index_price=Price.parse("60005"),
+                premium_bps=1,
+            )
+        )
+
+        response = await client.get(f"/market/book/{SYMBOL}", headers=alice.headers)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["index_price"] == "60005"
+        assert body["mark_price"] == "60006"
+        assert body["mark_index_price"] == "60005"
+        assert body["mark_premium_bps"] == 1
+
     async def test_instruments_are_listed(self, client: httpx.AsyncClient) -> None:
         """Exactly the seven contract symbols the demo seeds, and no others."""
         rows = (await client.get("/instruments")).json()

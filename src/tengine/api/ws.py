@@ -41,8 +41,10 @@ from tengine.api.config import Settings
 from tengine.api.security import ACCESS, TokenError, decode_token
 from tengine.core.events import (
     Event,
+    IndexPriceUpdated,
     MarketQuote,
     MarketTrade,
+    MarkPriceUpdated,
     TradeExecuted,
     dumps_canonical,
     encode_event,
@@ -67,7 +69,10 @@ def _is_public(event: Event) -> bool:
     makes broadcasting it safe -- the two ``OrderFilled`` events that accompany it stay
     private to their owners and are filtered by the branch below.
     """
-    return isinstance(event, MarketQuote | MarketTrade | TradeExecuted)
+    return isinstance(
+        event,
+        MarketQuote | MarketTrade | IndexPriceUpdated | MarkPriceUpdated | TradeExecuted,
+    )
 
 
 def _visible_to(event: Event, tenant: TenantContext) -> bool:
