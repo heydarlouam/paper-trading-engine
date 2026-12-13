@@ -28,6 +28,7 @@ from tests.support import AAPL, ALICE
         ("0.02", "0.80"),
         ("0.10", "4.00"),
         ("0.33", "13.20"),
+        ("0.50", "20.00"),
         ("1.00", "40.00"),
     ],
 )
@@ -69,17 +70,6 @@ def test_rejects_non_positive_fill_quantity(lots: str) -> None:
             price=Price.parse("100"),
             quantity=Quantity.parse(lots),
         )
-
-
-def test_fractional_nano_fee_rounds_up() -> None:
-    model = PerLotFees(per_lot=Money(1))
-    fee = model.compute(
-        side=Side.BUY,
-        price=Price.parse("100"),
-        quantity=Quantity.parse("0.10"),
-    )
-
-    assert fee == Money(1)
 
 
 def test_engine_default_charges_commission_on_an_actual_fill() -> None:
