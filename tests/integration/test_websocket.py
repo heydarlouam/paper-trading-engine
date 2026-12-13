@@ -1,4 +1,4 @@
-"""The WebSocket stream: the "→ WS push" that completes the Phase 3 chain.
+"""The WebSocket stream: private account events and public external market quotes.
 
 These tests are synchronous and use Starlette's ``TestClient`` rather than the async
 ``httpx`` client the rest of the integration suite uses. That is not a style choice:
@@ -33,10 +33,6 @@ def client(tmp_path: Path) -> TestClient:
         seed_deposit="100000",
         feed="none",
         quotes_require_admin=False,
-        # The tape tests stream a cross between two users, which needs the opt-in
-        # peer liquidity mode. Without it no print is ever published and the test
-        # waits on a socket that will never speak.
-        internal_matching=True,
         margin_watch=False,
     )
     return TestClient(create_app(settings))
@@ -52,27 +48,6 @@ def register(client: TestClient, email: str, mode: str | None = None) -> tuple[s
     account = client.get("/accounts", headers=headers).json()[0]["id"]
     return tokens["access_token"], account
 
-
-def place(
-    client: TestClient, token: str, account: str, side: str, price: str, quantity: str
-) -> None:
-    """Rest a good-till-cancelled limit order, which is what a maker does."""
-    response = client.post(
-        "/orders",
-        headers={"Authorization": f"Bearer {token}"},
-        json={
-            "account_id": account,
-            "symbol": "BTCUSD",
-            "side": side,
-            "order_type": "LIMIT",
-            "limit_price": price,
-            "quantity": quantity,
-            "time_in_force": "GTC",
-        },
-    )
-    # A silent rejection here would leave the caller waiting on a socket forever, so
-    # the helper fails at the request instead of at the timeout.
-    assert response.status_code == 201, response.text
 
 
 class TestAuthentication:
@@ -249,67 +224,3 @@ class TestStreaming:
                 received = json.loads(bob_socket.receive_text())
                 assert received["event_type"] == "market.quote"
 
-
-class TestTheTape:
-    """A cross between two users is public; the two fills it causes are not."""
-
-    def test_a_print_reaches_an_uninvolved_socket(self, client: TestClient) -> None:
-        """The tape is what makes the matching engine visible to everyone watching,
-        and it is safe to broadcast precisely because it names nobody."""
-        with client:
-            maker_token, maker_account = register(client, "maker@example.com", mode="MARGIN")
-            taker_token, taker_account = register(client, "taker@example.com", mode="MARGIN")
-            watcher_token, _ = register(client, "watcher@example.com")
-
-            place(client, maker_token, maker_account, "SELL", "60100", "0.50")
-
-            with client.websocket_connect(f"/ws?token={watcher_token}") as socket:
-                assert socket.receive_json()["type"] == "ready"
-
-                place(client, taker_token, taker_account, "BUY", "60200", "0.50")
-
-                printed = json.loads(socket.receive_text())
-                assert printed["event_type"] == "market.trade_executed"
-                assert printed["payload"]["price"] == "60100"
-                assert printed["payload"]["quantity"] == "0.5"
-                assert printed["payload"]["aggressor"] == "BUY"
-
-    def test_the_print_names_nobody(self, client: TestClient) -> None:
-        """If a trade record carried either party, publishing it to every socket would
-        leak one account's activity -- which is why the event has no such field."""
-        with client:
-            maker_token, maker_account = register(client, "maker@example.com", mode="MARGIN")
-            taker_token, taker_account = register(client, "taker@example.com", mode="MARGIN")
-            watcher_token, _ = register(client, "watcher@example.com")
-
-            place(client, maker_token, maker_account, "SELL", "60100", "0.50")
-
-            with client.websocket_connect(f"/ws?token={watcher_token}") as socket:
-                socket.receive_json()
-                place(client, taker_token, taker_account, "BUY", "60200", "0.50")
-                raw = socket.receive_text()
-
-        assert "account" not in raw
-        assert maker_account not in raw
-        assert taker_account not in raw
-
-    def test_the_fills_still_go_only_to_their_owners(self, client: TestClient) -> None:
-        """The print is the public half. The private half must stay private."""
-        with client:
-            maker_token, maker_account = register(client, "maker@example.com", mode="MARGIN")
-            taker_token, taker_account = register(client, "taker@example.com", mode="MARGIN")
-
-            place(client, maker_token, maker_account, "SELL", "60100", "0.50")
-
-            with client.websocket_connect(f"/ws?token={maker_token}") as socket:
-                assert socket.receive_json()["type"] == "ready"
-                place(client, taker_token, taker_account, "BUY", "60200", "0.50")
-
-                # The public print, then the maker's own fill -- and nothing belonging
-                # to the taker, whose acceptance and fill were published to the bus in
-                # between these two.
-                assert json.loads(socket.receive_text())["event_type"] == "market.trade_executed"
-                fill = json.loads(socket.receive_text())
-                assert fill["event_type"] == "order.filled"
-                assert fill["payload"]["account_id"] == maker_account
-                assert fill["payload"]["side"] == "SELL"
