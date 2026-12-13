@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from tengine.core.events import AccountId
+from tengine.core.fixed import Money
 from tengine.persistence.models import User, WithdrawalRequest
 from tengine.tenancy.scoping import mark_unscoped
 
