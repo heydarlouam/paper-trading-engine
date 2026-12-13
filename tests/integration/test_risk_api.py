@@ -77,7 +77,6 @@ class TestRiskEndpoint:
         assert risk["free_margin"] == "100000"
         assert risk["margin_level_bps"] is None
 
-
     async def test_holding_a_position_creates_a_requirement(
         self, client: httpx.AsyncClient
     ) -> None:
@@ -321,7 +320,6 @@ class TestBuyingPowerIsEnforced:
         ).json()
         assert Decimal(after_cancel["pending_margin"]) == 0
         assert Decimal(after_cancel["free_margin"]) > Decimal(after_fill["free_margin"])
-
 
 class TestMetricsEndpoint:
     async def test_a_new_account_gets_zeroes_not_an_error(

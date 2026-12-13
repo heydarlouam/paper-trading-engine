@@ -30,6 +30,7 @@ class DayTradingRegime(Enum):
     UNRESTRICTED = "unrestricted"
     """CFD product mode: no PDT or day-trading buying-power restriction."""
 
+
 class MarginState(Enum):
     """The margin-call state machine.
 

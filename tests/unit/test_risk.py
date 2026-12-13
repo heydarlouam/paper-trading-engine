@@ -156,13 +156,9 @@ class TestBuyingPower:
 
 
 class TestDayTradingRegimes:
-    """FINRA Notice 26-10 replaced the PDT rule; the default follows it.
+    """Legacy day-trading modes are not enabled for the CFD demo product."""
 
-    The CFD product does not apply day-trading restrictions, and
-    LEGACY_PDT stays selectable for comparison.
-    """
-
-    def test_the_default_follows_finra_notice_26_10(self) -> None:
+    def test_the_default_is_unrestricted_for_cfd(self) -> None:
         assert RiskPolicy().regime is DayTradingRegime.UNRESTRICTED
         assert not RiskPolicy().enforces_pdt_minimum
 
