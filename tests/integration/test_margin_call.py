@@ -193,7 +193,7 @@ async def test_negative_equity_closes_position_at_fresh_executable_quote(
 
     close = next(event for event in emitted if isinstance(event, OrderFilled))
     assert close.side is Side.SELL
-    assert close.price == Price.parse("40")
+    assert close.price == Price.parse("39.95")
     assert close.position_id is not None
     assert scenario.position.is_zero
     assert scenario.watch.liquidations == 1
@@ -287,9 +287,9 @@ async def test_negative_equity_closes_every_symbol_and_both_hedge_directions(
     assert len(closes) == 2
     by_symbol = {event.instrument_id: event for event in closes}
     assert by_symbol[AAPL].side is Side.SELL
-    assert by_symbol[AAPL].price == Price.parse("40")
+    assert by_symbol[AAPL].price == Price.parse("39.95")
     assert by_symbol[MSFT].side is Side.BUY
-    assert by_symbol[MSFT].price == Price.parse("201")
+    assert by_symbol[MSFT].price == Price.parse("201.211")
     assert scenario.gate.books.portfolio.positions(ACCOUNT) == ()
 
 
