@@ -46,6 +46,22 @@ MID = "60000"  # the mid of BID/ASK, which is what a mark and a reference price 
 
 _POSTGRES_ADMIN_URL = os.environ.get("TENGINE_TEST_POSTGRES_ADMIN_URL")
 _POSTGRES_APP_URL = os.environ.get("TENGINE_TEST_POSTGRES_URL")
+_POSTGRES_REQUIRED = os.environ.get("TENGINE_REQUIRE_POSTGRES") == "1"
+
+
+def pytest_collection_modifyitems(config: object, items: list[object]) -> None:
+    """Refuse to silently skip the PostgreSQL tests in a job that requires them.
+
+    CI sets ``TENGINE_REQUIRE_POSTGRES=1``. Without this, a missing URL would turn the
+    whole PostgreSQL suite into a one-line "skipped" and the job would go green having
+    tested nothing -- the exact failure mode the CI step exists to prevent.
+    """
+    if _POSTGRES_REQUIRED and not (_POSTGRES_ADMIN_URL and _POSTGRES_APP_URL):
+        raise pytest.UsageError(
+            "TENGINE_REQUIRE_POSTGRES=1 but TENGINE_TEST_POSTGRES_URL or "
+            "TENGINE_TEST_POSTGRES_ADMIN_URL is unset: the PostgreSQL integration "
+            "tests would be skipped, so this run cannot claim they passed"
+        )
 
 
 def _database_url_with(url: str, database: str) -> str:
@@ -70,10 +86,13 @@ async def postgres_database() -> AsyncIterator[str]:
     enough to notice, fast enough that isolation is worth it.
     """
     if not _POSTGRES_ADMIN_URL or not _POSTGRES_APP_URL:
-        pytest.skip(
+        message = (
             "set TENGINE_TEST_POSTGRES_ADMIN_URL and TENGINE_TEST_POSTGRES_URL to run "
             "the PostgreSQL integration tests"
         )
+        if _POSTGRES_REQUIRED:  # pragma: no cover - defensive, the hook fires first
+            pytest.fail(message)
+        pytest.skip(message)
 
     name = f"tengine_test_{uuid4().hex[:12]}"
     app_role = urlsplit(_POSTGRES_APP_URL).username

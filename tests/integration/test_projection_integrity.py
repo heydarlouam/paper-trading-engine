@@ -26,6 +26,7 @@ from tengine.core.events import (
     InstrumentId,
     OrderFilled,
     OrderId,
+    OrderStatus,
     OrderSubmitted,
     OrderType,
     Side,
@@ -284,3 +285,260 @@ class TestAtomicity:
         assert await _count(app, models.Fill) == fills_before
         assert await _count(app, models.Order) == orders_before
         assert (await _drift(app)).consistent, "the rolled-back batch must leave no trace"
+
+
+class TestFieldLevelDetection:
+    """Every derived table, corrupted one field at a time.
+
+    The point of these is the *message* as much as the verdict: a drift report that says
+    "does not match" sends someone to read a rebuild log, while one that names the field
+    and both values is usually the whole investigation.
+    """
+
+    async def test_a_missing_hedge_position_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        trader, _ = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            rows = (await session.execute(select(models.HedgePositionRecord))).scalars().all()
+            assert rows, "the fill must have produced a hedge position row"
+            for row in rows:
+                if row.account_id == trader.account_id:
+                    await session.delete(row)
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "hedge position" in problem and "missing" in problem for problem in report.problems
+        )
+
+    async def test_a_corrupted_hedge_position_value_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        trader, _ = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (
+                (
+                    await session.execute(
+                        select(models.HedgePositionRecord).where(
+                            models.HedgePositionRecord.account_id == trader.account_id
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            assert row is not None
+            row.quantity = Quantity.parse("9")
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "hedge position" in problem and "quantity" in problem for problem in report.problems
+        )
+
+    async def test_a_hedge_positions_identity_cannot_change(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        """A hedge leg that moved instrument is a different position, not an edit."""
+        trader, _ = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (
+                (
+                    await session.execute(
+                        select(models.HedgePositionRecord).where(
+                            models.HedgePositionRecord.account_id == trader.account_id
+                        )
+                    )
+                )
+                .scalars()
+                .first()
+            )
+            assert row is not None
+            row.instrument_id = "ETHUSD"
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "hedge position" in problem and "instrument_id" in problem
+            for problem in report.problems
+        )
+
+    async def test_an_unexpected_hedge_position_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        trader, _ = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            session.add(
+                models.HedgePositionRecord(
+                    position_id="unexpected-hedge-leg",
+                    account_id=trader.account_id,
+                    instrument_id="BTCUSD",
+                    quantity=Quantity.zero(),
+                    cost_basis=Money.zero(),
+                    realized_pnl=Money.zero(),
+                    updated_at_ns=1,
+                )
+            )
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any("unexpected-hedge-leg" in problem for problem in report.problems)
+
+    async def test_an_order_status_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        _trader, order_id = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = await session.get(models.Order, order_id)
+            assert row is not None
+            row.status = OrderStatus.CANCELED
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(order_id in problem and "status" in problem for problem in report.problems)
+
+    async def test_an_order_term_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        _trader, order_id = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = await session.get(models.Order, order_id)
+            assert row is not None
+            row.quantity = Quantity.parse("0.2")
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(order_id in problem and "quantity" in problem for problem in report.problems)
+
+    async def test_a_fill_price_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.Fill))).scalars().first()
+            assert row is not None
+            row.price = Price.parse("123")
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any("fill" in problem and "price" in problem for problem in report.problems)
+
+    async def test_a_ledger_field_mismatch_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            row = (await session.execute(select(models.LedgerEntry))).scalars().first()
+            assert row is not None
+            # A valid but wrong account type: the enum CHECK allows it, and the journal
+            # still says the original one. Editing `credit` instead would trip the
+            # single-sided CHECK before the corruption ever reached the table.
+            row.account_type = "FEES" if row.account_type != "FEES" else "CASH"
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "ledger entry" in problem and "account_type" in problem for problem in report.problems
+        )
+
+    async def test_an_unexpected_position_row_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        trader, _ = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            session.add(
+                models.Position(
+                    account_id=trader.account_id,
+                    instrument_id="ETHUSD",
+                    quantity=Quantity.parse("1"),
+                    cost_basis=Money.parse("100"),
+                    realized_pnl=Money.zero(),
+                    updated_at_ns=1,
+                )
+            )
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "position" in problem and "not in the journal" in problem for problem in report.problems
+        )
+
+    async def test_an_unexpected_balance_row_is_detected(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        trader, _ = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            session.add(
+                models.Balance(
+                    account_id=trader.account_id,
+                    currency="EUR",
+                    amount=Money.parse("5"),
+                    updated_at_ns=1,
+                )
+            )
+
+        report = await _drift(app)
+
+        assert not report.consistent
+        assert any(
+            "balance" in problem and "not in the journal" in problem for problem in report.problems
+        )
+
+    async def test_a_rebuild_repairs_every_covered_projection(
+        self, app: FastAPI, client: httpx.AsyncClient
+    ) -> None:
+        _trader, order_id = await _filled_order(app, client)
+
+        async with session_scope(app.state.session_factory) as session:
+            mark_unscoped(session)
+            order = await session.get(models.Order, order_id)
+            assert order is not None
+            order.status = OrderStatus.REJECTED
+            fill = (await session.execute(select(models.Fill))).scalars().first()
+            assert fill is not None
+            fill.fees = Money.parse("99")
+            hedge = (await session.execute(select(models.HedgePositionRecord))).scalars().first()
+            assert hedge is not None
+            await session.delete(hedge)
+
+        assert not (await _drift(app)).consistent
+
+        await rebuild_projections(
+            journal=app.state.journal,
+            session_factory=app.state.session_factory,
+            fee_model=PerLotFees(),
+            multipliers=await _multipliers(app),
+        )
+
+        report = await _drift(app)
+        assert report.consistent, report.problems

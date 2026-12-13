@@ -40,7 +40,11 @@ The mechanism is a **session-level advisory lock** (`pg_try_advisory_lock` on a 
    `RuntimeError: another TEngine process already holds the PostgreSQL single-writer lock`
    and startup stops. There is no degraded mode and no retry loop: a process that cannot
    be the writer must not serve traffic at all.
-3. **Release on shutdown, explicitly.** Shutdown runs `pg_advisory_unlock` before
+3. **Release on shutdown, explicitly.** Shutdown and a failed startup share one cleanup
+   list, run in reverse creation order: the market pump is stopped first, then the
+   margin and expiry watches, then the runner, then the journal, the market store, the
+   writer lock, and finally the database engine. Each step is attempted even when an
+   earlier one raises -- a stop that throws must not strand the lock. Shutdown runs `pg_advisory_unlock` before
    returning the connection to the pool. Returning a connection to the pool does *not*
    end the server session, so an advisory lock would outlive the checkin if the unlock
    were skipped. If the connection is already gone, the lock is already gone too; the
@@ -99,10 +103,15 @@ Guarantees:
   rows. Replaying an already-applied journal converges on the same state and does not
   double anything. Verified on SQLite and PostgreSQL.
 - **Drift is detectable without a second source of truth.**
-  `runtime.recovery.check_projections` replays the journal in memory and compares orders,
-  fills, ledger entries, positions and balances with the tables. It reports missing rows
-  (projection behind the journal), mismatched rows, and rows the journal never produced.
-  It writes nothing, so it is safe to run while the process serves traffic.
+  `runtime.recovery.check_projections` replays the journal in memory and compares every
+  derived table with the result: orders (identity, terms and status), fills, ledger
+  entries, netted positions, hedge positions and balances. It reports missing rows
+  (projection behind the journal), field-level mismatches that name the field and both
+  values, and rows the journal never produced. Every expected value comes from the
+  replay, never from the tables being checked. It writes nothing, so it is safe to run
+  while the process serves traffic. Verified by deleting or corrupting one projection
+  type at a time, including a hedge leg that changed instrument -- a different position,
+  not an edit.
 - **Rebuild repairs it.** `runtime.recovery.rebuild_projections` clears the read model
   and replays the journal with the same fee model and contract multipliers the live
   runtime uses. Those arguments are required: a silent default would produce plausible
@@ -149,6 +158,9 @@ PYTHONPATH=src pytest tests/integration/test_postgres_rls.py \
   per test, run `alembic upgrade head` in it, and grant the restricted role access. Tests
   that must make the server unreachable at runtime (`ALTER DATABASE ... CONNECTION
   LIMIT`) also use it.
+- `TENGINE_REQUIRE_POSTGRES=1` turns a missing URL into a collection error instead of a
+  skip. CI sets it on the dedicated PostgreSQL step, so the job cannot pass by testing
+  nothing.
 - `test_postgres_rls.py` uses the database named in `TENGINE_TEST_POSTGRES_URL` as it
   stands, so that database must already be migrated.
 - With neither variable set, these files report as skipped and the rest of the suite is

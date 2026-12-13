@@ -30,13 +30,16 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tengine.core.events import (
-    HedgeModeActivated,
     InstrumentId,
+    OrderAccepted,
     OrderAmended,
+    OrderCanceled,
+    OrderExpired,
     OrderFilled,
     OrderRejected,
     OrderSubmitted,
 )
+from tengine.core.fixed import Money, Price, Quantity
 from tengine.core.journal import EventJournal
 from tengine.engine.fees import FeeModel
 from tengine.engine.state import EngineState
@@ -112,6 +115,69 @@ class ProjectionDrift:
         return not self.problems
 
 
+@dataclass(frozen=True, slots=True)
+class _ExpectedOrder:
+    """One order row, as the journal says it must be.
+
+    Built by replaying the journal only. Nothing is read from the ``orders`` table to
+    decide what the ``orders`` table should contain -- that would make the check agree
+    with any corruption it was supposed to find.
+    """
+
+    account_id: str
+    instrument_id: str
+    side: str
+    order_type: str
+    time_in_force: str
+    status: str
+    quantity: int
+    filled_quantity: int
+    limit_price: int | None
+    stop_price: int | None
+
+
+_ORDER_FIELDS = (
+    "account_id",
+    "instrument_id",
+    "side",
+    "order_type",
+    "time_in_force",
+    "status",
+    "quantity",
+    "filled_quantity",
+    "limit_price",
+    "stop_price",
+)
+_FILL_FIELDS = ("order_id", "account_id", "instrument_id", "side", "price", "quantity", "fees")
+_ENTRY_FIELDS = ("txn_id", "account_id", "account_type", "debit", "credit")
+_POSITION_FIELDS = ("quantity", "cost_basis", "realized_pnl")
+_HEDGE_FIELDS = ("account_id", "instrument_id", "quantity", "cost_basis", "realized_pnl")
+_TERMINAL_STATUSES = frozenset({"FILLED", "CANCELED", "REJECTED", "EXPIRED"})
+
+
+def _value(enum_value: object) -> str:
+    """The stored form of an enum column, or the value itself for a plain string."""
+    return str(getattr(enum_value, "value", enum_value))
+
+
+def _raw(value: Price | Quantity | Money | None) -> int | None:
+    """The integer a fixed-point amount is stored as, or None."""
+    return None if value is None else value.raw
+
+
+def _compare(
+    label: str,
+    fields: tuple[str, ...],
+    expected: tuple[object, ...],
+    actual: tuple[object, ...],
+    problems: list[str],
+) -> None:
+    """Report every field that disagrees, by name, rather than 'does not match'."""
+    for name, wanted, found in zip(fields, expected, actual, strict=True):
+        if wanted != found:
+            problems.append(f"{label} {name} is {found!r} but the journal says {wanted!r}")
+
+
 async def check_projections(
     *,
     journal: EventJournal,
@@ -122,24 +188,82 @@ async def check_projections(
     """Compare the read model with what the journal says it should be.
 
     The journal is replayed into memory -- the same pure functions the live runtime
-    uses -- and the result is compared with the tables. Nothing here writes, so it is
-    safe to run while the process serves traffic, and it detects the two cases that
-    matter: a projection that is *behind* the journal (a crash between the journal
-    append and the projection commit) and one that is *wrong* (a hand-edited row, a
-    failed partial batch from an older version).
+    uses -- and the result is compared with every derived table: orders (identity, terms
+    and status), fills, ledger entries, netted positions, hedge positions and balances.
+    Each comparison reports the field that differs, so the answer names the corruption
+    instead of announcing that one exists.
 
-    A healthy system reports no problems. A drift report is an instruction to rebuild,
-    which is safe precisely because these tables are derived.
+    Nothing here writes, so it is safe to run while the process serves traffic. A drift
+    report is an instruction to rebuild, which is safe precisely because these tables are
+    derived. A checker that repaired would be a second writer with its own opinion about
+    what the journal meant.
     """
     engine = EngineState(fee_model=fee_model)
     books = Bookkeeper(multipliers)
 
-    expected_orders: dict[str, int | None] = {}
-    order_quantity: dict[str, int] = {}
-    expected_fills: dict[str, tuple[str, int, int]] = {}
-    expected_entries: dict[str, tuple[str, int, int]] = {}
+    expected_orders: dict[str, dict[str, object]] = {}
+    expected_fills: dict[str, tuple[object, ...]] = {}
+    expected_entries: dict[str, tuple[object, ...]] = {}
     last_seq = 0
-    hedge_active = False
+
+    def record_order(event: OrderSubmitted) -> None:
+        expected_orders[str(event.order_id)] = {
+            "account_id": str(event.account_id),
+            "instrument_id": str(event.instrument_id),
+            "side": _value(event.side),
+            "order_type": _value(event.order_type),
+            "time_in_force": _value(event.time_in_force),
+            "status": "NEW",
+            "quantity": event.quantity.raw,
+            "filled_quantity": 0,
+            "limit_price": _raw(event.limit_price),
+            "stop_price": _raw(event.stop_price),
+        }
+
+    def set_status(order_id: str, status: str) -> None:
+        order = expected_orders.get(order_id)
+        if order is None:
+            return
+        # Mirrors the writer: a fill that already advanced the row is not dragged back.
+        if order["status"] in _TERMINAL_STATUSES and status == "PENDING":
+            return
+        order["status"] = status
+
+    def record_output(event: object) -> None:
+        if isinstance(event, OrderAmended):
+            order = expected_orders.get(str(event.order_id))
+            if order is None:
+                return
+            order.update(
+                quantity=event.quantity.raw,
+                limit_price=_raw(event.limit_price),
+                stop_price=_raw(event.stop_price),
+                time_in_force=_value(event.time_in_force),
+            )
+        elif isinstance(event, OrderFilled):
+            order = expected_orders.get(str(event.order_id))
+            if order is not None:
+                quantity = order["quantity"]
+                assert isinstance(quantity, int)  # narrowed for the type checker
+                order["filled_quantity"] = quantity - event.leaves_quantity.raw
+                order["status"] = "FILLED" if event.leaves_quantity.is_zero else "PARTIALLY_FILLED"
+            expected_fills[str(event.fill_id)] = (
+                str(event.order_id),
+                str(event.account_id),
+                str(event.instrument_id),
+                _value(event.side),
+                event.price.raw,
+                event.quantity.raw,
+                event.fees.raw,
+            )
+        elif isinstance(event, OrderAccepted):
+            set_status(str(event.order_id), "PENDING")
+        elif isinstance(event, OrderCanceled):
+            set_status(str(event.order_id), "CANCELED")
+        elif isinstance(event, OrderExpired):
+            set_status(str(event.order_id), "EXPIRED")
+        elif isinstance(event, OrderRejected):
+            set_status(str(event.order_id), "REJECTED")
 
     for record in journal.replay():
         event = record.event
@@ -148,123 +272,214 @@ async def check_projections(
         transactions.extend(books.apply_all(produced))
         last_seq = record.seq
 
-        if isinstance(event, HedgeModeActivated):
-            hedge_active = True
-        if isinstance(event, (OrderSubmitted, OrderAmended)):
-            order_quantity[str(event.order_id)] = event.quantity.raw
         if isinstance(event, OrderSubmitted):
             rejected = any(
                 isinstance(item, OrderRejected) and item.order_id == event.order_id
                 for item in produced
             )
             if not rejected:
-                expected_orders[str(event.order_id)] = None
-        if isinstance(event, OrderFilled):
-            expected_fills[str(event.fill_id)] = (
-                str(event.account_id),
-                event.quantity.raw,
-                event.fees.raw,
-            )
+                record_order(event)
+        record_output(event)
+        for output in produced:
+            record_output(output)
+
         for transaction in transactions:
             for index, entry in enumerate(transaction.entries):
                 expected_entries[f"{transaction.txn_id}#{index}"] = (
+                    transaction.txn_id,
                     str(transaction.account_id),
+                    _value(entry.account),
                     entry.debit.raw,
                     entry.credit.raw,
                 )
-        # Filled quantity is cumulative in the event, so the last fill for an order
-        # gives the same number the live projection should have written.
-        for item in produced:
-            if isinstance(item, OrderFilled):
-                quantity = order_quantity.get(str(item.order_id))
-                if quantity is not None:
-                    expected_orders[str(item.order_id)] = quantity - item.leaves_quantity.raw
 
-    expected_positions: dict[tuple[str, str], tuple[int, int]] = {}
-    expected_balances: dict[str, int] = {}
+    orders: dict[str, _ExpectedOrder] = {
+        order_id: _ExpectedOrder(**fields)  # type: ignore[arg-type]
+        for order_id, fields in expected_orders.items()
+    }
+
+    expected_positions: dict[tuple[str, str], tuple[object, ...]] = {}
+    expected_hedges: dict[str, tuple[object, ...]] = {}
+    expected_balances: dict[tuple[str, str], int] = {}
     for owned_account_id in sorted(books.account_ids()):
-        expected_balances[str(owned_account_id)] = books.cash(owned_account_id).raw
+        # Keyed by currency as well as account: the table is (account, currency), and
+        # keying by account alone would silently drop an extra-currency row.
+        expected_balances[(str(owned_account_id), "USD")] = books.cash(owned_account_id).raw
         for position in books.portfolio.positions(owned_account_id, include_flat=True):
             expected_positions[(str(owned_account_id), str(position.instrument_id))] = (
                 position.quantity.raw,
                 position.cost_basis.raw,
+                position.realized_pnl.raw,
+            )
+        for hedge in books.hedge_positions(owned_account_id, include_closed=True):
+            expected_hedges[str(hedge.position_id)] = (
+                str(owned_account_id),
+                str(hedge.position.instrument_id),
+                hedge.position.quantity.raw,
+                hedge.position.cost_basis.raw,
+                hedge.position.realized_pnl.raw,
             )
 
     problems: list[str] = []
     async with session_scope(session_factory) as session:
         rows = await read_read_model(session)
 
-    orders = {row.id: row for row in rows.orders if hedge_active or row.id in expected_orders}
-    fills = {row.id: row for row in rows.fills}
-    entries = {row.id: row for row in rows.entries}
-    positions = {(row.account_id, row.instrument_id): row for row in rows.positions}
-    balances = {row.account_id: row for row in rows.balances}
+    projected_orders = {row.id: row for row in rows.orders}
+    projected_fills = {row.id: row for row in rows.fills}
+    projected_entries = {row.id: row for row in rows.entries}
+    projected_positions = {(row.account_id, row.instrument_id): row for row in rows.positions}
+    projected_hedges = {row.position_id: row for row in rows.hedge_positions}
+    projected_balances = {(row.account_id, row.currency): row for row in rows.balances}
 
-    for order_id, expected_filled in expected_orders.items():
-        order_row = orders.get(order_id)
+    for order_id, order in orders.items():
+        order_row = projected_orders.get(order_id)
         if order_row is None:
             problems.append(f"order {order_id} is in the journal and missing from the projection")
             continue
-        if expected_filled is not None and order_row.filled_quantity.raw != expected_filled:
-            problems.append(
-                f"order {order_id} filled {order_row.filled_quantity.raw} but the journal implies "
-                f"{expected_filled}"
-            )
-    for projected_order_id in orders:
-        if projected_order_id not in expected_orders:
+        _compare(
+            f"order {order_id}",
+            _ORDER_FIELDS,
+            (
+                order.account_id,
+                order.instrument_id,
+                order.side,
+                order.order_type,
+                order.time_in_force,
+                order.status,
+                order.quantity,
+                order.filled_quantity,
+                order.limit_price,
+                order.stop_price,
+            ),
+            (
+                order_row.account_id,
+                order_row.instrument_id,
+                _value(order_row.side),
+                _value(order_row.order_type),
+                _value(order_row.time_in_force),
+                _value(order_row.status),
+                order_row.quantity.raw,
+                order_row.filled_quantity.raw,
+                _raw(order_row.limit_price),
+                _raw(order_row.stop_price),
+            ),
+            problems,
+        )
+    for projected_order_id in projected_orders:
+        if projected_order_id not in orders:
             problems.append(
                 f"order {projected_order_id} is in the projection and not in the journal"
             )
 
-    for fill_id, (fill_account, fill_quantity, fill_fees) in expected_fills.items():
-        fill_row = fills.get(fill_id)
+    for fill_id, expected_fill in expected_fills.items():
+        fill_row = projected_fills.get(fill_id)
         if fill_row is None:
             problems.append(f"fill {fill_id} is in the journal and missing from the projection")
             continue
-        if (fill_row.account_id, fill_row.quantity.raw, fill_row.fees.raw) != (
-            fill_account,
-            fill_quantity,
-            fill_fees,
-        ):
-            problems.append(f"fill {fill_id} does not match the journal")
-    for projected_fill_id in fills:
+        _compare(
+            f"fill {fill_id}",
+            _FILL_FIELDS,
+            expected_fill,
+            (
+                fill_row.order_id,
+                fill_row.account_id,
+                fill_row.instrument_id,
+                _value(fill_row.side),
+                fill_row.price.raw,
+                fill_row.quantity.raw,
+                fill_row.fees.raw,
+            ),
+            problems,
+        )
+    for projected_fill_id in projected_fills:
         if projected_fill_id not in expected_fills:
             problems.append(f"fill {projected_fill_id} is in the projection and not in the journal")
 
-    for entry_id, (entry_account, debit, credit) in expected_entries.items():
-        entry_row = entries.get(entry_id)
+    for entry_id, expected_entry in expected_entries.items():
+        entry_row = projected_entries.get(entry_id)
         if entry_row is None:
             problems.append(
                 f"ledger entry {entry_id} is in the journal and missing from the projection"
             )
             continue
-        if (entry_row.account_id, entry_row.debit.raw, entry_row.credit.raw) != (
-            entry_account,
-            debit,
-            credit,
-        ):
-            problems.append(f"ledger entry {entry_id} does not match the journal")
-    for projected_entry_id in entries:
+        _compare(
+            f"ledger entry {entry_id}",
+            _ENTRY_FIELDS,
+            expected_entry,
+            (
+                entry_row.txn_id,
+                entry_row.account_id,
+                entry_row.account_type,
+                entry_row.debit.raw,
+                entry_row.credit.raw,
+            ),
+            problems,
+        )
+    for projected_entry_id in projected_entries:
         if projected_entry_id not in expected_entries:
             problems.append(
                 f"ledger entry {projected_entry_id} is in the projection and not in the journal"
             )
 
-    for (account_id, instrument_id), (quantity, cost_basis) in expected_positions.items():
-        position_row = positions.get((account_id, instrument_id))
+    for (account_id, instrument_id), expected_position in expected_positions.items():
+        position_row = projected_positions.get((account_id, instrument_id))
         if position_row is None:
             problems.append(f"position {account_id}/{instrument_id} is missing from the projection")
             continue
-        if (position_row.quantity.raw, position_row.cost_basis.raw) != (quantity, cost_basis):
-            problems.append(f"position {account_id}/{instrument_id} does not match the journal")
+        _compare(
+            f"position {account_id}/{instrument_id}",
+            _POSITION_FIELDS,
+            expected_position,
+            (position_row.quantity.raw, position_row.cost_basis.raw, position_row.realized_pnl.raw),
+            problems,
+        )
+    for account_id, instrument_id in projected_positions:
+        if (account_id, instrument_id) not in expected_positions:
+            problems.append(
+                f"position {account_id}/{instrument_id} is in the projection and not in the journal"
+            )
 
-    for balance_account, cash in expected_balances.items():
-        balance_row = balances.get(balance_account)
+    for position_id, expected_hedge in expected_hedges.items():
+        hedge_row = projected_hedges.get(position_id)
+        if hedge_row is None:
+            problems.append(f"hedge position {position_id} is missing from the projection")
+            continue
+        _compare(
+            f"hedge position {position_id}",
+            _HEDGE_FIELDS,
+            expected_hedge,
+            (
+                hedge_row.account_id,
+                hedge_row.instrument_id,
+                hedge_row.quantity.raw,
+                hedge_row.cost_basis.raw,
+                hedge_row.realized_pnl.raw,
+            ),
+            problems,
+        )
+    for projected_position_id in projected_hedges:
+        if projected_position_id not in expected_hedges:
+            problems.append(
+                f"hedge position {projected_position_id} is in the projection "
+                "and not in the journal"
+            )
+
+    for (balance_account, currency), cash in expected_balances.items():
+        balance_row = projected_balances.get((balance_account, currency))
         if balance_row is None:
-            problems.append(f"balance {balance_account} is missing from the projection")
+            problems.append(f"balance {balance_account}/{currency} is missing from the projection")
             continue
         if balance_row.amount.raw != cash:
-            problems.append(f"balance {balance_account} does not match the journal")
+            problems.append(
+                f"balance {balance_account}/{currency} amount is {balance_row.amount.raw!r} "
+                f"but the journal says {cash!r}"
+            )
+    for projected_balance_key in projected_balances:
+        if projected_balance_key not in expected_balances:
+            account_id, currency = projected_balance_key
+            problems.append(
+                f"balance {account_id}/{currency} is in the projection and not in the journal"
+            )
 
     return ProjectionDrift(journal_last_seq=last_seq, problems=tuple(sorted(problems)))
 

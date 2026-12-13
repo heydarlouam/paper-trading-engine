@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -80,17 +80,35 @@ __all__ = ["create_app"]
 logger = logging.getLogger("tengine.api")
 
 
+async def _release_all(actions: Sequence[tuple[str, Callable[[], Awaitable[None]]]]) -> None:
+    """Run every cleanup action in reverse creation order, even if one fails.
+
+    Reverse creation order *is* the dependency order: a background task that writes
+    through the session factory has to stop before the engine is disposed, and the
+    journal has to stay open until nothing is appending to it any more.
+
+    A failure in one step is logged and does not skip the rest. The alternative --
+    aborting the loop at the first exception -- is how a failed startup leaves the
+    writer lock held, which turns one failed deployment into two.
+    """
+    for name, action in reversed(actions):
+        try:
+            await action()
+        except Exception:
+            logger.exception("startup/shutdown cleanup step %r failed", name)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the application. Safe to call more than once, which the tests rely on."""
     config = settings or Settings()
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Every resource that exists is registered for release the moment it is
-        # created. Without this, a startup that fails at step 4 of 6 leaks the
-        # writer lock and an open journal, and the next attempt fails for a reason
-        # that has nothing to do with the first one.
-        cleanup: list[Callable[[], Awaitable[None]]] = []
+        # Every resource that exists -- task or handle -- is registered for release the
+        # moment it is created or started. The application shutdown path and the
+        # failed-startup path then share one list and one ordering, so they cannot
+        # disagree about what needs stopping.
+        cleanup: list[tuple[str, Callable[[], Awaitable[None]]]] = []
         try:
             engine_db = create_engine(config.database_url or config.database_path)
             factory = create_session_factory(engine_db)
@@ -98,7 +116,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async def _dispose_engine() -> None:
                 await engine_db.dispose()
 
-            cleanup.append(_dispose_engine)
+            cleanup.append(("database engine", _dispose_engine))
 
             # Taken before anything writes to the database. A second process must fail
             # with one pooled connection open -- not after it has seeded reference rows,
@@ -108,7 +126,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async def _release_writer_lock() -> None:
                 await release_postgres_writer_lock(writer_lock)
 
-            cleanup.append(_release_writer_lock)
+            cleanup.append(("writer lock", _release_writer_lock))
 
             if engine_db.dialect.name == "sqlite":
                 await create_all(engine_db)
@@ -123,7 +141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async def _close_journal() -> None:
                 journal.close()
 
-            cleanup.append(_close_journal)
+            cleanup.append(("journal", _close_journal))
             engine = EngineState(
                 fee_model=PerLotFees(),
                 matcher=PriceTimeMatcher() if config.internal_matching else NoCrossing(),
@@ -199,8 +217,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 session_factory=factory,
                 risk=gate,
             )
+            # Registered *before* the start, not after: a component that raises while
+            # starting may already own a task, and a stop that does nothing is free.
+            cleanup.append(("engine runner", runner.stop))
             await runner.start()
             expiry_watch = OrderExpiryWatch(runner, interval_seconds=1.0)
+            cleanup.append(("order expiry watch", expiry_watch.stop))
             await expiry_watch.start()
 
             equity = EquityRecorder()
@@ -211,6 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 equity=equity,
             )
             if config.margin_watch:
+                cleanup.append(("margin watch", watch.stop))
                 await watch.start()
 
             # One store and one staleness tracker regardless of which feed is running, so
@@ -220,7 +243,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async def _close_market_store() -> None:
                 market_store.close()
 
-            cleanup.append(_close_market_store)
+            cleanup.append(("market store", _close_market_store))
             staleness = StalenessTracker(
                 threshold_ns=config.staleness_threshold_seconds * 1_000_000_000
             )
@@ -242,6 +265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     staleness=staleness,
                     store=market_store if config.record_market_data else None,
                 )
+                cleanup.append(("market data pump", pump.stop))
                 await pump.start()
                 logger.info(
                     "market data: %s feed for %s", selection.name, ", ".join(selection.symbols)
@@ -265,29 +289,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.feed = selection
             app.state.writer_lock = writer_lock
         except BaseException:
-            # A startup that fails half way must leave nothing behind: the writer lock,
-            # an open journal and the pooled connections are exactly the resources the
-            # next process needs. Releasing here turns "retry after a failed start" into
-            # a restart rather than a manual cleanup.
-            for release in reversed(cleanup):
-                with contextlib.suppress(Exception):
-                    await release()
+            # A startup that fails half way must leave nothing behind: every started task
+            # is stopped before the resources it writes through are closed, and the writer
+            # lock is the last thing to go. Each step runs even if an earlier one failed.
+            await _release_all(cleanup)
             raise
 
         try:
             yield
         finally:
-            # Reverse order: stop producing, then stop consuming, then close what they
-            # were writing to. Closing the journal first would strand in-flight events.
-            if pump is not None:
-                await pump.stop()
-            await watch.stop()
-            await expiry_watch.stop()
-            await runner.stop()
-            journal.close()
-            market_store.close()
-            await release_postgres_writer_lock(writer_lock)
-            await engine_db.dispose()
+            # The same registry and the same order as a failed startup: stop producing,
+            # then stop consuming, then close what they were writing to. Closing the
+            # journal first would strand in-flight events, and skipping a step because
+            # another one raised is how a lock outlives its process.
+            await _release_all(cleanup)
 
     app = FastAPI(
         title="tengine",

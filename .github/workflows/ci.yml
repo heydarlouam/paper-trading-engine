@@ -20,7 +20,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     env:
+      # The restricted application role the tests must run as: NOSUPERUSER and
+      # NOBYPASSRLS, so row-level security is actually enforced against them.
       TENGINE_TEST_POSTGRES_URL: postgresql+asyncpg://tengine_app:app_password@localhost:5432/tengine
+      # The admin role, used only to create and drop a throwaway database per test and
+      # to migrate it. Without it the PostgreSQL tests would skip.
+      TENGINE_TEST_POSTGRES_ADMIN_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/tengine
     services:
       postgres:
         image: postgres:17-alpine
@@ -95,8 +100,20 @@ jobs:
           asyncio.run(main())
           PY
 
+      - name: PostgreSQL integration tests
+        # Required, not best-effort: TENGINE_REQUIRE_POSTGRES makes collection fail if the
+        # URLs are missing, and the fixture fails instead of skipping in that case.
+        env:
+          TENGINE_REQUIRE_POSTGRES: "1"
+        run: |
+          uv run pytest -q -rs \
+            tests/integration/test_postgres_rls.py \
+            tests/integration/test_postgres_writer_lock.py \
+            tests/integration/test_postgres_projection.py \
+            tests/integration/test_postgres_tenant_isolation.py
+
       - name: Test
-        run: uv run pytest -q
+        run: uv run pytest -q -rs
 
   web:
     runs-on: ubuntu-latest
