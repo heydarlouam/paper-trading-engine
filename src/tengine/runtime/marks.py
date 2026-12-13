@@ -13,7 +13,7 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.portfolio.state import QuoteMark
 
-__all__ = ["mark_of", "quote_mark_of", "marks_for", "marks_for_all"]
+__all__ = ["mark_of", "marks_for", "marks_for_all", "quote_mark_of"]
 
 
 def mark_of(engine: EngineState, instrument_id: InstrumentId) -> Price | None:
