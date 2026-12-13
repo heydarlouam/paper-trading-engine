@@ -1,8 +1,8 @@
 # Architecture
 
-A multi-asset, multi-tenant paper-trading engine. The centrepiece is a deterministic,
-event-sourced fill engine; everything else is scaffolding around three things: a data
-feed, a fill engine, and a ledger.
+A multi-asset, multi-tenant CFD demo broker. The centrepiece is a deterministic,
+event-sourced quote-driven execution engine; external Bid/Ask quotes are the only
+execution source, and every balance, credit, position and P&L value is virtual.
 
 ## The one rule everything else follows
 
@@ -32,8 +32,8 @@ feed, a fill engine, and a ledger.
                              │        │  EngineState.apply(event) │
                              │        │    -> list[Event]         │
                              │        │                           │
-                             │        │  order book · matching    │
-                             │        │  fill model · OMS FSM     │
+                             │        │  quote-side fills         │
+                             │        │  OMS FSM · risk policy    │
                              │        │                           │
                              │        │  no await, no I/O,        │
                              │        │  no clock, no database    │
@@ -84,49 +84,57 @@ the sum over `ledger_entries` is. Treating the cache as truth is how the
 | `core/bus` | Ordered in-process pub/sub behind a swappable protocol. |
 | `core/journal` | Append-only JSONL journal + snapshots. Audit trail and recovery. |
 | `marketdata/` | Provider adapters normalising into one canonical schema. |
-| `engine/` | Order book, price-time matching, fill models, slippage. The signature artifact. |
-| `oms/` | Order lifecycle state machine. |
-| `ledger/` | Double-entry posting and its invariants. |
-| `portfolio/` | Positions, average cost, PnL, performance metrics. |
-| `risk/` | Buying power, Reg-T margin, pre-trade checks, margin-call FSM. |
-| `options/` | Contracts, Black-Scholes, CRR binomial, IV solve, Greeks, assignment. |
+| `engine/` | Quote-driven CFD fills using executable Bid/Ask, configured slippage and finite demo capacity. |
+| `oms/` | Market, Limit, Stop and Stop-Limit lifecycle; explicit position/protection ownership. |
+| `ledger/` | Double-entry virtual postings and their invariants. |
+| `portfolio/` | Independent Hedge Mode positions, executable-side PnL and account valuation. |
+| `risk/` | Configured demo leverage/margin policy, quote freshness and negative-equity Stop Out. |
+| `options/` | Legacy prototype capability; not part of the accepted CFD customer product. |
 | `tenancy/` | Tenant context and scoped repositories — the RLS stand-in. |
 | `persistence/` | SQLAlchemy models, session, migrations. |
 | `api/` | FastAPI: REST, WebSocket, auth. Also serves the built dashboard. |
 | `clients/web/` | React + TypeScript dashboard. Built by Vite, bundled into the image. |
 
-## Two liquidity sources
+## CFD execution path
 
-An order can be filled two ways, and they are separate objects on purpose:
+Every customer order is simulated against the external instrument quote. There is no
+customer-to-customer matching, public order book, maker/taker relationship or internal
+liquidity source.
 
 ```
-                    an order arrives
-                           │
-                           ▼
-              ┌────────────────────────┐
-              │  engine/matching.py    │   other users' resting orders
-              │  price-time priority   │   · maker sets the price
-              │  crosses immediately   │   · no slippage
-              └───────────┬────────────┘   · self-match prevention
-                          │                · uncapped orders are collared
-                 whatever is left
-                          │
-                          ▼
-              ┌────────────────────────┐
-              │  engine/fills.py       │   the outside market
-              │  quote-driven          │   · fills at the next quote or print
-              │  fills at the touch    │   · far touch only, never last price
-              └────────────────────────┘   · slippage is always adverse
+                  order arrives
+                       │
+                       ▼
+             ┌──────────────────────┐
+             │ CFD order / risk     │  validate order terms and configured policy
+             │ policy               │  preserve position/protection identity
+             └──────────┬───────────┘
+                        │
+                        ▼
+             ┌──────────────────────┐
+             │ quote-driven fills   │  Market Buy → Ask
+             │                      │  Market Sell → Bid
+             │                      │  adverse slippage only
+             └──────────┬───────────┘
+                        │
+                        ▼
+             ┌──────────────────────┐
+             │ virtual ledger and   │  journalled fills, fees, PnL
+             │ portfolio projections│  independent Hedge Mode positions
+             └──────────────────────┘
 ```
 
-The matcher runs first because a real counterparty is real liquidity, and a venue matches
-internally before routing out. Everything it cannot fill reaches the fill model unchanged,
-which is why adding it left every Phase 1 golden fixture byte-identical.
+Pending-order triggers use the executable side: Buy Limit when Ask reaches or improves
+through the limit; Sell Limit when Bid reaches or improves through the limit; Buy Stop
+when Ask reaches the stop; Sell Stop when Bid reaches the stop. Stop-Limit becomes a
+limit order after its stop condition. Last-trade prints and midpoint/reference prices
+are informational and never replace Bid/Ask for fills or liquidation-side valuation.
 
-A cross emits three events in a fixed order: a public `TradeExecuted` print carrying no
-account, then the **maker's** `OrderFilled`, then the taker's. The tape is broadcast to
-every socket; the fills go only to their owners. Reasoning in
-[ADR-0013](decisions/ADR-0013-matching-engine.md).
+BiQuote currently provides Bid/Ask but no verified depth. A configured fill-capacity
+assumption may be used for demo execution; it must remain explicitly labelled as a
+model assumption, never as observed provider liquidity. Stale, missing, crossed or
+invalid quotes are not executable. See
+[ADR-0018](decisions/ADR-0018-cfd-demo-broker-model.md).
 
 ## The demo universe and standard lots
 
@@ -142,12 +150,12 @@ The seeded universe is fixed, and the seed refuses any other set:
 | `USOIL` | oil | 1000 | 3 | same |
 | `US30` | index | 1 | 2 | same |
 
-**Every quantity in the system is standard lots.** Provider sizes arrive in underlying
-units and are converted exactly once, at the feed boundary
-(`runtime/feeds.standard_lot_events`). `contract_size` is applied only when lots become
-notional, PnL or margin — never a second time to an order or a fill quantity. Commission
-is USD 40 per lot per side, so 0.01 lot costs USD 0.40 and a partial-fill fee equals the
-fee on the cumulative filled quantity.
+**Every quantity in the system is expressed in instrument-defined lots.** Provider
+sizes are normalized at the feed boundary. Each instrument has its own minimum and
+increment; the instruments API is the source of truth, so callers must not assume a
+universal 0.01-lot step. `contract_size` is applied once when calculating notional,
+position value, PnL and margin. Commission follows the configured instrument step-size
+policy.
 
 ## Closing a position
 
@@ -199,11 +207,9 @@ remaining leg is amended down to the open quantity; when it goes flat, remaining
 protection is cancelled. A group id reused by a different position is left alone. A
 manual market close retires the pair before the close is admitted.
 
-Pending orders are re-screened against current buying power immediately before a quote
-can trigger or fill them; a failure journals `OrderTriggerRejectRequested`, the engine
-retires the order, and the derived reservation disappears with it. Reservations are
-derived from working orders, so cancel, reject, expiry and fill release them without a
-separate ledger entry. DAY orders expire at the first 00:00 UTC boundary after
+Pending orders do not reserve cash or margin. Opening-order affordability is not
+rechecked at trigger time; the quote-side trigger and configured order policy determine
+whether the order can proceed. DAY orders expire at the first 00:00 UTC boundary after
 acceptance: a journalled `OrderExpirySweep` plus a runtime watch, and the single writer
 sweeps before any later command, so an expired order cannot fill and replay reproduces
 the same transitions.
@@ -311,20 +317,16 @@ make startup succeed.
 
 ## Decisions
 
-See `docs/decisions/`. In short: SQLite + DuckDB (all embedded), fixed-point integer
-money, in-process bus, repository-enforced tenancy, replay-first data, synchronous
-engine core, and a matching engine that composes with the quote-driven model rather than
-replacing it.
+See `docs/decisions/`. In short: fixed-point arithmetic, a deterministic single-writer
+engine, append-only virtual ledger, replayable state, external quote-driven CFD execution,
+independent Hedge Mode positions, explicit risk policy and tenant isolation.
 
-The product direction is a linear, USD-settled Futures/Perpetual paper exchange. Its
-contract, price, Cross/Isolated margin, funding, wallet, and migration invariants are
-specified in [ADR-0017](decisions/ADR-0017-linear-usd-perpetual-contracts.md). This ADR
-is the target contract; features are not considered implemented until their code,
-ledger postings, replay behaviour, API, UI, and tests satisfy its acceptance invariants.
+[ADR-0018](decisions/ADR-0018-cfd-demo-broker-model.md) is the accepted product source
+of truth. Older exchange, matching-engine, options and perpetual assumptions are legacy
+design history and are superseded wherever they conflict with the CFD demo-broker model.
 
 ## Honest limitations
 
-Documented in full in `docs/data-caveats.md`. Briefly: free market data is delayed or
-partial-volume; simulated fills systematically differ from live ones; and the
-compliance-flavoured features (Reg-T, margin calls, PDT) are *simulations to
-demonstrate understanding*, not regulatory compliance.
+Documented in full in `docs/data-caveats.md`. Briefly: market data has no verified
+depth; demo fill capacity is an execution-model assumption; simulated execution differs
+from live broker execution; and balances/funding are virtual rather than real money.
