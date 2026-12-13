@@ -285,7 +285,9 @@ class EngineRunner:
                 position.account_id != event.account_id
                 or position.instrument_id != event.instrument_id
             ):
-                raise SubmissionRefused("forced close target does not belong to this account/instrument")
+                raise SubmissionRefused(
+                    "forced close target does not belong to this account/instrument"
+                )
             expected_side = Side.SELL if position.quantity.is_positive else Side.BUY
             expected_quantity = Quantity(abs(position.quantity.raw))
             if event.side is not expected_side or event.quantity != expected_quantity:
