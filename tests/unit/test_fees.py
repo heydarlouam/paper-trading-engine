@@ -7,6 +7,8 @@ import pytest
 from tengine.core.events import OrderFilled, OrderType, Side
 from tengine.core.fixed import Money, Price, Quantity
 from tengine.engine.fees import BasisPointFees, FeeModel, PerLotFees, PerUnitFees, ZeroFees
+from tengine.engine.fills import QuoteDrivenFillModel
+from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState
 from tests.support import AAPL, quote, submit
 
@@ -44,6 +46,7 @@ class TestEngineDefaultFees:
 
 def test_engine_notional_commission_uses_instrument_contract_multiplier() -> None:
     engine = EngineState(
+        fill_model=QuoteDrivenFillModel(slippage=NoSlippage()),
         fee_model=BasisPointFees(bps=10),
         multipliers={AAPL: 100},
     )
