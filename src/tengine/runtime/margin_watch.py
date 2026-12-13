@@ -89,9 +89,11 @@ class MarginWatch:
         emitted: list[Event] = []
 
         for account_id in self._gate.books.account_ids():
-            snapshot = self._gate.snapshot(
-                account_id, now, include_stale_marks=True
-            )
+            snapshot = self._gate.snapshot(account_id, now)
+            if snapshot.has_stale_marks:
+                # A stale or missing quote is not an executable liquidation price.
+                # Defer the account until every open leg has a fresh close-side mark.
+                continue
             self.equity.record(account_id, now, snapshot.equity)
             if snapshot.equity.is_negative:
                 emitted.extend(await self._liquidate(account_id, now))
@@ -99,16 +101,14 @@ class MarginWatch:
         return emitted
 
     async def _liquidate(self, account_id: AccountId, now_ns: int) -> list[Event]:
-        """Cancel every working order, then close every position at its last quote.
+        """Cancel working orders and close positions using fresh executable quotes.
 
-        Pending orders are cancelled without commission. Open positions are closed
-        immediately at Bid for longs and Ask for shorts, even if those quotes are stale
-        because the market is closed. No price is invented when an instrument has never
-        supplied a quote.
+        The sweep calls this only after every open leg has a fresh quote. Longs close at
+        Bid and shorts at Ask; stale or missing prices never manufacture a forced fill.
         """
-        snapshot = self._gate.snapshot(
-            account_id, now_ns, include_stale_marks=True
-        )
+        snapshot = self._gate.snapshot(account_id, now_ns)
+        if snapshot.has_stale_marks:
+            return []
         produced: list[Event] = []
 
         for working in self._gate.engine.working_orders():
