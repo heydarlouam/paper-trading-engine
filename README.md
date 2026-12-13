@@ -3,8 +3,7 @@
 A multi-tenant CFD demo-broker platform in active product conversion, built around a deterministic,
 event-sourced trading core. External market quotes drive simulated execution; all account capital is virtual.
 
-Python 3.12 · FastAPI · SQLite + DuckDB · React + TypeScript · fully embedded, zero
-infrastructure.
+Python 3.12 · FastAPI · SQLite + DuckDB · PostgreSQL deployment path · React + TypeScript
 
 ## Contents
 
@@ -40,10 +39,10 @@ capabilities under audit; their presence does not make them supported product be
 ## Status
 
 The event-sourced engine, ledger, API, authentication, market-data adapters, and React client
-are existing foundations. **CFD product conversion is in progress and the platform is not yet
-validated as a production CFD demo broker.** Execution pricing, account valuation, margin/Stop Out,
-API contracts, and broker-style web/mobile workflows must pass the acceptance tests defined by
-ADR-0018 before the product can be called complete.
+are existing foundations. Quote-side execution, no-peer-matching runtime, account valuation,
+stale-quote safeguards and the compact web terminal now have CI-backed coverage. **The platform
+is still not validated as a production CFD demo broker.** A configurable pre-trade margin policy,
+a broker-selected Stop Out level, mobile client, load testing and operational sign-off remain.
 
 The phase table below records historical implementation work. It is not a statement that
 exchange matching, options, or perpetual products belong to the accepted CFD customer scope.
@@ -126,7 +125,7 @@ TENGINE_FEED=synthetic uv run uvicorn tengine.api.app:app --reload
 still the fastest way to poke at an endpoint directly. Open an account in the UI, or:
 
 ```bash
-curl -sX POST localhost:8000/auth/register -H 'content-type: application/json' -d '{"email":"you@example.com","password":"correct horse battery","mode":"MARGIN"}'
+curl -sX POST localhost:8000/auth/register -H 'content-type: application/json' -d '{"email":"you@example.com","password":"correct horse battery"}'
 ```
 
 For frontend work, run Vite instead and let it proxy to the API — same origin, hot reload:
@@ -140,8 +139,8 @@ New accounts start with a **zero USD balance** by default. Set `TENGINE_SEED_DEP
 Set `TENGINE_SECRET_KEY` to a random 32+ byte string before deploying — without it the
 app generates one at startup, so every restart invalidates every token. That is
 deliberately annoying rather than insecure. `TENGINE_FEED=synthetic` runs a background
-market so a deployed demo is alive without anyone poking it; `TENGINE_FEED=binance`
-connects to a real one, needs no credentials, and works at any hour.
+market so a deployed demo is alive without anyone poking it; `TENGINE_FEED=biquote`
+selects the product's live Bid/Ask feed. Other adapters remain in the repository for legacy/testing use and are not the selected CFD product source.
 
 `docker compose up` builds and runs the whole thing — one image, one container, one
 port. The image builds the dashboard in a Node stage and copies the bundle into a runtime
@@ -228,8 +227,8 @@ its fill so a replay after a crash is a no-op rather than a doubling.
 
 The Hypothesis suite in `tests/property/` checks several figures by two independent
 routes: realised PnL from postings against realised PnL from cost basis, cash from the
-ledger against cash recomputed from the fills, and equity as `cash + market value`
-against `deposits + realised − fees + unrealised`. Those assert exact equality, not a
+ledger against cash recomputed from the fills, and equity as `Balance + Floating PnL`
+against `opening funding + adjustments + realised − fees − virtual withdrawals + unrealised`. Those assert exact equality, not a
 tolerance — see [ADR-0008](docs/decisions/ADR-0008-double-entry-ledger.md) for why
 positions store total cost rather than an average price, which is what makes exactness
 possible.
@@ -261,7 +260,7 @@ reserved. Ask the author before commercial use or redistribution.
 | [0010](docs/decisions/ADR-0010-risk-and-margin.md) | Risk as pure functions of a snapshot; the margin machine; the one float exemption |
 | [0011](docs/decisions/ADR-0011-live-market-data.md) | One pump for live and replay; exact decoding at the wire; DuckDB for history |
 | [0012](docs/decisions/ADR-0012-options.md) | Floats are correct in `options/`, with exactly one sanctioned crossing back to money |
-| [0013](docs/decisions/ADR-0013-matching-engine.md) | A real order book *alongside* the quote-driven model, not instead of it |
+| [0013](docs/decisions/ADR-0013-matching-engine.md) | Legacy peer matcher; not enabled in the CFD runtime |
 | [0014](docs/decisions/ADR-0014-postgresql-production-storage.md) | PostgreSQL for production, SQLite for development; RLS and one writer |
 | [0015](docs/decisions/ADR-0015-hedge-mode-exchange-account.md) | Superseded where it conflicts with the CFD demo-broker model |
 | [0016](docs/decisions/ADR-0016-canonical-market-data-invariants.md) | Canonical market-data invariants |
@@ -328,8 +327,10 @@ it something that *cannot* be forgotten. Four controls, described in
 
 Market-data providers do not supply verified depth for the selected feed; configured
 fill capacity is a demo execution assumption. Simulated fills therefore differ from
-live broker execution. Pending orders do not reserve account margin or cash. All
-balances and funding are virtual, and the platform is not a regulated broker or venue.
+live broker execution. New orders are not rejected by a pre-trade buying-power check,
+and pending orders do not reserve account margin or cash. Stop Out currently uses
+negative Equity only. All balances and funding are virtual, there is no mobile client,
+and the platform is not a regulated broker or venue.
 See [docs/data-caveats.md](docs/data-caveats.md) and
 [ADR-0018](docs/decisions/ADR-0018-cfd-demo-broker-model.md).
 
