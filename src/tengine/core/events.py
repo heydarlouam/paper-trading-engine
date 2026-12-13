@@ -611,6 +611,7 @@ class AccountValuationUpdated(Event):
     """
 
     EVENT_TYPE: ClassVar[str] = "account.valuation_updated"
+    VERSION: ClassVar[int] = 2
 
     account_id: AccountId
     balance: Money
