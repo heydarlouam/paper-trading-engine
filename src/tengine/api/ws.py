@@ -60,13 +60,11 @@ _AUTH_RECHECK_INTERVAL_SECONDS: Final = 10.0
 
 
 def _is_public(event: Event) -> bool:
-    """Market data belongs to everyone; order events belong to one account.
+    """Only external market data is public; account events and legacy peer crosses are not.
 
-    ``TradeExecuted`` is here because it is a *tape*: a print between two users of this
-    system is public in exactly the way a print from the outside market is. It carries
-    no account id and no order ids by construction (see ``core.events``), which is what
-    makes broadcasting it safe -- the two ``OrderFilled`` events that accompany it stay
-    private to their owners and are filtered by the branch below.
+    The CFD product broadcasts external quotes and trade prints. A legacy
+    ``TradeExecuted`` between two customer orders is not external market data and is
+    deliberately excluded from the public stream.
     """
     return isinstance(
         event,
