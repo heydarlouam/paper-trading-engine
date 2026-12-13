@@ -20,8 +20,6 @@ const API_PATHS = [
   "/positions",
   "/instruments",
   "/market",
-  "/options",
-  "/leaderboard",
   "/health",
   "/docs",
   "/openapi.json",
