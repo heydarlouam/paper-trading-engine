@@ -57,17 +57,7 @@ export function AccountPanel() {
                 value={money(risk.free_margin)}
                 tone={Number(risk.free_margin) < 0 ? "down" : ""}
               />
-              <Stat
-                label="Margin level"
-                value={marginRatio(risk.margin_level_bps)}
-                sub={risk.stale_marks ? "some marks stale" : undefined}
-                tone={risk.stale_marks ? "text-warning" : ""}
-                title={
-                  risk.stale_marks
-                    ? "At least one position has no fresh executable quote"
-                    : undefined
-                }
-              />
+              <Stat label="Margin level" value={marginRatio(risk.margin_level_bps)} />
             </div>
           )}
 
