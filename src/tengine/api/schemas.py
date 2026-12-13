@@ -658,20 +658,14 @@ class ImpliedVolatilityOut(Base):
 
 
 class AccountRiskOut(Base):
-    """CFD balance, exposure margin, and margin-call health."""
+    """The five CFD account figures shown to the trader."""
 
     account_id: str
-    state: str
     balance: str
     equity: str
     used_margin: str
     free_margin: str
-    maintenance_requirement: str
-    excess: str
-    deficiency: str
     margin_level_bps: int | None
-    pending_margin: str
-    stale_marks: bool
 
 
 class MetricsOut(Base):
