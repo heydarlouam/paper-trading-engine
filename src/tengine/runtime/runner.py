@@ -239,7 +239,7 @@ class EngineRunner:
                 # however, the in-memory engine/books may be only partly advanced or
                 # the SQL projection may be behind. Continuing would accept trades
                 # against a state that cannot be reconciled until replay.
-                durable_failure = self.journal.last_seq > seq_before
+                durable_failure = self.journal.failed or self.journal.last_seq > seq_before
                 if durable_failure:
                     self._running = False
             else:
