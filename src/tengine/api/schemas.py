@@ -543,14 +543,11 @@ class DepthLevelOut(Base):
 
 
 class BookOut(Base):
-    """What the market for one instrument looks like from inside the engine.
+    """External market snapshot with legacy-compatible field names.
 
-    Both liquidity sources in one response, deliberately kept apart rather than merged
-    into one ladder. ``bids``/``asks`` are *other users' resting orders*, which can be
-    traded with immediately and at their price. ``quote`` is the outside market, which
-    fills working orders on its own schedule and charges slippage. Merging them would
-    hide which of the two a fill came from, and that is the distinction the whole of
-    Phase 7 is about.
+    CFD customer orders are not public liquidity and are never matched against another
+    account. The bids/asks arrays are therefore always empty; quote fields describe the
+    external executable market used for fills.
     """
 
     symbol: str
@@ -564,10 +561,10 @@ class BookOut(Base):
     quote_ts_ns: int | None = None
 
     last_trade: Annotated[str, _DECIMAL] | None = None
-    """The most recent print, including crosses between this system's own users."""
+    """The most recent external market print, if the feed provides one."""
 
     reference: Annotated[str, _DECIMAL] | None = None
-    """Execution reference: quote mid, else last print. Used for order collars."""
+    """Reference for risk reservations: quote mid, else the latest external print."""
 
     index_price: Annotated[str, _DECIMAL] | None = None
     index_ts_ns: int | None = None

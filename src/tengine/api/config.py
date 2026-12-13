@@ -27,10 +27,8 @@ _DEFAULT_MARKET_STORE = Path("data") / "market.duckdb"
 _DEFAULT_WEB_ROOT = Path("clients") / "web" / "dist"
 _MIN_SECRET_BYTES = 32
 
-
 def _env(name: str, default: str) -> str:
     return os.environ.get(f"TENGINE_{name}", default)
-
 
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(f"TENGINE_{name}")
@@ -41,11 +39,9 @@ def _env_int(name: str, default: int) -> int:
     except ValueError as error:
         raise ValueError(f"TENGINE_{name} must be an integer, got {raw!r}") from error
 
-
 def _trusted_proxies() -> tuple[str, ...]:
     raw = os.environ.get("TENGINE_TRUSTED_PROXIES", "")
     return tuple(part.strip() for part in raw.split(",") if part.strip())
-
 
 def _secret() -> str:
     configured = os.environ.get("TENGINE_SECRET_KEY")
@@ -53,7 +49,6 @@ def _secret() -> str:
         return configured
     # Ephemeral: every restart invalidates existing tokens. Loud, but never insecure.
     return secrets.token_urlsafe(48)
-
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -91,19 +86,13 @@ class Settings:
     """The instrument universe. Phase 5 replaces this with a real provider listing."""
 
     quotes_require_admin: bool = field(
-        default_factory=lambda: _env("QUOTES_REQUIRE_ADMIN", "0") == "1"
+        default_factory=lambda: _env("QUOTES_REQUIRE_ADMIN", "1") == "1"
     )
-    """Whether hand-injected quotes are admin-only.
+    """Whether hand-injected global market quotes are admin-only.
 
-    Off by default so the local demo is usable by anyone who registers. On a shared
-    deployment it should be on: an injected quote moves the market for every account,
-    so it lets one user fill another user's resting orders."""
-
-    internal_matching: bool = field(default_factory=lambda: _env("INTERNAL_MATCHING", "0") == "1")
-    """Whether orders from different demo accounts may execute against each other.
-
-    Disabled by default: every account executes against the configured outside-market
-    liquidity source. Enable explicitly only when peer-to-peer paper matching is desired.
+    On by default: a manually injected quote changes the executable market for every
+    account and must never be controlled by an ordinary trader. Local tests may opt out
+    explicitly; production should use the configured external market-data feed.
     """
 
     feed: str = field(default_factory=lambda: _env("FEED", "none").lower())

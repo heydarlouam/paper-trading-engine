@@ -1,15 +1,8 @@
-"""Market data in and out.
+"""External market quotes and compatibility market snapshots.
 
-``POST /market/quote`` injects a quote by hand. Its bid_size and ask_size fields are
-standard lots, the same unit used by orders and fills. Live provider sizes are converted
-from underlying units at the adapter boundary before reaching the engine.
-
-One caveat worth stating rather than hiding: an injected quote is **global**. It moves
-the market for every account, so on a shared deployment one user can fill another
-user's resting orders. That is inherent to a single simulated market and is the honest
-behaviour -- a per-user market would not be a market. A public deployment should
-restrict this endpoint to admins; the flag is in ``Settings``.
+Hand-injected quotes are admin-only by default because they change the executable market for every account. Production trading should be driven by the configured external market-data feed. The legacy book response never publishes customer orders as market liquidity.
 """
+
 
 from __future__ import annotations
 
@@ -18,11 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.config import Settings
 from tengine.api.deps import get_current_user, get_engine, get_runner, get_session, get_settings
-from tengine.api.schemas import BookOut, DepthLevelOut, QuoteIn
+from tengine.api.schemas import BookOut, QuoteIn
 from tengine.core.clock import LiveClock
 from tengine.core.events import InstrumentId, MarketQuote
 from tengine.core.fixed import Price, Quantity
-from tengine.engine.state import DepthLevel, EngineState
+from tengine.engine.state import EngineState
 from tengine.persistence.models import User
 from tengine.persistence.repositories import InstrumentRepository
 from tengine.runtime.runner import EngineRunner
@@ -115,15 +108,10 @@ async def order_book(
     session: AsyncSession = Depends(get_session),
     engine: EngineState = Depends(get_engine),
 ) -> BookOut:
-    """The internal book and the outside quote, side by side.
+    """Return external quote data; customer orders are not public market liquidity.
 
-    Public, like every other market-data endpoint here, and for the same reason: depth
-    is public information at every venue. What is *not* public is who is at a price, so
-    the levels carry an order count and nothing else -- see ``DepthLevelOut``.
-
-    This is the endpoint that makes the matching engine visible. Without it the only
-    evidence that users cross each other is a fill appearing in a blotter, which looks
-    exactly like a fill from the outside market.
+    The bids/asks arrays remain empty for response compatibility. CFD users do not trade
+    against another account and must not see other accounts working instructions.
     """
     mark_unscoped(session)
     instrument = await InstrumentRepository(session).by_symbol(symbol)
@@ -131,7 +119,6 @@ async def order_book(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown symbol")
 
     instrument_id = InstrumentId(instrument.id)
-    depth = engine.depth(instrument_id, levels=max(1, min(levels, 50)))
     quote = engine.last_quote(instrument_id)
     last = engine.last_trade(instrument_id)
     reference = engine.reference_price(instrument_id)
@@ -140,8 +127,8 @@ async def order_book(
 
     return BookOut(
         symbol=instrument.symbol,
-        bids=[_level(entry) for entry in depth.bids],
-        asks=[_level(entry) for entry in depth.asks],
+        bids=[],
+        asks=[],
         quote_bid=None if quote is None else str(quote.bid),
         quote_ask=None if quote is None else str(quote.ask),
         quote_bid_size=None if quote is None else str(quote.bid_size),
@@ -156,7 +143,3 @@ async def order_book(
         mark_index_price=None if mark is None else str(mark.index_price),
         mark_premium_bps=None if mark is None else mark.premium_bps,
     )
-
-
-def _level(entry: DepthLevel) -> DepthLevelOut:
-    return DepthLevelOut(price=str(entry.price), quantity=str(entry.quantity), orders=entry.orders)
