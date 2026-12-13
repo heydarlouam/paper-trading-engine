@@ -154,9 +154,12 @@ class PortfolioState:
             (
                 position.unrealized_pnl(mark, self.multiplier(position.instrument_id))
                 for position in self.positions(account_id)
-                if (mark := mark_for_position(
-                    marks, position.instrument_id, is_long=position.is_long
-                )) is not None
+                if (
+                    mark := mark_for_position(
+                        marks, position.instrument_id, is_long=position.is_long
+                    )
+                )
+                is not None
             ),
             _ZERO,
         )
