@@ -105,7 +105,10 @@ export function PriceChart() {
         close: item.close,
       })),
     );
-    if (candleData.length > 0 && !fitted.current) {\n      chart.current?.timeScale().fitContent();\n      fitted.current = true;\n    }
+    if (candleData.length > 0 && !fitted.current) {
+      chart.current?.timeScale().fitContent();
+      fitted.current = true;
+    }
   }, [series, timeframe]);
 
   useEffect(() => {
