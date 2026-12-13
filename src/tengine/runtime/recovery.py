@@ -88,8 +88,15 @@ def recover(
     last_seq = 0
 
     for record in journal.replay():
-        engine.apply(record.event)
+        # Recompute outputs from each durable input while replaying. The live writer
+        # journals an input before applying it, then journals its outputs. A crash in
+        # that narrow interval leaves the input durable but its output records absent.
+        # Applying the deterministic outputs here closes that gap for the in-memory
+        # books. When the recorded output rows are reached later, Bookkeeper's fill
+        # idempotency guard makes them harmless duplicates.
+        produced = engine.apply(record.event)
         books.apply(record.event)
+        books.apply_all(produced)
         replayed += 1
         last_seq = record.seq
 
