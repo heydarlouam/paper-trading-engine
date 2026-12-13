@@ -72,6 +72,7 @@ from tengine.core.events import (
     AccountId,
     Event,
     FillId,
+    ForcedPositionCloseRequested,
     IndexPriceUpdated,
     InstrumentId,
     JsonValue,
@@ -192,6 +193,8 @@ class EngineState:
         Unrecognised events -- including this engine's own output -- are ignored, which
         is what lets a whole journal be replayed through here safely.
         """
+        if isinstance(event, ForcedPositionCloseRequested):
+            return self._on_forced_position_close(event)
         if isinstance(event, OrderSubmitted):
             return self._on_submit(event)
         if isinstance(event, OrderCancelRequested):
@@ -216,6 +219,57 @@ class EngineState:
         for event in events:
             produced.extend(self.apply(event))
         return produced
+
+    # ---- forced CFD stop-out -------------------------------------------------
+
+    def _on_forced_position_close(self, event: ForcedPositionCloseRequested) -> list[Event]:
+        """Journal and fill a stop-out at the last known close-side quote.
+
+        This path deliberately bypasses ordinary market-event matching: a closed market
+        must not delay a negative-equity stop-out. The command is deterministic under
+        journal replay and uses the same per-fill commission model as every other fill.
+        """
+        if event.order_id in self._seen:
+            return []
+        submitted = OrderSubmitted(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            instrument_id=event.instrument_id,
+            side=event.side,
+            order_type=OrderType.MARKET,
+            quantity=event.quantity,
+            time_in_force=TimeInForce.DAY,
+            position_id=event.position_id,
+        )
+        accepted = self._on_submit(submitted)
+        if not any(isinstance(item, OrderAccepted) for item in accepted):
+            return accepted
+
+        order = self.order(event.order_id)
+        if order is None:
+            raise RuntimeError("forced close order was accepted but is missing from the book")
+        filled = order.with_fill(event.quantity)
+        self._book(event.instrument_id).update(filled)
+        self._fill_seq += 1
+        fill = OrderFilled(
+            ts_ns=event.ts_ns,
+            account_id=event.account_id,
+            order_id=event.order_id,
+            fill_id=FillId(f"fill-{self._fill_seq}"),
+            instrument_id=event.instrument_id,
+            side=event.side,
+            price=event.price,
+            quantity=event.quantity,
+            fees=self.fee_model.compute(
+                side=event.side,
+                price=event.price,
+                quantity=event.quantity,
+            ),
+            leaves_quantity=filled.leaves_quantity,
+            position_id=event.position_id,
+        )
+        return [*accepted, fill]
 
     # ---- submission ---------------------------------------------------------
 
