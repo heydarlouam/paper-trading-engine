@@ -47,6 +47,7 @@ def _settings(url: str, tmp_path: Path) -> Settings:
         web_root=tmp_path / "no-dashboard",
         seed_deposit="1000",
         feed="none",
+        quotes_require_admin=False,
         margin_watch=False,
     )
 
