@@ -138,6 +138,23 @@ async def test_positive_equity_never_triggers_stop_out(scenario: Scenario) -> No
     assert scenario.watch.liquidations == 0
 
 
+async def test_positive_equity_below_50_percent_maintenance_is_stopped_out(
+    scenario: Scenario,
+) -> None:
+    scenario.gate.staleness = StalenessTracker(threshold_ns=120 * SECOND_NS)
+    await open_the_position(scenario)
+    await scenario.quote("50.01")
+
+    assessment = scenario.gate.assess(ACCOUNT, scenario.clock.now_ns())
+    assert assessment.equity.is_positive
+    assert assessment.state is MarginState.LIQUIDATING
+
+    emitted = await scenario.beat()
+    assert any(isinstance(event, OrderFilled) for event in emitted)
+    assert scenario.position.is_zero
+    assert scenario.watch.liquidations == 1
+
+
 async def test_negative_equity_closes_position_at_fresh_executable_quote(
     scenario: Scenario,
 ) -> None:
