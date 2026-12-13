@@ -260,6 +260,17 @@ class EngineState:
         filled = order.with_fill(event.quantity)
         self._book(event.instrument_id).update(filled)
         self._fill_seq += 1
+        # A forced close must finish the position even when displayed size is unknown
+        # or smaller than the exposure. Treat that unknown depth as full participation
+        # and apply the configured adverse slippage rather than silently filling at touch.
+        execution_price = event.price
+        if isinstance(self.fill_model, QuoteDrivenFillModel):
+            execution_price = self.fill_model.slippage.apply(
+                side=event.side,
+                reference=event.price,
+                quantity=event.quantity,
+                available=Quantity.zero(),
+            )
         fill = OrderFilled(
             ts_ns=event.ts_ns,
             account_id=event.account_id,
@@ -267,11 +278,11 @@ class EngineState:
             fill_id=FillId(f"fill-{self._fill_seq}"),
             instrument_id=event.instrument_id,
             side=event.side,
-            price=event.price,
+            price=execution_price,
             quantity=event.quantity,
             fees=self.fee_model.compute(
                 side=event.side,
-                price=event.price,
+                price=execution_price,
                 quantity=event.quantity,
                 multiplier=self.multiplier(event.instrument_id),
             ),
