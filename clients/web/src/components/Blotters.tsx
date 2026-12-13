@@ -10,6 +10,7 @@
 import { useState } from "react";
 import { api, ApiError } from "../lib/api";
 import type { Order, TimeInForce } from "../lib/types";
+import { buildTradeCycles } from "../lib/trades";
 import { useStore } from "../store";
 import {
   clockTime,
@@ -21,7 +22,7 @@ import {
 } from "../lib/format";
 import { Badge, Button, Empty, Panel } from "./ui";
 
-type Tab = "positions" | "orders" | "fills";
+type Tab = "positions" | "orders" | "fills" | "tradeHistory";
 
 const TERMINAL = new Set(["FILLED", "CANCELED", "REJECTED", "EXPIRED"]);
 
@@ -429,6 +430,71 @@ function Fills() {
   );
 }
 
+function TradeHistory() {
+  const fills = useStore((state) => state.fills);
+  const cycles = buildTradeCycles(fills);
+  const [expanded, setExpanded] = useState<string | null>(null);
+
+  if (cycles.length === 0) {
+    return <Empty>No completed trades yet. A trade appears here after its position is fully closed.</Empty>;
+  }
+
+  return (
+    <table className="w-full">
+      <thead className="sticky top-0 bg-surface">
+        <tr>
+          <Th>Opened</Th><Th>Symbol</Th><Th>Direction</Th><Th right>Entry size</Th>
+          <Th>Closed</Th><Th right>Executions</Th><Th right>Details</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {cycles.map((trade) => (
+          <>
+            <tr key={trade.id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
+              <Td className="tnum text-ink-3">{clockTime(trade.openedAtNs)}</Td>
+              <Td className="font-medium">{trade.symbol}</Td>
+              <Td><span style={{ color: trade.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
+                {trade.side === "BUY" ? "▲ Long" : "▼ Short"}
+              </span></Td>
+              <Td right className="tnum">{fmtQuantity(trade.entryQuantity)}</Td>
+              <Td className="tnum text-ink-3">{clockTime(trade.closedAtNs)}</Td>
+              <Td right className="tnum text-ink-2">{trade.fills.length}</Td>
+              <Td right><Button variant="ghost" onClick={() => setExpanded(expanded === trade.id ? null : trade.id)}>
+                {expanded === trade.id ? "Hide" : "View"}
+              </Button></Td>
+            </tr>
+            {expanded === trade.id && (
+              <tr key={"details-" + trade.id} className="border-t border-hairline/40 bg-plane/40">
+                <td colSpan={7} className="p-3">
+                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-ink-3">
+                    Entry and exit executions · {trade.positionId}
+                  </div>
+                  <table className="w-full">
+                    <thead><tr><Th>Time</Th><Th>Action</Th><Th right>Price</Th><Th right>Quantity</Th><Th right>Fee</Th></tr></thead>
+                    <tbody>
+                      {trade.fills.map((fill) => (
+                        <tr key={fill.id} className="border-t border-hairline/40">
+                          <Td className="tnum text-ink-3">{clockTime(fill.executed_at_ns)}</Td>
+                          <Td><span style={{ color: fill.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
+                            {fill.side === "BUY" ? "▲ Buy" : "▼ Sell"}
+                          </span></Td>
+                          <Td right className="tnum">{fmtPrice(fill.price)}</Td>
+                          <Td right className="tnum">{fmtQuantity(fill.quantity)}</Td>
+                          <Td right className="tnum text-ink-3">{money(fill.fees)}</Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            )}
+          </>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function Blotters() {
   const [tab, setTab] = useState<Tab>("positions");
   // Each of these selects a primitive. A selector that builds an object would return a
@@ -438,12 +504,15 @@ export function Blotters() {
   const workingCount = useStore(
     (state) => state.orders.filter((order) => !TERMINAL.has(order.status)).length,
   );
-  const fillCount = useStore((state) => state.fills.length);
+  const fills = useStore((state) => state.fills);
+  const fillCount = fills.length;
+  const tradeCount = buildTradeCycles(fills).length;
 
   const tabs: { id: Tab; label: string; count: number }[] = [
     { id: "positions", label: "Positions", count: positionCount },
     { id: "orders", label: "Orders", count: workingCount },
     { id: "fills", label: "Fills", count: fillCount },
+    { id: "tradeHistory", label: "Trade History", count: tradeCount },
   ];
 
   return (
@@ -473,6 +542,7 @@ export function Blotters() {
       {tab === "positions" && <Positions />}
       {tab === "orders" && <Orders />}
       {tab === "fills" && <Fills />}
+      {tab === "tradeHistory" && <TradeHistory />}
     </Panel>
   );
 }
