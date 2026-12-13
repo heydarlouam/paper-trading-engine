@@ -463,9 +463,7 @@ class TestStaleMarketData:
         assert engine.last_quote(BTC) is None
         assert tracker.freshness(BTC, now_ns=clock.now_ns()).state.value == "STALE"
 
-    async def test_future_quotes_cannot_make_an_old_market_look_fresh(
-        self, tmp_path: Path
-    ) -> None:
+    async def test_future_quotes_cannot_make_an_old_market_look_fresh(self, tmp_path: Path) -> None:
         journal = EventJournal(tmp_path / "future.jsonl")
         engine = EngineState()
         runner = EngineRunner(
