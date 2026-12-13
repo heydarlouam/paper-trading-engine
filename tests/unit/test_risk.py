@@ -225,9 +225,14 @@ class TestMarginRequirements:
         assert maintenance_excess(held, POLICY) == Money.parse("9966")
 
     def test_a_policy_with_maintenance_above_initial_is_refused(self) -> None:
-        """Every new position would be an instant margin call."""
+        """Every new long position would be an instant margin call."""
         with pytest.raises(ValueError, match="immediate margin call"):
             RiskPolicy(initial_margin_bps=2_000, maintenance_long_bps=5_000)
+
+    def test_a_policy_with_short_maintenance_above_initial_is_refused(self) -> None:
+        """The short-side requirement must obey the same initial-margin ceiling."""
+        with pytest.raises(ValueError, match="immediate margin call"):
+            RiskPolicy(initial_margin_bps=2_000, maintenance_short_bps=5_000)
 
 
 class TestTheMarginMachine:
