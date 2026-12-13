@@ -72,8 +72,10 @@ from tengine.core.events import (
     AccountId,
     Event,
     FillId,
+    IndexPriceUpdated,
     InstrumentId,
     JsonValue,
+    MarkPriceUpdated,
     MarketQuote,
     MarketTrade,
     OrderAccepted,
@@ -146,8 +148,10 @@ class EngineState:
         "_arrival_seq",
         "_books",
         "_fill_seq",
+        "_index_prices",
         "_last_quote",
         "_last_trade",
+        "_mark_prices",
         "_last_trade_size",
         "_last_trade_ts",
         "_seen",
@@ -169,6 +173,8 @@ class EngineState:
         self.fee_model: FeeModel = fee_model if fee_model is not None else PerLotFees()
         self.matcher: Matcher = matcher if matcher is not None else NoCrossing()
         self._books: dict[InstrumentId, OrderBook] = {}
+        self._index_prices: dict[InstrumentId, IndexPriceUpdated] = {}
+        self._mark_prices: dict[InstrumentId, MarkPriceUpdated] = {}
         self._last_quote: dict[InstrumentId, MarketQuote] = {}
         self._last_trade: dict[InstrumentId, Price] = {}
         self._last_trade_size: dict[InstrumentId, Quantity] = {}
@@ -196,6 +202,10 @@ class EngineState:
             return self._on_expiry_sweep(event)
         if isinstance(event, OrderTriggerRejectRequested):
             return self._on_trigger_reject(event)
+        if isinstance(event, IndexPriceUpdated):
+            return self._on_index_price_updated(event)
+        if isinstance(event, MarkPriceUpdated):
+            return self._on_mark_price_updated(event)
         if isinstance(event, MarketQuote | MarketTrade):
             return self._on_market(event)
         return []
@@ -475,6 +485,46 @@ class EngineState:
             )
         return expired
 
+    # ---- reference prices ---------------------------------------------------
+
+    def _on_index_price_updated(self, event: IndexPriceUpdated) -> list[Event]:
+        previous = self._index_prices.get(event.instrument_id)
+        if previous is not None:
+            if event.ts_ns < previous.ts_ns:
+                return []
+            if event.ts_ns == previous.ts_ns:
+                if event == previous:
+                    return []
+                raise ValueError(
+                    f"conflicting index price update for {event.instrument_id} "
+                    f"at timestamp {event.ts_ns}"
+                )
+        self._index_prices[event.instrument_id] = event
+        return []
+
+    def _on_mark_price_updated(self, event: MarkPriceUpdated) -> list[Event]:
+        previous = self._mark_prices.get(event.instrument_id)
+        if previous is not None:
+            if event.ts_ns < previous.ts_ns:
+                return []
+            if event.ts_ns == previous.ts_ns:
+                if event == previous:
+                    return []
+                raise ValueError(
+                    f"conflicting mark price update for {event.instrument_id} "
+                    f"at timestamp {event.ts_ns}"
+                )
+        self._mark_prices[event.instrument_id] = event
+        return []
+
+    def index_price(self, instrument_id: InstrumentId) -> IndexPriceUpdated | None:
+        """The latest durable Index Price event, or None before one is received."""
+        return self._index_prices.get(instrument_id)
+
+    def mark_price(self, instrument_id: InstrumentId) -> MarkPriceUpdated | None:
+        """The latest durable Mark Price event, or None before one is received."""
+        return self._mark_prices.get(instrument_id)
+
     # ---- market data --------------------------------------------------------
 
     def _on_market(self, event: MarketEvent) -> list[Event]:
@@ -751,6 +801,14 @@ class EngineState:
             "arrival_seq": self._arrival_seq,
             "fill_seq": self._fill_seq,
             "trade_seq": self._trade_seq,
+            "index_prices": [
+                _encode_index_price(self._index_prices[instrument_id])
+                for instrument_id in sorted(self._index_prices)
+            ],
+            "mark_prices": [
+                _encode_mark_price(self._mark_prices[instrument_id])
+                for instrument_id in sorted(self._mark_prices)
+            ],
             "orders": [_encode_order(order) for order in self.working_orders()],
             "quotes": [
                 _encode_quote(self._last_quote[instrument_id])
@@ -774,6 +832,8 @@ class EngineState:
     def restore(self, snapshot: Mapping[str, JsonValue]) -> None:
         """Rebuild from a snapshot, discarding current state."""
         self._books = {}
+        self._index_prices = {}
+        self._mark_prices = {}
         self._last_quote = {}
         self._last_trade = {}
         self._last_trade_size = {}
@@ -782,6 +842,14 @@ class EngineState:
         self._arrival_seq = _require_int(snapshot, "arrival_seq")
         self._fill_seq = _require_int(snapshot, "fill_seq")
         self._trade_seq = _require_int(snapshot, "trade_seq")
+
+        for raw in _optional_list(snapshot, "index_prices"):
+            event = _decode_index_price(raw)
+            self._index_prices[event.instrument_id] = event
+
+        for raw in _optional_list(snapshot, "mark_prices"):
+            event = _decode_mark_price(raw)
+            self._mark_prices[event.instrument_id] = event
 
         for raw in _require_list(snapshot, "orders"):
             order = _decode_order(raw)
@@ -858,6 +926,46 @@ def _decode_order(raw: JsonValue) -> Order:
     )
 
 
+def _encode_index_price(event: IndexPriceUpdated) -> dict[str, JsonValue]:
+    return {
+        "ts_ns": event.ts_ns,
+        "instrument_id": str(event.instrument_id),
+        "price": str(event.price),
+        "source_count": event.source_count,
+    }
+
+
+def _decode_index_price(raw: JsonValue) -> IndexPriceUpdated:
+    fields = _as_mapping(raw, "index price")
+    return IndexPriceUpdated(
+        ts_ns=_require_int(fields, "ts_ns"),
+        instrument_id=InstrumentId(_text(fields, "instrument_id")),
+        price=Price.parse(_text(fields, "price")),
+        source_count=_require_int(fields, "source_count"),
+    )
+
+
+def _encode_mark_price(event: MarkPriceUpdated) -> dict[str, JsonValue]:
+    return {
+        "ts_ns": event.ts_ns,
+        "instrument_id": str(event.instrument_id),
+        "price": str(event.price),
+        "index_price": str(event.index_price),
+        "premium_bps": event.premium_bps,
+    }
+
+
+def _decode_mark_price(raw: JsonValue) -> MarkPriceUpdated:
+    fields = _as_mapping(raw, "mark price")
+    return MarkPriceUpdated(
+        ts_ns=_require_int(fields, "ts_ns"),
+        instrument_id=InstrumentId(_text(fields, "instrument_id")),
+        price=Price.parse(_text(fields, "price")),
+        index_price=Price.parse(_text(fields, "index_price")),
+        premium_bps=_require_int(fields, "premium_bps"),
+    )
+
+
 def _encode_quote(quote: MarketQuote) -> dict[str, JsonValue]:
     return {
         "ts_ns": quote.ts_ns,
@@ -907,6 +1015,13 @@ def _require_list(source: Mapping[str, JsonValue], key: str) -> list[JsonValue]:
     value = source.get(key)
     if not isinstance(value, list):
         raise ValueError(f"snapshot field {key!r} must be a list, got {value!r}")
+    return value
+
+
+def _optional_list(source: Mapping[str, JsonValue], key: str) -> list[JsonValue]:
+    value = source.get(key, [])
+    if not isinstance(value, list):
+        raise ValueError(f"snapshot field {key!r} must be a list")
     return value
 
 
