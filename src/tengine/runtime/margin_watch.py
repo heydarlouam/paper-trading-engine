@@ -40,6 +40,7 @@ from tengine.core.events import (
     OrderId,
     Side,
 )
+from tengine.core.fixed import Quantity
 from tengine.risk.monitor import assess
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.risk_gate import RiskGate
