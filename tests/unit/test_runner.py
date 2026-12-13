@@ -851,7 +851,6 @@ class TestPreconditions:
         assert [type(event).__name__ for event in produced] == ["OrderAccepted"]
 
 
-
 class TestBurstAndCrashRecovery:
     async def test_a_concurrent_submission_burst_replays_to_the_same_working_set(
         self, runner: EngineRunner
