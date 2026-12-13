@@ -17,7 +17,6 @@
 import type {
   Account,
   Balances,
-  Book,
   Fill,
   Health,
   Instrument,
@@ -70,21 +69,6 @@ export interface LedgerEntry {
 export interface MarketQuote {
   symbol: string; bid: string | null; ask: string | null; bid_size?: string | null; ask_size?: string | null; ts_ns: string | null;
 }
-export interface OptionQuote {
-  symbol: string; underlying: string; expiry: string; strike: string; right: "CALL" | "PUT";
-  style: "AMERICAN" | "EUROPEAN"; multiplier: number; theoretical_price: string; intrinsic: string;
-  delta: number; gamma: number; vega: number; theta: number; rho: number; early_exercise_premium: number; days_to_expiry: number;
-}
-export interface OptionChain {
-  underlying: string; spot: string; volatility: number; rate: number; model: "black-scholes" | "binomial"; caveat: string; contracts: OptionQuote[];
-}
-export interface ImpliedVolatilityResult {
-  symbol: string; spot: string; market_price: string; implied_volatility: number; iterations: number; used_bisection: boolean; converged: boolean;
-}
-export interface LeaderboardEntry {
-  rank: number; display_name: string; is_you: boolean; equity: string; total_return: number; sharpe: number; max_drawdown: number; periods: number;
-}
-
 const STORAGE_KEY = "tengine.session";
 
 export class ApiError extends Error {
@@ -268,28 +252,7 @@ export const api = {
   // ---- market -------------------------------------------------------------
 
   quote: (symbol: string) => get<MarketQuote>(`/market/quote/${encodeURIComponent(symbol)}`),
-  book: (symbol: string, levels = 10) =>
-    get<Book>(`/market/book/${encodeURIComponent(symbol)}?levels=${levels}`),
-
-  // ---- options ------------------------------------------------------------
-
-  optionChain: (symbol: string, params: { expiryDays?: number; strikes?: number; volatility?: number; rate?: number; american?: boolean; steps?: number } = {}) => {
-    const query = new URLSearchParams();
-    if (params.expiryDays !== undefined) query.set("expiry_days", String(params.expiryDays));
-    if (params.strikes !== undefined) query.set("strikes", String(params.strikes));
-    if (params.volatility !== undefined) query.set("volatility", String(params.volatility));
-    if (params.rate !== undefined) query.set("rate", String(params.rate));
-    if (params.american !== undefined) query.set("american", String(params.american));
-    if (params.steps !== undefined) query.set("steps", String(params.steps));
-    return get<OptionChain>(`/options/chain/${encodeURIComponent(symbol)}${query.size ? `?${query.toString()}` : ""}`);
-  },
-  optionQuote: (occSymbol: string) => get<OptionQuote>(`/options/quote/${encodeURIComponent(occSymbol)}`),
-  impliedVolatility: (input: { symbol: string; market_price: string; spot?: string; rate?: number }) =>
-    post<ImpliedVolatilityResult>("/options/implied-volatility", input),
-
-  // ---- public ranking -----------------------------------------------------
-
-  leaderboard: (limit = 20) => get<LeaderboardEntry[]>(`/leaderboard?limit=${limit}`),
+  // ---- market data ---------------------------------------------------------
 
   pushQuote: (symbol: string, bid: string, ask: string, bidSize: string, askSize: string) =>
     post<{ symbol: string }>("/market/quote", {
