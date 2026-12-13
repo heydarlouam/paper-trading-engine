@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.core.events import (
@@ -50,7 +51,7 @@ from tengine.ledger.entries import Transaction
 from tengine.persistence import models
 from tengine.tenancy.scoping import mark_unscoped
 
-__all__ = ["ProjectionBatch", "ProjectionWriter"]
+__all__ = ["ProjectedRows", "ProjectionBatch", "ProjectionWriter", "read_read_model"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,43 @@ class ProjectionBatch:
     source: Event
     produced: Sequence[Event] = ()
     transactions: Sequence[Transaction] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectedRows:
+    """Every row of the derived tables, as read for a consistency check."""
+
+    orders: tuple[models.Order, ...]
+    fills: tuple[models.Fill, ...]
+    entries: tuple[models.LedgerEntry, ...]
+    positions: tuple[models.Position, ...]
+    hedge_positions: tuple[models.HedgePositionRecord, ...]
+    balances: tuple[models.Balance, ...]
+    admin_adjustments: tuple[models.AdminAdjustment, ...]
+
+
+async def read_read_model(session: AsyncSession) -> ProjectedRows:
+    """Read the whole read model, unscoped.
+
+    Lives beside the writer rather than in the caller: the persistence package is the
+    only place allowed to run an unscoped query, and an architecture test enforces
+    that. A checker that reached into the tables from ``runtime`` would be outside that
+    boundary even though it only reads.
+    """
+    mark_unscoped(session)
+    return ProjectedRows(
+        orders=tuple((await session.execute(select(models.Order))).scalars().all()),
+        fills=tuple((await session.execute(select(models.Fill))).scalars().all()),
+        entries=tuple((await session.execute(select(models.LedgerEntry))).scalars().all()),
+        positions=tuple((await session.execute(select(models.Position))).scalars().all()),
+        hedge_positions=tuple(
+            (await session.execute(select(models.HedgePositionRecord))).scalars().all()
+        ),
+        balances=tuple((await session.execute(select(models.Balance))).scalars().all()),
+        admin_adjustments=tuple(
+            (await session.execute(select(models.AdminAdjustment))).scalars().all()
+        ),
+    )
 
 
 class ProjectionWriter:
@@ -156,6 +194,21 @@ class ProjectionWriter:
     # ---- orders and fills ---------------------------------------------------
 
     async def _insert_order(self, event: OrderSubmitted) -> None:
+        # Replay may present an event whose row already exists: a rebuild that keeps
+        # the table, a retried batch, or a restart that replays before the projection
+        # pointer is known to be current. Identity fields must agree; mutable order
+        # terms are legitimately different after an amendment, so they are not compared
+        # here and are corrected by the events that follow.
+        existing = await self._session.get(models.Order, str(event.order_id))
+        if existing is not None:
+            if (
+                existing.account_id != str(event.account_id)
+                or existing.instrument_id != str(event.instrument_id)
+                or existing.side != event.side
+                or existing.created_at_ns != event.ts_ns
+            ):
+                raise ValueError("order projection conflicts with an existing row")
+            return
         self._session.add(
             models.Order(
                 id=str(event.order_id),
@@ -191,6 +244,18 @@ class ProjectionWriter:
         order.updated_at_ns = event.ts_ns
 
     async def _insert_fill(self, event: OrderFilled) -> None:
+        existing = await self._session.get(models.Fill, str(event.fill_id))
+        if existing is not None:
+            if (
+                existing.order_id != str(event.order_id)
+                or existing.account_id != str(event.account_id)
+                or existing.instrument_id != str(event.instrument_id)
+                or existing.price != event.price
+                or existing.quantity != event.quantity
+                or existing.fees != event.fees
+            ):
+                raise ValueError("fill projection conflicts with an existing row")
+            return
         self._session.add(
             models.Fill(
                 id=str(event.fill_id),
@@ -214,7 +279,13 @@ class ProjectionWriter:
         order = await self._session.get(models.Order, str(event.order_id))
         if order is None:  # pragma: no cover - defensive
             return
-        order.filled_quantity = order.filled_quantity + event.quantity
+        # Absolute, not incremental. The event carries the quantity *remaining* after
+        # this fill, so it is cumulative truth: replaying the same fill twice must not
+        # double-count, and a rebuilt projection must reach the same number as the live
+        # one because both are computed from the same event field.
+        filled_from_event = order.quantity - event.leaves_quantity
+        if filled_from_event > order.filled_quantity:
+            order.filled_quantity = filled_from_event
         order.status = (
             OrderStatus.FILLED if event.leaves_quantity.is_zero else OrderStatus.PARTIALLY_FILLED
         )
