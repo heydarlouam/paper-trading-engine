@@ -247,24 +247,24 @@ class TestFillInvariants:
         Once a two-sided quote triggers it, the same quote is its sole IOC/FOK attempt.
         """
         engine = EngineState()
-        engine.apply_all(events)
-        submitted_at = {
-            event.order_id: index
-            for index, event in enumerate(events)
-            if isinstance(event, OrderSubmitted)
-        }
-        quote_indices = [
-            index for index, event in enumerate(events) if isinstance(event, MarketQuote)
-        ]
-        for order in engine.working_orders():
-            if order.time_in_force not in (TimeInForce.IOC, TimeInForce.FOK):
-                continue
-            has_quote_attempt = any(
-                index > submitted_at[order.order_id] for index in quote_indices
-            )
-            assert order.needs_trigger or not has_quote_attempt, (
-                f"executable one-shot order survived its quote attempt: {order}"
-            )
+        for event in events:
+            if isinstance(event, MarketQuote):
+                previous = engine.last_quote(event.instrument_id)
+                executable = previous is None or (
+                    event.ts_ns >= previous.ts_ns and event != previous
+                )
+                engine.apply(event)
+                if executable:
+                    for order in engine.working_orders():
+                        if (
+                            order.instrument_id == event.instrument_id
+                            and order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK)
+                        ):
+                            assert order.needs_trigger, (
+                                f"executable one-shot order survived its quote attempt: {order}"
+                            )
+            else:
+                engine.apply(event)
 
     @CONFIGURED
     @given(sessions())
