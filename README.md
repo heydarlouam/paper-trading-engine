@@ -12,8 +12,7 @@ infrastructure.
 - [Quick start](#quick-start)
 - [Run it](#run-it)
 - [The one thing to know before reading the code](#the-one-thing-to-know-before-reading-the-code)
-- [Fills are deliberately pessimistic](#fills-are-deliberately-pessimistic)
-- [Users trade with each other, and the maker sets the price](#users-trade-with-each-other-and-the-maker-sets-the-price)
+- [CFD execution model](#cfd-execution-model)
 - [The dashboard](#the-dashboard)
 - [The books balance, and that is tested rather than asserted](#the-books-balance-and-that-is-tested-rather-than-asserted)
 - [Productization work](#productization-work)
@@ -45,6 +44,9 @@ are existing foundations. **CFD product conversion is in progress and the platfo
 validated as a production CFD demo broker.** Execution pricing, account valuation, margin/Stop Out,
 API contracts, and broker-style web/mobile workflows must pass the acceptance tests defined by
 ADR-0018 before the product can be called complete.
+
+The phase table below records historical implementation work. It is not a statement that
+exchange matching, options, or perpetual products belong to the accepted CFD customer scope.
 
 See [docs/architecture.md](docs/architecture.md) for the current technical design and
 [docs/decisions/](docs/decisions/) for the accepted decisions.
@@ -177,100 +179,45 @@ single-writer without locks, and reconstructible by replaying the journal.
 
 Full rationale in [ADR-0003](docs/decisions/ADR-0003-synchronous-engine-core.md).
 
-## Fills are deliberately pessimistic
+## CFD execution model
 
-Market orders fill at the far touch and never from a trade print. Limit orders fill
-only when the market trades *through* their price. Volume is finite and shared, so one
-100-share print cannot fill three 100-share orders. Slippage is always adverse.
+Every simulated execution is against the external instrument quote. The platform is the
+sole demo broker/counterparty; customer orders never match with one another.
 
-Every one of those rules is the *harder* answer, chosen because the easy answer
-flatters the trader — a simulator reporting positive slippage has told its user a
-strategy works when it does not. Reasoning in
-[ADR-0007](docs/decisions/ADR-0007-pessimistic-fill-semantics.md).
+- Market Buy opens at Ask; Market Sell opens at Bid.
+- A long position is valued and closed at Bid; a short position is valued and closed at Ask.
+- Buy Limit triggers when Ask reaches or improves through its limit; Sell Limit uses Bid.
+  Buy Stop triggers on Ask; Sell Stop triggers on Bid. Stop-Limit becomes a limit order
+  after its stop condition is reached.
+- SL/TP and manual closes reduce the exact target position. Hedge Mode keeps independent
+  long and short positions.
+- Last-trade prints and midpoint/reference values are informational. They do not replace
+  executable Bid/Ask for fills, valuation, margin, or Stop Out.
+- BiQuote supplies Bid/Ask but no verified depth. Any configured fill capacity is a
+  documented demo execution assumption, not observed provider liquidity.
+- Stale or missing quotes are not executable. Stop Out must not manufacture a fill when
+  a fresh quote is unavailable.
 
-`tests/golden/` pins the exact output of recorded event sequences for all four order
-types. After a deliberate behaviour change, regenerate them and **read the diff** —
-that review is the whole value of the suite:
-
-```bash
-uv run python -m tests.golden.regenerate
-```
-
-## Legacy exchange prototype: peer matching (not part of the CFD product)
-
-**Legacy implementation note — this behavior is not the accepted product model and must not be enabled for CFD customer trading.** The current prototype adds an optional internal limit order book: when `TENGINE_INTERNAL_MATCHING=1`, an
-arriving order is matched against other accounts' resting orders in strict price-then-arrival
-order, before anything touches the outside market. It **composes with** the quote-driven
-model rather than replacing it. This option is **disabled by default**, so a shared demo
-uses outside-market liquidity and users do not depend on other users being online —
-whatever the book cannot fill stays working and is filled from the quote stream exactly
-as before. The evidence that it is genuinely additive is that every pre-existing golden
-fixture is byte-identical after the change.
-
-Replacing would have been the obvious move and is wrong. With a handful of paper users
-there is almost never a counterparty, so a pure order book would leave nearly every order
-unfilled — trading an honest simulation of retail fills for a book that is empty most of
-the time.
-
-A trade prints at the **resting** order's price. Cross a bid of 101 into a resting ask of
-100 and you pay 100, because the maker was there first; the alternative makes the printed
-price depend on which of two orders happened to arrive second. Internal crosses pay no
-slippage, because slippage estimates the cost of liquidity whose far side you cannot see,
-and here the far side is a specific order for a specific size.
-
-The rules that cost something to get right:
-
-- **Self-matches are skipped, and the walk continues** — so you can trade *through* your
-  own price at a worse one. A wash trade is no economic change, two sets of fees, and a
-  volume figure that flatters whoever did it, which in a system with a leaderboard is an
-  exploit rather than a curiosity.
-- **A market order needs a reference price to cross at all**, and is collared 5% through
-  it. Otherwise resting an ask at 500 in a 100 market is a way to take another user's
-  money, and the fix is the same market-order collar NYSE and Nasdaq apply.
-- **IOC and FOK never provide liquidity.** They are in the book only because this
-  simulator observes the outside market at discrete events, and treating that queueing
-  artifact as a standing offer would let one fill after the moment it declared it would
-  not wait.
-
-A cross emits a public `TradeExecuted` print carrying **no account and no order ids**,
-followed by the two private fills. That is what makes it safe to broadcast to every
-socket, and `api/ws.py` decides exactly on that basis. Reasoning in
-[ADR-0013](docs/decisions/ADR-0013-matching-engine.md).
+The detailed contract and migration sequence are in
+[ADR-0018](docs/decisions/ADR-0018-cfd-demo-broker-model.md).
 
 ## The dashboard
 
-`clients/web/` — React + TypeScript + Vite + Tailwind, with TradingView Lightweight
-Charts. It is served by the API itself from the same origin: one process, no CORS to
-configure, and no second deployment that can be pointed at the wrong backend.
+`clients/web/` is the current broker-style CFD terminal: instrument selector, live
+market context, price chart, Buy/Sell order ticket, open positions, pending orders,
+execution history, and account valuation. The User Center exposes profile, risk and
+performance information plus clearly labelled demo funding requests. The separate
+administrator console manages users, virtual demo credits, instrument/risk settings,
+and audit history.
 
-The panel that earns its place is the **order book**, because without it a cross between
-two users is indistinguishable from any other fill in a blotter. It shows the two
-liquidity sources side by side and deliberately does not merge them — resting user orders
-in the ladder, the outside quote below it — and the tape marks every print as `cross` or
-`market`.
+The customer terminal does **not** present a public order book, depth ladder, peer trade
+tape, maker/taker relationship, or real-money payment rails. The legacy book API remains
+a compatibility surface; its bids/asks are empty and it does not expose customer orders.
 
-Two details worth calling out:
-
-**Colour never carries meaning alone.** The conventional green/red pair fails
-colour-vision separation badly: run the pair through a deuteranopia simulation and it
-measures ΔE 4.1, where 8 is the floor. So every direction cue has a second channel — a
-signed number, an arrow glyph, bids and asks on opposite labelled sides of the ladder —
-and a one-click toggle in the header swaps to a blue/red pair that measures ΔE 19.2.
-
-**The client never recomputes the books.** Prices and the tape are pushed over the
-WebSocket; orders, fills, positions and balances are *invalidated* by an event and
-re-read from the server. Reimplementing the engine's bookkeeping in TypeScript to save a
-round trip is how two systems end up disagreeing about a position, and only one of them
-has a ledger behind it.
-
-**Account valuation is pushed on every relevant quote.** After the engine applies a
-market quote and any fills it caused, it publishes an account-private
-`account.valuation_updated` message for each account holding that instrument. Cash,
-equity, unrealised and realised PnL, fees, and margin figures are calculated by the
-server from the ledger, portfolio and current marks; the browser applies those exact
-decimal strings without doing financial arithmetic. The event is derived and is not
-journalled. Order and position details continue to refresh after structural order events,
-rather than being reloaded on every price tick.
+**The client does not calculate financial state.** Orders, fills, positions and balances
+are server-owned projections. Account valuation is pushed over the WebSocket after
+relevant quote updates; the browser applies exact decimal strings without reimplementing
+ledger or risk calculations.
 
 ## The books balance, and that is tested rather than asserted
 
@@ -287,20 +234,12 @@ tolerance — see [ADR-0008](docs/decisions/ADR-0008-double-entry-ledger.md) for
 positions store total cost rather than an average price, which is what makes exactness
 possible.
 
-## Futures/Perpetual direction
-
-The target product is a linear, USD-settled perpetual paper exchange with Hedge Mode,
-server-owned Mark/Index pricing, Cross and Isolated margin, periodic funding settlement,
-and a virtual wallet reconciled to the double-entry ledger. The accepted domain contract
-and delivery sequence are in [ADR-0017](docs/decisions/ADR-0017-linear-usd-perpetual-contracts.md).
-These capabilities are being delivered incrementally; the ADR is a target specification,
-not a claim that every Futures feature is already implemented.
-
 ## Productization work
 
-The API includes durable administrator-approved demo deposit and withdrawal requests,
-append-only administrator status audit, PostgreSQL tenant isolation, and an opt-in
-peer-matching mode. The shared demo keeps peer matching disabled by default.
+The API includes durable administrator-approved demo funding requests, append-only
+financial audit history, PostgreSQL tenant isolation, and virtual balance adjustments.
+Real-money deposits, withdrawals, custody, payments, broker routing, and customer-to-
+customer matching are outside the accepted product scope.
 
 See [the load-test guide](docs/load-testing.md) for the 1,000-tenant acceptance profile.
 The repository currently has no license grant and no `LICENSE` file, so all rights are
@@ -324,6 +263,10 @@ reserved. Ask the author before commercial use or redistribution.
 | [0012](docs/decisions/ADR-0012-options.md) | Floats are correct in `options/`, with exactly one sanctioned crossing back to money |
 | [0013](docs/decisions/ADR-0013-matching-engine.md) | A real order book *alongside* the quote-driven model, not instead of it |
 | [0014](docs/decisions/ADR-0014-postgresql-production-storage.md) | PostgreSQL for production, SQLite for development; RLS and one writer |
+| [0015](docs/decisions/ADR-0015-hedge-mode-exchange-account.md) | Superseded where it conflicts with the CFD demo-broker model |
+| [0016](docs/decisions/ADR-0016-canonical-market-data-invariants.md) | Canonical market-data invariants |
+| [0017](docs/decisions/ADR-0017-durable-journal-recovery.md) | Durable journal recovery |
+| [0018](docs/decisions/ADR-0018-cfd-demo-broker-model.md) | Accepted product model: external-quote CFD demo broker; supersedes conflicting exchange assumptions |
 
 ## The same code path runs live and replay
 
@@ -344,36 +287,23 @@ straight to `Price.parse`, and an architecture test fails the build if anything 
 `marketdata` calls `json.loads` without it. Reasoning in
 [ADR-0011](docs/decisions/ADR-0011-live-market-data.md).
 
-Set `TENGINE_INTERNAL_MATCHING=1` only when peer-to-peer paper matching is wanted; it
-is off by default. Set `TENGINE_FEED` to `none`, `synthetic`, `binance`, or `alpaca`. Binance needs no
-credentials and runs 24/7, which makes it the one to develop against from any timezone.
+The accepted CFD runtime uses the configured external market-data provider; BiQuote is
+the selected primary source. Synthetic and other adapters remain useful for deterministic
+development and tests, but do not silently switch or add a production backup provider.
+Legacy peer-matching configuration is rejected for CFD customer trading.
 
-## Risk is a pure function of a snapshot
+## CFD account risk
 
-Every calculation in `risk/` takes an `AccountSnapshot` and returns a number — no
-database, no clock, no books. A margin-call scenario is four constructed snapshots
-rather than forty events through an engine, which is why the boundary cases that matter
-(a flipped position, a hedged book, an account with no marks) are three lines each.
+Risk and valuation use the same executable-side market data as order execution. Long
+positions are marked for liquidation at Bid; short positions at Ask. Used margin,
+free margin, equity and margin level are derived from the account snapshot under the
+configured demo-broker policy. Long and short hedge legs remain independent.
 
-The demo margin policy uses fixed 1:300 leverage by default. Initial margin is
-calculated as exact notional divided by configured leverage and rounded upward.
-Maintenance is configured separately at 0.17% of long market value and 0.20% of
-short market value. These are simulator risk settings, not a representation of
-regulatory margin rules. Long and short exposure are never netted — a book long
-\$50k and short \$50k
-has zero net exposure and a very real margin requirement.
-
-The margin machine runs `HEALTHY → AT_RISK → MARGIN_CALL → LIQUIDATING` on a 500 ms
-heartbeat rather than on fills, because an account can be liquidated by a price it never
-traded at. Liquidating orders go through the runner like any other order: journalled,
-screened, and filled by the same machinery. See
-[ADR-0010](docs/decisions/ADR-0010-risk-and-margin.md).
-
-**The pattern-day-trader rule is a config flag, not a hardcoded rule.** The source
-material claims FINRA ended the \$25,000 minimum on 4 June 2026; that is after the
-assistant's knowledge cutoff and is unverified. Both regimes are implemented and the
-default is the one that can be confirmed — verify the current regulation before
-presenting either as current.
+Stop Out is a demo-broker policy, not exchange liquidation or a regulatory margin-call
+simulation: it is triggered only when equity is negative, closes through the journalled
+execution path, and must wait for a fresh executable quote. A stale or missing quote
+must never be converted into a fabricated liquidation fill. See
+[ADR-0018](docs/decisions/ADR-0018-cfd-demo-broker-model.md).
 
 ## Tenant isolation without row-level security
 
@@ -396,48 +326,33 @@ it something that *cannot* be forgotten. Four controls, described in
 
 ## Honest limitations
 
-Free market data is delayed or partial-volume, simulated fills systematically differ
-from live ones, the internal book is only as deep as its users make it, buying power is
-not reserved against working orders, and the compliance-flavoured features are simulations
-rather than regulatory compliance. All of this is documented in full in
-[docs/data-caveats.md](docs/data-caveats.md) — including one regulatory claim that is
-explicitly flagged as unverified.
+Market-data providers do not supply verified depth for the selected feed; configured
+fill capacity is a demo execution assumption. Simulated fills therefore differ from
+live broker execution. Pending orders do not reserve account margin or cash. All
+balances and funding are virtual, and the platform is not a regulated broker or venue.
+See [docs/data-caveats.md](docs/data-caveats.md) and
+[ADR-0018](docs/decisions/ADR-0018-cfd-demo-broker-model.md).
 
 ## Demo trading contract
 
-The active instrument universe is BTCUSD, ETHUSD, UKOIL, USOIL, US30, XAGUSD,
-and XAUUSD. Every instrument accepts lot sizes from 0.01 through 1.00 inclusive,
-in exact 0.01 increments. API order quantities, internal matching quantities, fills,
-portfolio positions, and margin inputs are all standard lots.
+The seeded instrument universe is BTCUSD, ETHUSD, UKOIL, USOIL, US30, XAGUSD,
+and XAUUSD. Quantity minimums and increments are instrument-specific:
 
-| Instrument | Underlying units per standard lot |
-|---|---:|
-| BTCUSD | 1 |
-| ETHUSD | 1 |
-| UKOIL | 1,000 |
-| US30 | 1 |
-| USOIL | 1,000 |
-| XAGUSD | 100 |
-| XAUUSD | 100 |
+| Instrument | Contract size | Minimum size | Step size |
+|---|---:|---:|---:|
+| BTCUSD | 1 | 0.0001 | 0.0001 |
+| ETHUSD | 1 | 0.001 | 0.001 |
+| UKOIL | 1,000 | 0.01 | 0.01 |
+| US30 | 1 | 0.01 | 0.01 |
+| USOIL | 1,000 | 0.01 | 0.01 |
+| XAGUSD | 100 | 0.1 | 0.1 |
+| XAUUSD | 100 | 0.01 | 0.01 |
 
-Provider quote and trade sizes arrive in underlying market units. The runtime feed
-boundary converts them to standard lots using the active instrument contract_size,
-rounding down so displayed liquidity is never overstated. The normalized event is what
-the engine, journal, and market-data store receive; replay preserves it verbatim and
-must not convert it again. Manually injected POST /market/quote sizes are already
-standard lots. The contract size is applied exactly once when calculating notional,
-position value, PnL, and margin; it is not applied to order/fill quantities or matching.
-
-Commission is USD 40 per full lot per executed side (USD 0.40 per 0.01 lot).
-Opening and closing fills are charged independently. The linear fixed-point fee
-means partial-fill fees sum exactly to the fee on the cumulative filled quantity.
-Pending orders incur no fee while resting; cancellation before execution incurs no
-fee. A triggered pending order is charged only for the quantity actually filled.
-
-All demo accounts use margin mode with fixed 1:300 leverage. Initial margin is
-calculated by exact division by 300 and rounded upward. Maintenance requirements
-are 0.17% for long exposure and 0.20% for short exposure. The existing margin
-state machine and its recovery/liquidation transitions are preserved.
+The instruments API is the runtime source of truth for each instrument's precision,
+minimum, maximum and step size. Do not assume one universal lot increment. Provider
+quote sizes are normalized at the feed boundary; the contract size is applied exactly
+once when calculating notional, position value, PnL and margin. Customer orders execute
+against external Bid/Ask quotes only; there is no internal customer order matching.
 
 ## Hedge Mode and position identity
 
