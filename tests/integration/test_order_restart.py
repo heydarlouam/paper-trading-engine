@@ -167,7 +167,7 @@ class TestAfterRestart:
             )
         await _close(life1, client1)
 
-        app2, life2, client2 = await _session(settings)
+        _app2, life2, client2 = await _session(settings)
         try:
             after = (await client2.get("/orders/fills", headers=trader.headers)).json()
             assert len(after) == 1
