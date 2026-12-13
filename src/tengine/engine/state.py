@@ -844,12 +844,12 @@ class EngineState:
         self._trade_seq = _require_int(snapshot, "trade_seq")
 
         for raw in _optional_list(snapshot, "index_prices"):
-            event = _decode_index_price(raw)
-            self._index_prices[event.instrument_id] = event
+            index_event = _decode_index_price(raw)
+            self._index_prices[index_event.instrument_id] = index_event
 
         for raw in _optional_list(snapshot, "mark_prices"):
-            event = _decode_mark_price(raw)
-            self._mark_prices[event.instrument_id] = event
+            mark_event = _decode_mark_price(raw)
+            self._mark_prices[mark_event.instrument_id] = mark_event
 
         for raw in _require_list(snapshot, "orders"):
             order = _decode_order(raw)
