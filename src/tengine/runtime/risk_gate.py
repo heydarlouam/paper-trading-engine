@@ -156,7 +156,7 @@ class RiskGate:
             None,
         )
         new_leaves = event.quantity - current.filled_quantity
-        other_reserved, group_reserved = self._position_reservations(
+        other_reserved, _ = self._position_reservations(
             current.position_id,
             protection_group_id=current.protection_group_id,
             exclude_order_id=current.order_id,
