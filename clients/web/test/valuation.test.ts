@@ -109,7 +109,7 @@ describe("mergeValuation: the fold the store performs", () => {
   });
 
   it("does not invent state before the first snapshot arrives", () => {
-    const patch = valuationPatch({ ...base, margin_ratio_bps: 1 });
+    const patch = valuationPatch({ ...base, margin_level_bps: 1 });
     assert.ok(patch);
     const merged = mergeValuation(null, null, patch);
     assert.equal(merged.balances, null);
