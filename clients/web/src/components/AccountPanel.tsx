@@ -74,7 +74,6 @@ export function AccountPanel() {
                 value={money(risk.free_margin)}
                 tone={Number(risk.free_margin) < 0 ? "down" : ""}
               />
-              <Stat label="Maintenance" value={money(risk.maintenance_requirement)} />
               <Stat
                 label="Margin level"
                 value={marginRatio(risk.margin_level_bps)}
