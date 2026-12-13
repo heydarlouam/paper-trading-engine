@@ -92,34 +92,23 @@ async def account_risk(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
 
     now = _clock.now_ns()
-    snapshot = gate.snapshot(account, now)
-    assessment = gate.assess(account, now)
-
-    used_margin = (
-        initial_requirement(snapshot.gross_exposure, gate.policy)
-        if snapshot.is_margin_account
-        else Money.zero()
-    )
-    free_margin = snapshot.equity - used_margin - snapshot.pending_margin
+    snapshot = gate.snapshot(account, now, include_stale_marks=True)
+    used_margin = initial_requirement(snapshot.gross_exposure, gate.policy)
+    equity = snapshot.equity
+    free_margin = equity - used_margin
     margin_level_bps = (
         None
         if used_margin.is_zero
-        else div_round(snapshot.equity.raw * 10_000, used_margin.raw, Rounding.DOWN)
+        else div_round(equity.raw * 10_000, used_margin.raw, Rounding.DOWN)
     )
 
     return AccountRiskOut(
         account_id=account_id,
-        state=assessment.state.value,
         balance=str(gate.books.balance(account)),
-        equity=str(assessment.equity),
+        equity=str(equity),
         used_margin=str(used_margin),
         free_margin=str(free_margin),
-        maintenance_requirement=str(assessment.requirement.total),
-        excess=str(assessment.excess),
-        deficiency=str(assessment.deficiency),
         margin_level_bps=margin_level_bps,
-        pending_margin=str(snapshot.pending_margin),
-        stale_marks=assessment.stale_marks,
     )
 
 
