@@ -256,9 +256,9 @@ class TestFillInvariants:
                 engine.apply(event)
                 if executable:
                     for order in engine.working_orders():
-                        if (
-                            order.instrument_id == event.instrument_id
-                            and order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK)
+                        if order.instrument_id == event.instrument_id and order.time_in_force in (
+                            TimeInForce.IOC,
+                            TimeInForce.FOK,
                         ):
                             assert order.needs_trigger, (
                                 f"executable one-shot order survived its quote attempt: {order}"
