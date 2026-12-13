@@ -137,7 +137,10 @@ class RiskPolicy:
         ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} cannot be negative")
-        if self.maintenance_long_bps > self.initial_margin_bps:
+        if (
+            self.maintenance_long_bps > self.initial_margin_bps
+            or self.maintenance_short_bps > self.initial_margin_bps
+        ):
             raise ValueError(
                 "maintenance margin above initial margin would make every new position "
                 "an immediate margin call"
