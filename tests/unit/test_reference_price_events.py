@@ -6,7 +6,6 @@ import pytest
 
 from tengine.core import events
 
-
 BTC = events.InstrumentId("BTCUSD")
 
 
