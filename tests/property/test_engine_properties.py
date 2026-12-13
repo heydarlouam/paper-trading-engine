@@ -238,13 +238,21 @@ class TestFillInvariants:
 
     @CONFIGURED
     @given(sessions())
-    def test_one_shot_orders_never_survive_a_market_event(self, events: list[Event]) -> None:
+    def test_only_untriggered_stops_may_retain_one_shot_time_in_force(
+        self, events: list[Event]
+    ) -> None:
+        """A one-shot order survives only while its stop condition is still pending.
+
+        Trade prints are informational, and an untriggered stop is not yet executable.
+        Once a two-sided quote triggers it, the same quote is its sole IOC/FOK attempt.
+        """
         engine = EngineState()
         engine.apply_all(events)
-        if not any(isinstance(e, MarketQuote | MarketTrade) for e in events):
-            return
         for order in engine.working_orders():
-            assert order.time_in_force not in (TimeInForce.IOC, TimeInForce.FOK)
+            if order.time_in_force in (TimeInForce.IOC, TimeInForce.FOK):
+                assert order.needs_trigger, (
+                    f"executable one-shot order survived its quote attempt: {order}"
+                )
 
     @CONFIGURED
     @given(sessions())
