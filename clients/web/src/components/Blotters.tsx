@@ -185,7 +185,7 @@ function Positions() {
               event.preventDefault();
               const open = Math.abs(Number(closeTarget.quantity));
               const requested = Number(closeQuantity);
-              if (!/^\\d+(\\.\\d+)?$/.test(closeQuantity.trim()) || !Number.isFinite(requested) || requested <= 0 || requested > open) {
+              if (!/^\d+(\.\d+)?$/.test(closeQuantity.trim()) || !Number.isFinite(requested) || requested <= 0 || requested > open) {
                 raise(`Enter a positive close quantity no greater than ${fmtQuantity(String(open))} lots.`);
                 return;
               }
