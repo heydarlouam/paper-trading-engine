@@ -433,14 +433,13 @@ async def instruments(session: AsyncSession = Depends(get_session)) -> list[Inst
 
 def _current_marks(
     books: Bookkeeper, engine: EngineState, account: AccountId
-) -> dict[InstrumentId, Price]:
-    """Latest mid for every instrument the account holds.
+) -> dict[InstrumentId, QuoteMark]:
+    """Executable Bid/Ask marks for every instrument the account holds.
 
-    Marks come from the engine's last seen quote rather than from a stored price, so a
-    valuation is never staler than the feed. Instruments with no quote yet are simply
-    absent, which the callers above surface as null rather than as zero.
+    Instruments with no quote yet are absent, which the callers surface as null rather
+    than as zero.
     """
-    marks: dict[InstrumentId, Price] = {}
+    marks: dict[InstrumentId, QuoteMark] = {}
     for hedge_position in books.hedge_positions(account):
         quote = engine.last_quote(hedge_position.position.instrument_id)
         if quote is not None:
