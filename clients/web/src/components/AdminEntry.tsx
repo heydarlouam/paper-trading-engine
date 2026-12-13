@@ -24,12 +24,24 @@ export function AdminEntry({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     let alive = true;
     if (!isSignedIn()) { setChecking(false); return; }
-    void api.me().then((user) => {
-      if (alive && user.is_admin) setAuthorized(true);
-      else if (alive) signOut();
-    }).catch(() => { if (alive) signOut(); }).finally(() => {
-      if (alive) setChecking(false);
-    });
+    void (async () => {
+      try {
+        const user = await api.me();
+        if (!alive) return;
+        if (!user.is_admin) {
+          signOut();
+          return;
+        }
+        // A restored administrator session needs the same shared event stream as
+        // a fresh login; otherwise financial queues stay stale after page reload.
+        await bootstrap();
+        if (alive) setAuthorized(true);
+      } catch {
+        if (alive) signOut();
+      } finally {
+        if (alive) setChecking(false);
+      }
+    })();
     return () => { alive = false; };
   }, []);
 
