@@ -7,7 +7,7 @@
  * would be a second implementation of the accounting, and eventually a second answer.
  */
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import type { Order, TimeInForce } from "../lib/types";
 import { buildTradeCycles } from "../lib/trades";
@@ -449,7 +449,7 @@ function TradeHistory() {
       </thead>
       <tbody>
         {cycles.map((trade) => (
-          <>
+          <Fragment key={trade.id}>
             <tr key={trade.id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
               <Td className="tnum text-ink-3">{clockTime(trade.openedAtNs)}</Td>
               <Td className="font-medium">{trade.symbol}</Td>
@@ -488,7 +488,7 @@ function TradeHistory() {
                 </td>
               </tr>
             )}
-          </>
+          </Fragment>
         ))}
       </tbody>
     </table>
