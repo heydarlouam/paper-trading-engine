@@ -666,6 +666,7 @@ class AccountRiskOut(Base):
     used_margin: str
     free_margin: str
     margin_level_bps: int | None
+    stale_marks: bool
 
 
 class MetricsOut(Base):

@@ -133,6 +133,7 @@ export interface Risk {
   used_margin: string;
   free_margin: string;
   margin_level_bps: number | null;
+  stale_marks: boolean;
 }
 export interface Metrics {
   account_id: string;

@@ -618,6 +618,7 @@ class AccountValuationUpdated(Event):
     used_margin: Money
     free_margin: Money
     margin_level_bps: int | None
+    stale_marks: bool
     unrealized_pnl: Money
     realized_pnl: Money
     fees: Money

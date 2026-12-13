@@ -58,6 +58,11 @@ export function AccountPanel() {
                 tone={Number(risk.free_margin) < 0 ? "down" : ""}
               />
               <Stat label="Margin level" value={marginRatio(risk.margin_level_bps)} />
+              {risk.stale_marks && (
+                <p role="status" className="col-span-2 text-[11px] text-warning">
+                  Stale market data — valuation uses the last known quote. Stop Out waits for a fresh quote.
+                </p>
+              )}
             </div>
           )}
 

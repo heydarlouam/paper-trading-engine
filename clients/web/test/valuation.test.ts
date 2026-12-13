@@ -9,6 +9,7 @@ const base = {
   used_margin: "10",
   free_margin: "110",
   margin_level_bps: 120000,
+  stale_marks: false,
   unrealized_pnl: "20",
   realized_pnl: "2",
   fees: "0.4",
@@ -27,6 +28,11 @@ describe("valuationPatch: live CFD account values", () => {
     const patch = valuationPatch({ ...base, used_margin: "15.25", free_margin: "90.5" });
     assert.equal(patch?.risk.used_margin, "15.25");
     assert.equal(patch?.risk.free_margin, "90.5");
+  });
+
+  it("passes the stale quote status through to account state", () => {
+    const patch = valuationPatch({ ...base, stale_marks: true });
+    assert.equal(patch?.risk.stale_marks, true);
   });
 
   it("passes null margin level through: undefined is not zero", () => {

@@ -62,6 +62,7 @@ class TestRiskEndpoint:
         assert risk["used_margin"] == "0"
         assert risk["free_margin"] == "100000"
         assert risk["margin_level_bps"] is None
+        assert risk["stale_marks"] is False
 
     async def test_the_1_to_300_policy_reports_margin_fields(
         self, client: httpx.AsyncClient, alice: Trader
@@ -87,6 +88,7 @@ class TestRiskEndpoint:
         assert Decimal(risk["used_margin"]) > 0
         assert Decimal(risk["free_margin"]) < Decimal(risk["equity"])
         assert risk["margin_level_bps"] > 0
+        assert risk["stale_marks"] is False
 
     async def test_another_users_risk_is_not_found(
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader

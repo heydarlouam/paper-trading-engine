@@ -164,6 +164,10 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
               <Info label="Used margin" value={money(risk.used_margin)} />
               <Info label="Free margin" value={money(risk.free_margin)} />
               <Info label="Margin level" value={marginRatio(risk.margin_level_bps)} />
+              <Info
+                label="Quote status"
+                value={risk.stale_marks ? "Stale — waiting for fresh quotes" : "Fresh"}
+              />
             </> : <Empty>Account valuation is not available.</Empty>}
           </Panel>
           <Panel title="Performance metrics" bodyClassName="space-y-3 p-4">

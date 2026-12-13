@@ -454,6 +454,7 @@ class EngineRunner:
                         valuation_accounts.add(account_id)
 
             for account_id in sorted(valuation_accounts):
+                fresh_snapshot = self.risk.snapshot(account_id, event.ts_ns)
                 snapshot = self.risk.snapshot(account_id, event.ts_ns, include_stale_marks=True)
                 marks = marks_for(self.engine, self.books, account_id)
                 used_margin = initial_requirement(snapshot.gross_exposure, self.risk.policy)
@@ -475,6 +476,7 @@ class EngineRunner:
                         used_margin=used_margin,
                         free_margin=snapshot.equity - used_margin,
                         margin_level_bps=margin_level_bps,
+                        stale_marks=fresh_snapshot.has_stale_marks,
                         unrealized_pnl=self.books.unrealized_pnl(account_id, marks),
                         realized_pnl=self.books.realized_pnl(account_id),
                         fees=self.books.fees_paid(account_id),

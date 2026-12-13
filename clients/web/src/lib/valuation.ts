@@ -50,6 +50,7 @@ export function valuationPatch(payload: Payload): ValuationPatch | null {
   if (unrealized !== undefined) balances.unrealized_pnl = unrealized;
   if (realized !== undefined) balances.realized_pnl = realized;
   if (fees !== undefined) balances.fees = fees;
+  if (typeof payload.stale_marks === "boolean") risk.stale_marks = payload.stale_marks;
   if ("margin_level_bps" in payload) {
     const level = payload.margin_level_bps;
     if (level === null) risk.margin_level_bps = null;
