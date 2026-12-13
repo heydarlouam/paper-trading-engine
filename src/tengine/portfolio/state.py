@@ -29,6 +29,8 @@ __all__ = ["Marks", "PortfolioState", "QuoteMark", "mark_for_position"]
 _ZERO: Money = Money(0)
 
 type _Key = tuple[AccountId, InstrumentId]
+
+
 @dataclass(frozen=True, slots=True)
 class QuoteMark:
     """Two-sided executable valuation for a CFD instrument."""
@@ -137,9 +139,12 @@ class PortfolioState:
             (
                 position.market_value(mark, self.multiplier(position.instrument_id))
                 for position in self.positions(account_id)
-                if (mark := mark_for_position(
-                    marks, position.instrument_id, is_long=position.is_long
-                )) is not None
+                if (
+                    mark := mark_for_position(
+                        marks, position.instrument_id, is_long=position.is_long
+                    )
+                )
+                is not None
             ),
             _ZERO,
         )
