@@ -196,6 +196,59 @@ async def test_negative_equity_cancels_pending_orders_without_a_fill_or_fee(
     assert scenario.gate.books.fees_paid(ACCOUNT).is_zero
 
 
+async def test_negative_equity_closes_every_symbol_and_both_hedge_directions(
+    scenario: Scenario,
+) -> None:
+    await open_the_position(scenario)
+    short_order = OrderSubmitted(
+        ts_ns=scenario._next_ts(),
+        account_id=ACCOUNT,
+        order_id=OrderId("msft-short"),
+        instrument_id=MSFT,
+        side=Side.SELL,
+        order_type=OrderType.MARKET,
+        quantity=Quantity.from_int(100),
+        time_in_force=TimeInForce.DAY,
+    )
+    accepted = await scenario.runner.submit(short_order)
+    assert any(isinstance(event, OrderAccepted) for event in accepted)
+    await scenario.runner.submit(
+        MarketQuote(
+            ts_ns=scenario._next_ts(),
+            instrument_id=MSFT,
+            bid=Price.parse("100"),
+            ask=Price.parse("101"),
+            bid_size=Quantity.from_int(5000),
+            ask_size=Quantity.from_int(5000),
+        )
+    )
+    assert scenario.gate.books.portfolio.position(ACCOUNT, MSFT).quantity == -Quantity.from_int(
+        100
+    )
+
+    await scenario.quote("40")
+    await scenario.runner.submit(
+        MarketQuote(
+            ts_ns=scenario._next_ts(),
+            instrument_id=MSFT,
+            bid=Price.parse("200"),
+            ask=Price.parse("201"),
+            bid_size=Quantity.from_int(5000),
+            ask_size=Quantity.from_int(5000),
+        )
+    )
+    emitted = await scenario.beat()
+
+    closes = [event for event in emitted if isinstance(event, OrderFilled)]
+    assert len(closes) == 2
+    by_symbol = {event.instrument_id: event for event in closes}
+    assert by_symbol[AAPL].side is Side.SELL
+    assert by_symbol[AAPL].price == Price.parse("40")
+    assert by_symbol[MSFT].side is Side.BUY
+    assert by_symbol[MSFT].price == Price.parse("201")
+    assert scenario.gate.books.portfolio.positions(ACCOUNT) == ()
+
+
 async def test_orders_are_accepted_without_buying_power_screening(scenario: Scenario) -> None:
     await open_the_position(scenario)
     accepted = await scenario.order(Side.BUY, 500)
