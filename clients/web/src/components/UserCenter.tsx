@@ -4,7 +4,6 @@ import { useStore } from "../store";
 import type { Account, Balances, Metrics, Risk, User } from "../lib/types";
 import { marginRatio, money } from "../lib/format";
 import { performanceFigures } from "../lib/performance";
-import { DEMO_INTRADAY_LABEL, DEMO_INTRADAY_NOTE, regimeLabel } from "../lib/risk";
 import { Badge, Button, Empty, Field, Panel, inputClass } from "./ui";
 
 type Tab = "profile" | "deposit" | "withdrawal" | "activity" | "risk";
@@ -160,19 +159,12 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
         {tab === "risk" && <div className="grid gap-3 md:grid-cols-2">
           <Panel title="Live account risk" bodyClassName="space-y-3 p-4">
             {risk ? <>
-              <Info label="Risk state" value={risk.state} />
-              <Info label="Regime" value={regimeLabel(risk.regime)} />
+              <Info label="Balance" value={money(risk.balance)} />
               <Info label="Equity" value={money(risk.equity)} />
-              <Info label="Maintenance requirement" value={money(risk.maintenance_requirement)} />
-              <Info label="Pending margin" value={money(risk.pending_margin)} />
-              <Info label="Excess / deficiency" value={`${money(risk.excess)} / ${money(risk.deficiency)}`} />
-              <Info label="Margin ratio" value={marginRatio(risk.margin_ratio_bps)} />
-              <Info label="Cash buying power" value={money(risk.cash_buying_power)} />
-              <Info label="Overnight buying power" value={money(risk.overnight_buying_power)} />
-              <Info label={DEMO_INTRADAY_LABEL} value={money(risk.day_trade_buying_power)} />
-              <p className="text-[11px] text-ink-3">{DEMO_INTRADAY_NOTE}</p>
-              <Info label="Stale marks" value={risk.stale_marks ? "Yes — valuation may be stale" : "No"} />
-            </> : <Empty>Risk data is not available.</Empty>}
+              <Info label="Used margin" value={money(risk.used_margin)} />
+              <Info label="Free margin" value={money(risk.free_margin)} />
+              <Info label="Margin level" value={marginRatio(risk.margin_level_bps)} />
+            </> : <Empty>Account valuation is not available.</Empty>}
           </Panel>
           <Panel title="Performance metrics" bodyClassName="space-y-3 p-4">
             {metrics ? <>
