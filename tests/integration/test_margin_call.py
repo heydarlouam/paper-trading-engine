@@ -1,4 +1,4 @@
-"""CFD stop-out: all working orders are cancelled below zero equity."""
+"""CFD stop-out: working orders are cancelled at the configured maintenance cushion."""
 
 from __future__ import annotations
 
