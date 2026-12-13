@@ -199,8 +199,12 @@ server-provided decimal strings and valuation events.
 The append-only event journal is the source for deterministic replay. Database and
 analytical projections are rebuildable views, not substitutes for the event history.
 Order and ledger writes use idempotency keys so retry/replay does not double-apply fills
-or postings. Database migrations are additive; local journal and database files must not
-be reset as a routine deployment step.
+or postings. If a failure occurs after an input reaches the journal, the writer stops
+accepting work; startup replay recomputes deterministic outputs that were not yet
+journalled and rebuilds projections from the journal. The test suite exercises both a
+256-request concurrent submission burst and an injected failure between durable input
+and derived-output append. Database migrations are additive; local journal and database
+files must not be reset as a routine deployment step.
 
 ## Honest limitations
 
@@ -208,8 +212,9 @@ be reset as a routine deployment step.
 - BiQuote does not provide verified depth; quote size must not be presented as a full
   order book.
 - Pre-trade buying-power rejection and pending-order margin reservation are not active.
-- Stop Out currently uses negative Equity, not a configurable 50% margin-level threshold.
-- No mobile client, 1,000-user load validation, or production readiness sign-off is
-  claimed by a green CI run.
+- Stop Out uses the maintenance-relative liquidation cushion described above; the threshold is policy-driven but is not yet a customer-configurable setting.
+- The deterministic 256-request writer burst is a correctness stress test, not a throughput
+  benchmark. No mobile client, 1,000-user load validation, or production readiness sign-off
+  is claimed by a green CI run.
 - Legacy exchange, options and perpetual-related code remains in the repository for
   historical/test compatibility; it is not part of the accepted CFD demo product.
