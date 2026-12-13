@@ -72,6 +72,13 @@ class Settings:
         default_factory=lambda: _env("DATABASE_URL", "").strip() or None
     )
     journal_path: Path = field(default_factory=lambda: Path(_env("JOURNAL", str(_DEFAULT_JOURNAL))))
+    journal_sync_on_append: bool = field(
+        default_factory=lambda: _env("JOURNAL_SYNC_ON_APPEND", "1") == "1"
+    )
+    """Fsync each accepted journal input/output batch before acknowledging it.
+
+    Disable only for disposable local benchmarks; production defaults to durable writes.
+    """
 
     seed_deposit: str = field(default_factory=lambda: _env("SEED_DEPOSIT", "0"))
     """Optional opening credit for a newly registered account, in base currency units.
