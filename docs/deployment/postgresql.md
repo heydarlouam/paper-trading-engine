@@ -61,10 +61,11 @@ Keep one API/Uvicorn worker and one API replica. The in-process `EngineState` an
 local event journal are what make the single-writer rule necessary; PostgreSQL does not
 make them safe for horizontal scaling.
 
-The lock key is one fixed constant, not derived from the database name. One PostgreSQL
-cluster therefore admits **one Tengine writer in total**: two deployments with separate
-databases on the same cluster cannot both start. Give each production deployment its
-own cluster, and treat a shared cluster as a configuration that will refuse to start.
+The lock key is one fixed constant, not derived from the database name. PostgreSQL
+advisory locks are **local to each database** (PostgreSQL 17, `pg_locks`: "Advisory locks
+are local to each database, so the `database` column is meaningful for an advisory
+lock"), so the exclusion is per database: one Tengine writer per database. Two
+deployments with separate databases on the same cluster do not block each other.
 
 **Known limitation:** losing the lock makes the process report *not ready*, which is the
 signal to stop routing traffic to it. It does not stop the already-running writer task,
@@ -162,7 +163,8 @@ job is the intended use.
   PostgreSQL database created before it will reject every timestamp with
   "value out of int32 range" until the migration runs.
 - A PostgreSQL advisory lock rejects a second API process before its EngineRunner starts.
-  The key is global, so the exclusion covers the whole cluster, not one database.
+  The key is fixed, and advisory locks are local to each database, so the exclusion
+  covers that one database; another database on the same cluster is independent.
 - Back up PostgreSQL and the durable event journal. DuckDB market history is a separate
   analytical store and should be backed up according to its retention policy.
 - Use a dedicated migration/admin credential for schema changes and a restricted
