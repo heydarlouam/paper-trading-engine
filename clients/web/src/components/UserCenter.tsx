@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, type AdminFinancialRequest, type LedgerEntry } from "../lib/api";
+import { useStore } from "../store";
 import type { Account, Balances, Metrics, Risk, User } from "../lib/types";
 import { marginRatio, money } from "../lib/format";
 import { performanceFigures } from "../lib/performance";
@@ -9,6 +10,7 @@ import { Badge, Button, Empty, Field, Panel, inputClass } from "./ui";
 type Tab = "profile" | "deposit" | "withdrawal" | "activity" | "risk";
 
 export function UserCenter({ onBack }: { onBack: () => void }) {
+  const financialRevision = useStore((state) => state.financialRevision);
   const [tab, setTab] = useState<Tab>("profile");
   const [user, setUser] = useState<User | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -62,6 +64,13 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
   }
 
   useEffect(() => { void load().catch((e) => setError(e instanceof Error ? e.message : String(e))); }, []);
+
+  // Refresh ledger and request statuses when the shared WebSocket reports a financial event.
+  // Market quotes and order-book events do not increment this counter, so they cannot spam this view.
+  useEffect(() => {
+    if (!accountId) return;
+    void loadAccount(accountId).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [financialRevision]);
 
   async function submit(kind: "deposit" | "withdrawal") {
     if (!accountId || busy) return;
