@@ -12,16 +12,18 @@ from tengine.core.events import (
     AccountId,
     Event,
     ForcedPositionCloseRequested,
+    MarketQuote,
     OrderCancelRequested,
     OrderFilled,
     OrderId,
     Side,
 )
 from tengine.core.fixed import Quantity
-from tengine.runtime.equity import EquityRecorder
-from tengine.runtime.risk_gate import RiskGate
 from tengine.risk.monitor import assess
 from tengine.risk.policy import MarginState
+from tengine.risk.snapshot import PositionExposure
+from tengine.runtime.equity import EquityRecorder
+from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
 
 __all__ = ["MarginWatch"]
@@ -154,27 +156,31 @@ class MarginWatch:
                 quantity=abs(Quantity(exposure.quantity.raw)),
                 price=quote.bid if is_long else quote.ask,
             )
-            def still_matches() -> str | None:
+            def still_matches(
+                target_exposure: PositionExposure = exposure,
+                target_quote: MarketQuote = quote,
+                owner_account_id: AccountId = account_id,
+            ) -> str | None:
                 # The snapshot above was read outside the writer. A quote or another
                 # close may be queued before this command, so re-check both identities
                 # inside the single-writer boundary before making the forced fill durable.
-                latest_quote = self._gate.engine.last_quote(exposure.instrument_id)
-                if latest_quote is None or latest_quote.ts_ns != quote.ts_ns:
+                latest_quote = self._gate.engine.last_quote(target_exposure.instrument_id)
+                if latest_quote is None or latest_quote.ts_ns != target_quote.ts_ns:
                     return "executable quote changed before forced close"
                 current = self._gate.snapshot(
-                    account_id, self._clock.now_ns(), include_stale_marks=True
+                    owner_account_id, self._clock.now_ns(), include_stale_marks=True
                 )
                 current_exposure = next(
-                    (item for item in current.positions if item.position_id == exposure.position_id),
+                    (item for item in current.positions if item.position_id == target_exposure.position_id),
                     None,
                 )
                 if current_exposure is None:
                     return "position is already closed"
-                if current_exposure.instrument_id != exposure.instrument_id:
+                if current_exposure.instrument_id != target_exposure.instrument_id:
                     return "position instrument changed before forced close"
-                if current_exposure.quantity != exposure.quantity:
+                if current_exposure.quantity != target_exposure.quantity:
                     return "position quantity changed before forced close"
-                if self._gate.snapshot(account_id, self._clock.now_ns()).has_stale_marks:
+                if self._gate.snapshot(owner_account_id, self._clock.now_ns()).has_stale_marks:
                     return "position quote became stale before forced close"
                 return None
 
