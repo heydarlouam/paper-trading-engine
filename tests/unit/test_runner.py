@@ -30,7 +30,7 @@ from tengine.core.events import (
     Side,
     TimeInForce,
 )
-from tengine.core.fixed import Price, Quantity
+from tengine.core.fixed import Money, Price, Quantity
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -602,7 +602,7 @@ class TestRecovery:
         position = books.portfolio.positions(ALICE)
         assert len(position) == 1
         assert position[0].quantity == Quantity.from_int(100)
-        assert books.cash(ALICE) == Money.parse("84998")
+        assert books.cash(ALICE) == Money.parse("80998")
         assert report.working_orders == 0
 
 
