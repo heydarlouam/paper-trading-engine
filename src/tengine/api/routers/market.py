@@ -3,7 +3,6 @@
 Hand-injected quotes are admin-only by default because they change the executable market for every account. Production trading should be driven by the configured external market-data feed. The legacy book response never publishes customer orders as market liquidity.
 """
 
-
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status

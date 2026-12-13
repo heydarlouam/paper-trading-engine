@@ -16,9 +16,7 @@ async def rest_limit(trader: Trader, side: str, price: str, quantity: str) -> ht
 
 
 async def cash_balance(client: httpx.AsyncClient, trader: Trader) -> str:
-    response = await client.get(
-        f"/accounts/{trader.account_id}/balances", headers=trader.headers
-    )
+    response = await client.get(f"/accounts/{trader.account_id}/balances", headers=trader.headers)
     response.raise_for_status()
     return response.json()["cash"]
 
@@ -37,12 +35,8 @@ class TestExternalLiquidityOnly:
 
         maker_order_id = maker_order.json()["id"]
         taker_order_id = taker_order.json()["id"]
-        maker_state = (
-            await client.get(f"/orders/{maker_order_id}", headers=maker.headers)
-        ).json()
-        taker_state = (
-            await client.get(f"/orders/{taker_order_id}", headers=taker.headers)
-        ).json()
+        maker_state = (await client.get(f"/orders/{maker_order_id}", headers=maker.headers)).json()
+        taker_state = (await client.get(f"/orders/{taker_order_id}", headers=taker.headers)).json()
 
         assert maker_state["status"] == "PENDING"
         assert taker_state["status"] == "PENDING"
@@ -66,9 +60,7 @@ class TestExternalLiquidityOnly:
         assert (await client.get("/orders/fills", headers=maker.headers)).json() == []
         assert (await client.get("/orders/fills", headers=taker.headers)).json() == []
 
-        quote = await maker.quote(
-            bid="60110", ask="60120", bid_size="0.50", ask_size="0.50"
-        )
+        quote = await maker.quote(bid="60110", ask="60120", bid_size="0.50", ask_size="0.50")
         assert quote.status_code == 202
 
         seller_fills = (await client.get("/orders/fills", headers=maker.headers)).json()

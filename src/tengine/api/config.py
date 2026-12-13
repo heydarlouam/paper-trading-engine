@@ -27,8 +27,10 @@ _DEFAULT_MARKET_STORE = Path("data") / "market.duckdb"
 _DEFAULT_WEB_ROOT = Path("clients") / "web" / "dist"
 _MIN_SECRET_BYTES = 32
 
+
 def _env(name: str, default: str) -> str:
     return os.environ.get(f"TENGINE_{name}", default)
+
 
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(f"TENGINE_{name}")
@@ -39,9 +41,11 @@ def _env_int(name: str, default: int) -> int:
     except ValueError as error:
         raise ValueError(f"TENGINE_{name} must be an integer, got {raw!r}") from error
 
+
 def _trusted_proxies() -> tuple[str, ...]:
     raw = os.environ.get("TENGINE_TRUSTED_PROXIES", "")
     return tuple(part.strip() for part in raw.split(",") if part.strip())
+
 
 def _secret() -> str:
     configured = os.environ.get("TENGINE_SECRET_KEY")
@@ -49,6 +53,7 @@ def _secret() -> str:
         return configured
     # Ephemeral: every restart invalidates existing tokens. Loud, but never insecure.
     return secrets.token_urlsafe(48)
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
