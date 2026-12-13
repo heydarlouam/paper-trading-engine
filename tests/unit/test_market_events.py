@@ -41,17 +41,18 @@ class TestMarketQuoteValidation:
         assert quote().ask > quote().bid
         assert quote(ask="100").ask == quote(ask="100").bid
 
-    @pytest.mark.parametrize(("kwargs", "message"), [
-        ({"bid": "0"}, "prices must be positive"),
-        ({"ask": "0"}, "prices must be positive"),
-        ({"bid": "-1"}, "prices must be positive"),
-        ({"ask": "99"}, "ask cannot be below bid"),
-        ({"bid_size": "-1"}, "sizes cannot be negative"),
-        ({"ask_size": "-1"}, "sizes cannot be negative"),
-    ])
-    def test_invalid_quote_is_rejected(
-        self, kwargs: dict[str, str], message: str
-    ) -> None:
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"bid": "0"}, "prices must be positive"),
+            ({"ask": "0"}, "prices must be positive"),
+            ({"bid": "-1"}, "prices must be positive"),
+            ({"ask": "99"}, "ask cannot be below bid"),
+            ({"bid_size": "-1"}, "sizes cannot be negative"),
+            ({"ask_size": "-1"}, "sizes cannot be negative"),
+        ],
+    )
+    def test_invalid_quote_is_rejected(self, kwargs: dict[str, str], message: str) -> None:
         with pytest.raises(ValueError, match=message):
             quote(**kwargs)
 
@@ -60,13 +61,14 @@ class TestMarketTradeValidation:
     def test_valid_trade_is_accepted(self) -> None:
         assert trade().price == Price.parse("100")
 
-    @pytest.mark.parametrize(("kwargs", "message"), [
-        ({"price": "0"}, "price must be positive"),
-        ({"price": "-1"}, "price must be positive"),
-        ({"size": "-1"}, "size cannot be negative"),
-    ])
-    def test_invalid_trade_is_rejected(
-        self, kwargs: dict[str, str], message: str
-    ) -> None:
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"price": "0"}, "price must be positive"),
+            ({"price": "-1"}, "price must be positive"),
+            ({"size": "-1"}, "size cannot be negative"),
+        ],
+    )
+    def test_invalid_trade_is_rejected(self, kwargs: dict[str, str], message: str) -> None:
         with pytest.raises(ValueError, match=message):
             trade(**kwargs)
