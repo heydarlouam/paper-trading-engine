@@ -11,7 +11,7 @@ This document records the current trader and administrator web surfaces. Backend
 | Instrument selection | Header | Selects one of the instruments returned by the API. |
 | Account selection | Header (when multiple accounts exist) | Switching accounts refreshes balances, positions, orders, fills, risk and metrics for that account only. Stale responses from a previously selected account are discarded. |
 | Market / limit / stop / stop-limit | Order ticket | Sends exact decimal strings, selected time-in-force and an idempotency key. |
-| Market data | Chart, depth ladder and tape | Outside market data and internal book executions remain distinct. |
+| Market data | Price chart, executable Bid/Ask context and feed freshness | External quote data only; no customer order book, depth ladder or peer trade tape. |
 | Account summary | Account panel | Displays server balances, equity, buying power, maintenance, margin state and performance estimates. |
 | Positions | Positions blotter | Displays independent Hedge Mode position IDs, signed quantity, mark, PnL and active SL/TP. |
 | Full / partial close | Positions blotter | Sends the stable position ID; backend validates volume, reserves pending close volume and applies execution price and fees. |
