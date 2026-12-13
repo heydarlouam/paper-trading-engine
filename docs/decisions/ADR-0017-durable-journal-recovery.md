@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted; implementation is in progress pending the full CI pass.
+Accepted; implementation and full CI verification are complete.
 
 ## Context
 
@@ -31,6 +31,9 @@ the engine state but can leave the accounting books behind.
    stops the writer and rejects queued submissions. Restart/replay is the recovery path.
 5. Keep the existing torn-tail policy: truncate only an incomplete final line. A complete
    malformed record remains a hard startup failure and is never silently discarded.
+6. Before the API starts serving requests, compare the SQL read model with journal replay.
+   If derived rows have drifted or are missing, rebuild the read model from the journal.
+   Startup fails rather than serving a projection that could not be reconciled.
 
 ## Consequences
 
@@ -40,5 +43,8 @@ the engine state but can leave the accounting books behind.
   This costs I/O latency; batching output events limits redundant sync operations.
 - A failed durable transition cannot be followed by more trades against partially
   advanced in-memory state. The service must restart and replay before accepting work.
+- Startup verifies the SQL read model against the journal and repairs drift before
+  serving traffic. This adds replay work to startup, but avoids exposing stale fills,
+  balances, or positions after an interrupted projection transaction.
 - This does not replace off-host journal backups, storage monitoring, or a tested
   disaster-recovery procedure for loss of the journal volume.
