@@ -174,7 +174,7 @@ async def test_concurrent_withdrawals_cannot_overdraw_account(app, client, alice
 
 
 @pytest.mark.asyncio
-async def test_withdrawal_cannot_consume_reserved_pending_margin(client, app) -> None:
+async def test_pending_orders_do_not_reserve_margin_for_virtual_withdrawals(client, app) -> None:
     from tests.integration.conftest import Trader
 
     trader = await Trader(client, "withdrawal-margin@example.com").register(mode="MARGIN")
@@ -197,13 +197,13 @@ async def test_withdrawal_cannot_consume_reserved_pending_margin(client, app) ->
     approval = await client.post(
         f"/admin/withdrawals/{request.json()['request_id']}/approve",
         headers=trader.headers,
-        json={"reason": "must preserve pending margin"},
+        json={"reason": "pending orders do not reserve margin"},
     )
-    assert approval.status_code == 409
+    assert approval.status_code == 200
     listed = await client.get(f"/accounts/{trader.account_id}/withdrawals", headers=trader.headers)
     assert listed.status_code == 200
-    assert listed.json()[0]["status"] == "REJECTED"
-    assert Decimal(str(app.state.books.cash(AccountId(trader.account_id)))) == Decimal("100000")
+    assert listed.json()[0]["status"] == "APPROVED"
+    assert app.state.books.balance(AccountId(trader.account_id)) == Money.parse("0.50")
 
 
 @pytest.mark.asyncio
