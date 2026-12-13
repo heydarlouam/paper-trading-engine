@@ -58,7 +58,7 @@ from tengine.core.events import (
     PositionId,
     TimeInForce,
 )
-from tengine.core.fixed import Money, Rounding, div_round
+from tengine.core.fixed import Rounding, div_round
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper

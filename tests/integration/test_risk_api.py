@@ -81,9 +81,6 @@ class TestRiskEndpoint:
         await trader.place()
         await trader.quote(bid_size="1.00", ask_size="1.00")
 
-        risk = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
         assert Decimal(risk["used_margin"]) > 0
         assert Decimal(risk["free_margin"]) < Decimal(risk["equity"])
         assert risk["margin_level_bps"] > 0
