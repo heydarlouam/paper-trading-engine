@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from tengine.core.events import AccountId, InstrumentId, OrderFilled, PositionId
 from tengine.core.fixed import Money
 from tengine.portfolio.positions import Position, PositionChange, apply_fill
-from tengine.portfolio.state import Marks, PortfolioState
+from tengine.portfolio.state import Marks, PortfolioState, mark_for_position
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,11 +75,11 @@ class HedgePortfolioState:
     def market_value(self, account_id: AccountId, marks: Marks) -> Money:
         return sum(
             (
-                leg.position.market_value(
-                    marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id)
-                )
+                leg.position.market_value(mark, self.multiplier(leg.position.instrument_id))
                 for leg in self.positions(account_id)
-                if leg.position.instrument_id in marks
+                if (mark := mark_for_position(
+                    marks, leg.position.instrument_id, is_long=leg.position.is_long
+                )) is not None
             ),
             Money.zero(),
         )
@@ -87,11 +87,11 @@ class HedgePortfolioState:
     def unrealized_pnl(self, account_id: AccountId, marks: Marks) -> Money:
         return sum(
             (
-                leg.position.unrealized_pnl(
-                    marks[leg.position.instrument_id], self.multiplier(leg.position.instrument_id)
-                )
+                leg.position.unrealized_pnl(mark, self.multiplier(leg.position.instrument_id))
                 for leg in self.positions(account_id)
-                if leg.position.instrument_id in marks
+                if (mark := mark_for_position(
+                    marks, leg.position.instrument_id, is_long=leg.position.is_long
+                )) is not None
             ),
             Money.zero(),
         )
