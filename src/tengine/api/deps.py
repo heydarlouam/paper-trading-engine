@@ -29,12 +29,12 @@ from tengine.api.config import Settings
 from tengine.api.security import ACCESS, TokenError, decode_token
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.persistence.models import User
 from tengine.persistence.repositories import AuthRepository
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
-from tengine.marketdata.staleness import StalenessTracker
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import bind_tenant
 

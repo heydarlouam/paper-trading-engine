@@ -20,9 +20,9 @@ from tengine.core.events import (
 from tengine.core.fixed import Money
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.risk.pretrade import RiskDecision
 from tengine.runtime.risk_gate import RiskGate
-from tengine.marketdata.staleness import StalenessTracker
 from tests.support import AAPL, ALICE, deposit, quote, submit, trade
 
 

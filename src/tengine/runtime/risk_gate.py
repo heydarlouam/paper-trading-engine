@@ -44,6 +44,7 @@ from tengine.core.events import (
 from tengine.core.fixed import Money, Price, Quantity, Rounding
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.oms.order import Order
 from tengine.risk.daytrades import DayTradeCounter
 from tengine.risk.margin import initial_requirement
@@ -52,7 +53,6 @@ from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.risk.pretrade import evaluate
 from tengine.risk.snapshot import AccountSnapshot, snapshot_of
 from tengine.runtime.marks import marks_for
-from tengine.marketdata.staleness import StalenessTracker
 
 __all__ = ["RiskGate"]
 

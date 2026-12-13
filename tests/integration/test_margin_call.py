@@ -47,9 +47,9 @@ from tengine.core.journal import EventJournal
 from tengine.engine.fees import ZeroFees
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.runtime.margin_watch import MarginWatch
-from tengine.marketdata.staleness import StalenessTracker
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
 

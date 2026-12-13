@@ -67,11 +67,11 @@ class MarketDataPump:
     """
 
     __slots__ = (
+        "_clock",
         "_events",
         "_task",
         "published",
         "reject_stale",
-        "_clock",
         "runner",
         "staleness",
         "store",

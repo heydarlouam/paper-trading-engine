@@ -22,10 +22,10 @@ from tengine.core.clock import LiveClock
 from tengine.core.events import InstrumentId, MarketQuote
 from tengine.core.fixed import Price, Quantity
 from tengine.engine.state import EngineState
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.persistence.models import User
 from tengine.persistence.repositories import InstrumentRepository
 from tengine.runtime.runner import EngineRunner
-from tengine.marketdata.staleness import StalenessTracker
 from tengine.tenancy.scoping import mark_unscoped
 
 router = APIRouter(prefix="/market", tags=["market"])
