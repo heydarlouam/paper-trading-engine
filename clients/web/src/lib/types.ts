@@ -107,25 +107,6 @@ export interface Fill {
   position_id: string | null;
 }
 
-export interface DepthLevel {
-  price: string;
-  quantity: string;
-  orders: number;
-}
-
-export interface Book {
-  symbol: string;
-  bids: DepthLevel[];
-  asks: DepthLevel[];
-  quote_bid: string | null;
-  quote_ask: string | null;
-  quote_bid_size: string | null;
-  quote_ask_size: string | null;
-  quote_ts_ns: number | null;
-  last_trade: string | null;
-  reference: string | null;
-}
-
 export interface Risk {
   account_id: string;
   balance: string;
@@ -183,15 +164,4 @@ export interface StreamEvent {
   event_type: string;
   version: number;
   payload: Record<string, string | number | boolean | null>;
-}
-
-/** One row of the tape: a print, with where it came from. */
-export interface TapePrint {
-  id: string;
-  ts_ns: number;
-  price: string;
-  quantity: string;
-  side: Side | null;
-  /** `book` is a cross between two users of this system; `market` is an outside print. */
-  origin: "book" | "market";
 }
