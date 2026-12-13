@@ -85,6 +85,8 @@ interface State {
   status: StreamStatus;
   statusDetail: string | null;
   lastEventAt: number | null;
+  /** Changes only when account funding or administrative balance events arrive. */
+  financialRevision: number;
 
   bootstrap: () => Promise<void>;
   setSymbol: (symbol: string) => void;
@@ -237,6 +239,11 @@ export const useStore = create<State>((set, get) => {
       case "funds.deposited":
       case "funds.withdrawn":
       case "funds.admin_adjusted":
+        set((state) => ({ financialRevision: state.financialRevision + 1 }));
+        invalidatePortfolio();
+        invalidateBook();
+        return;
+
       case "option.settled":
         invalidatePortfolio();
         invalidateBook();
@@ -308,6 +315,7 @@ export const useStore = create<State>((set, get) => {
     status: "idle",
     statusDetail: null,
     lastEventAt: null,
+    financialRevision: 0,
 
     async bootstrap() {
       if (!isSignedIn()) {
@@ -402,6 +410,7 @@ export const useStore = create<State>((set, get) => {
         markers: [],
         book: null,
         status: "idle",
+        financialRevision: 0,
       });
     },
 
