@@ -198,7 +198,7 @@ class MarginWatch:
                 instrument_id=exposure.instrument_id,
                 position_id=exposure.position_id,
                 side=side,
-                quantity=abs(exposure.quantity),
+                quantity=abs(Quantity(exposure.quantity.raw)),
                 price=close_price,
             )
             outcomes = await self._runner.submit(close)
