@@ -24,8 +24,15 @@ describe("timeframe candle aggregation", () => {
     ]);
   });
 
-  it("aligns weekly candles to Monday and monthly candles to calendar months", () => {\n    const weekly = buildCandles([{ time: Date.UTC(2026, 11, 14) / 1000, value: 10 }], TIMEFRAMES.find((item) => item.id === "1W")!);\n    assert.equal(new Date(weekly[0].time * 1000).getUTCDay(), 1);\n    const monthly = buildCandles([{ time: Date.UTC(2026, 11, 14) / 1000, value: 10 }], TIMEFRAMES.find((item) => item.id === "1M")!);\n    assert.equal(new Date(monthly[0].time * 1000).getUTCDate(), 1);\n  });\n\n  it("ignores invalid points and rejects invalid intervals", () => {
-    assert.deepEqual(buildCandles([{ time: 1, value: Number.NaN }], 60), []);
+  it("aligns weekly candles to Monday and monthly candles to calendar months", () => {
+    const weekly = buildCandles([{ time: Date.UTC(2026, 11, 14) / 1000, value: 10 }], TIMEFRAMES.find((item) => item.id === "1W")!);
+    assert.equal(new Date(weekly[0].time * 1000).getUTCDay(), 1);
+    const monthly = buildCandles([{ time: Date.UTC(2026, 11, 14) / 1000, value: 10 }], TIMEFRAMES.find((item) => item.id === "1M")!);
+    assert.equal(new Date(monthly[0].time * 1000).getUTCDate(), 1);
+  });
+
+  it("ignores invalid points and rejects invalid intervals", () => {
+    assert.deepEqual(buildCandles([{ time: 1, value: Number.NaN }], minute), []);
     assert.deepEqual(buildCandles([{ time: 1, value: 10 }], { id: "invalid", label: "invalid", seconds: 0 }), []);
   });
 });
