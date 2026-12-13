@@ -22,6 +22,7 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.risk.pretrade import RiskDecision
 from tengine.runtime.risk_gate import RiskGate
+from tengine.marketdata.staleness import StalenessTracker
 from tests.support import AAPL, ALICE, deposit, quote, submit, trade
 
 
@@ -200,3 +201,31 @@ def test_sl_tp_protection_pair_reserves_position_quantity_once() -> None:
     )
     refusal = gate.screen(unrelated_close)
     assert isinstance(refusal, OrderRiskRejected)
+
+
+
+def test_stale_quote_is_not_used_to_value_positions_or_add_risk() -> None:
+    engine = EngineState()
+    books = Bookkeeper({AAPL: 1})
+    books.apply(deposit("100000"))
+    books.apply(HedgeModeActivated(ts_ns=0))
+
+    opening = submit(1, "stale-open", OrderType.MARKET, side=Side.BUY, quantity=10)
+    books.apply_all(engine.apply(opening))
+    stale_quote = quote(2, "99", "100")
+    books.apply_all(engine.apply(stale_quote))
+
+    tracker = StalenessTracker(threshold_ns=10)
+    tracker.observe(stale_quote)
+    gate = RiskGate(engine=engine, books=books, staleness=tracker)
+    gate.register_account(ALICE, is_margin=True)
+
+    snapshot = gate.snapshot(ALICE, now_ns=20)
+    assert snapshot.has_stale_marks
+    assert snapshot.positions[0].marked is False
+
+    rejected = gate.screen(
+        submit(21, "stale-new-risk", OrderType.MARKET, side=Side.BUY, quantity=1)
+    )
+    assert isinstance(rejected, OrderRiskRejected)
+    assert "stale" in rejected.reason

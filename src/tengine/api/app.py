@@ -225,9 +225,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "token is invalidated by a restart. Set it before deploying."
                 )
 
+            staleness = StalenessTracker(
+                threshold_ns=config.staleness_threshold_seconds * 1_000_000_000
+            )
+
             # The gate needs to know which accounts trade on margin before it screens
             # anything, so the set is loaded once here rather than queried per order.
-            gate = RiskGate(engine=engine, books=books, policy=RiskPolicy())
+            gate = RiskGate(engine=engine, books=books, policy=RiskPolicy(), staleness=staleness)
             async with session_scope(factory) as session:
                 for account_id in await load_margin_accounts(session):
                     gate.register_account(account_id, is_margin=True)
@@ -268,10 +272,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 market_store.close()
 
             cleanup.append(("market store", _close_market_store))
-            staleness = StalenessTracker(
-                threshold_ns=config.staleness_threshold_seconds * 1_000_000_000
-            )
-
             selection = build_feed(
                 config.feed,
                 config.symbols,
@@ -288,6 +288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     selection.events,
                     staleness=staleness,
                     store=market_store if config.record_market_data else None,
+                    reject_stale=True,
                 )
                 cleanup.append(("market data pump", pump.stop))
                 await pump.start()
@@ -308,6 +309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.watch = watch
             app.state.order_expiry_watch = expiry_watch
             app.state.equity = equity
+            app.state.staleness = staleness
             app.state.staleness = staleness
             app.state.market_store = market_store
             app.state.feed = selection

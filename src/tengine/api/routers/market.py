@@ -9,7 +9,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tengine.api.config import Settings
-from tengine.api.deps import get_current_user, get_engine, get_runner, get_session, get_settings
+from tengine.api.deps import (
+    get_current_user,
+    get_engine,
+    get_runner,
+    get_session,
+    get_settings,
+    get_staleness,
+)
 from tengine.api.schemas import BookOut, QuoteIn
 from tengine.core.clock import LiveClock
 from tengine.core.events import InstrumentId, MarketQuote
@@ -18,6 +25,7 @@ from tengine.engine.state import EngineState
 from tengine.persistence.models import User
 from tengine.persistence.repositories import InstrumentRepository
 from tengine.runtime.runner import EngineRunner
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.tenancy.scoping import mark_unscoped
 
 router = APIRouter(prefix="/market", tags=["market"])
@@ -40,6 +48,7 @@ async def push_quote(
     session: AsyncSession = Depends(get_session),
     settings: Settings = Depends(get_settings),
     runner: EngineRunner = Depends(get_runner),
+    staleness: StalenessTracker = Depends(get_staleness),
 ) -> dict[str, str]:
     if settings.quotes_require_admin and not user.is_admin:
         raise HTTPException(
@@ -62,16 +71,16 @@ async def push_quote(
             detail=f"bid {bid} must be below ask {ask}: a crossed quote is not a market",
         )
 
-    produced = await runner.submit(
-        MarketQuote(
-            ts_ns=_clock.now_ns(),
-            instrument_id=InstrumentId(instrument.id),
-            bid=bid,
-            ask=ask,
-            bid_size=Quantity.parse(body.bid_size),
-            ask_size=Quantity.parse(body.ask_size),
-        )
+    event = MarketQuote(
+        ts_ns=_clock.now_ns(),
+        instrument_id=InstrumentId(instrument.id),
+        bid=bid,
+        ask=ask,
+        bid_size=Quantity.parse(body.bid_size),
+        ask_size=Quantity.parse(body.ask_size),
     )
+    staleness.observe(event)
+    produced = await runner.submit(event)
     return {"symbol": instrument.symbol, "events_produced": str(len(produced))}
 
 

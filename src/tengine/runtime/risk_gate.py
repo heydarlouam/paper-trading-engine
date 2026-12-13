@@ -52,6 +52,7 @@ from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.risk.pretrade import evaluate
 from tengine.risk.snapshot import AccountSnapshot, snapshot_of
 from tengine.runtime.marks import marks_for
+from tengine.marketdata.staleness import StalenessTracker
 
 __all__ = ["RiskGate"]
 
@@ -65,6 +66,7 @@ class RiskGate:
     engine: EngineState
     books: Bookkeeper
     policy: RiskPolicy = field(default_factory=RiskPolicy)
+    staleness: StalenessTracker | None = None
 
     margin_accounts: set[AccountId] = field(default_factory=set)
     """Accounts trading on margin. Populated at startup and on registration."""
@@ -97,7 +99,7 @@ class RiskGate:
                 and now_ns >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
             ):
                 continue
-            price = self._pending_order_price(order)
+            price = self._pending_order_price(order, now_ns=now_ns)
             if price is None or not order.leaves_quantity.is_positive:
                 continue
             notional = price.notional(
@@ -110,17 +112,27 @@ class RiskGate:
             else:
                 pending_cash = pending_cash + notional
 
+        marks = marks_for(self.engine, self.books, account_id)
+        if self.staleness is not None:
+            marks = {
+                instrument_id: mark
+                for instrument_id, mark in marks.items()
+                if self.staleness.freshness(instrument_id, now_ns).is_usable
+            }
+
         return snapshot_of(
             self.books,
             account_id,
-            marks_for(self.engine, self.books, account_id),
+            marks,
             is_margin_account=is_margin,
             day_trades_used=self.day_trades.count(account_id, now_ns),
             pending_margin=pending_margin,
             pending_cash=pending_cash,
         )
 
-    def _pending_order_price(self, order: Order | OrderSubmitted) -> Price | None:
+    def _pending_order_price(
+        self, order: Order | OrderSubmitted, *, now_ns: int | None = None
+    ) -> Price | None:
         """Conservative price used consistently by screening and pending reserves.
 
         Prefer the executable side of a live quote. If there is no quote yet, a last
@@ -129,9 +141,14 @@ class RiskGate:
         """
         quote = self.engine.last_quote(order.instrument_id)
         market_price: Price | None = None
-        if quote is not None:
+        quote_is_fresh = (
+            self.staleness is None
+            or now_ns is None
+            or self.staleness.freshness(order.instrument_id, now_ns).is_usable
+        )
+        if quote is not None and quote_is_fresh:
             market_price = quote.ask if order.side.value == "BUY" else quote.bid
-        else:
+        elif quote is None and self.staleness is None:
             market_price = self.engine.reference_price(order.instrument_id)
         candidates = [
             price
@@ -212,7 +229,20 @@ class RiskGate:
     ) -> OrderRiskRejected | None:
         """Re-screen the amended remaining quantity after releasing its old reserve."""
         snapshot = self.snapshot(event.account_id, event.ts_ns)
-        old_price = self._pending_order_price(current)
+        if snapshot.has_stale_marks and current.position_id is None:
+            return OrderRiskRejected(
+                ts_ns=event.ts_ns,
+                account_id=event.account_id,
+                order_id=event.order_id,
+                instrument_id=current.instrument_id,
+                side=current.side,
+                order_type=current.order_type,
+                quantity=event.quantity - current.filled_quantity,
+                reason="market data is stale for an existing position",
+                required=Money.zero(),
+                available=Money.zero(),
+            )
+        old_price = self._pending_order_price(current, now_ns=event.ts_ns)
         if (
             current.position_id is None
             and old_price is not None
@@ -296,7 +326,7 @@ class RiskGate:
             snapshot,
             self.policy,
             assessment,
-            reference_price=self._pending_order_price(amended),
+            reference_price=self._pending_order_price(amended, now_ns=event.ts_ns),
             multiplier=self.books.portfolio.multiplier(amended.instrument_id),
         )
         if decision.allowed:
@@ -377,6 +407,16 @@ class RiskGate:
             )
 
             snapshot = self.snapshot(order.account_id, market_event.ts_ns)
+            if snapshot.has_stale_marks and order.position_id is None:
+                rejected.append(
+                    OrderTriggerRejectRequested(
+                        ts_ns=market_event.ts_ns,
+                        account_id=order.account_id,
+                        order_id=order.order_id,
+                        reason="market data is stale for an existing position",
+                    )
+                )
+                continue
             if order.position_id is not None:
                 target = next(
                     (
@@ -411,7 +451,7 @@ class RiskGate:
                     )
                     continue
             else:
-                old_price = self._pending_order_price(order)
+                old_price = self._pending_order_price(order, now_ns=market_event.ts_ns)
                 if old_price is not None:
                     old_notional = old_price.notional(
                         order.leaves_quantity,
@@ -463,6 +503,19 @@ class RiskGate:
     def screen(self, order: OrderSubmitted) -> OrderRiskRejected | None:
         """Refuse an order, or return None to let it through to the engine."""
         snapshot = self.snapshot(order.account_id, order.ts_ns)
+        if snapshot.has_stale_marks and order.position_id is None:
+            return OrderRiskRejected(
+                ts_ns=order.ts_ns,
+                account_id=order.account_id,
+                order_id=order.order_id,
+                instrument_id=order.instrument_id,
+                side=order.side,
+                order_type=order.order_type,
+                quantity=order.quantity,
+                reason="market data is stale for an existing position",
+                required=Money.zero(),
+                available=Money.zero(),
+            )
         assessment = assess(snapshot, self.policy)
 
         if order.position_id is not None:
@@ -512,7 +565,7 @@ class RiskGate:
             snapshot,
             self.policy,
             assessment,
-            reference_price=self._pending_order_price(order),
+            reference_price=self._pending_order_price(order, now_ns=order.ts_ns),
             multiplier=self.books.portfolio.multiplier(order.instrument_id),
         )
         if decision.allowed:

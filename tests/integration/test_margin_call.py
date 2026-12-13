@@ -49,6 +49,7 @@ from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.runtime.margin_watch import MarginWatch
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
 
@@ -90,16 +91,17 @@ class Scenario:
         return self._seq * SECOND_NS
 
     async def quote(self, price: str, size: int = 5_000) -> list[Event]:
-        return await self.runner.submit(
-            MarketQuote(
-                ts_ns=self._next_ts(),
-                instrument_id=AAPL,
-                bid=Price.parse(price),
-                ask=Price.parse(price),
-                bid_size=Quantity.from_int(size),
-                ask_size=Quantity.from_int(size),
-            )
+        event = MarketQuote(
+            ts_ns=self._next_ts(),
+            instrument_id=AAPL,
+            bid=Price.parse(price),
+            ask=Price.parse(price),
+            bid_size=Quantity.from_int(size),
+            ask_size=Quantity.from_int(size),
         )
+        if self.gate.staleness is not None:
+            self.gate.staleness.observe(event)
+        return await self.runner.submit(event)
 
     async def order(
         self, side: Side, quantity: int, *, position_id: PositionId | None = None
@@ -411,3 +413,17 @@ async def test_each_threshold_is_reached_at_the_expected_price(
     await scenario.quote(price)
     scenario.clock.advance_by(SECOND_NS)
     assert scenario.state is expected
+
+
+
+async def test_stale_market_data_never_triggers_forced_liquidation(scenario: Scenario) -> None:
+    scenario.gate.staleness = StalenessTracker(threshold_ns=30 * SECOND_NS)
+    await open_the_position(scenario)
+    await scenario.quote("55")
+
+    emitted = await scenario.beat()
+
+    assert emitted == []
+    assert scenario.watch.liquidations == 0
+    assert scenario.position == Quantity.from_int(200)
+    assert scenario.watch.equity.curve(ACCOUNT) == ()

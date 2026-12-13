@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final
 
-from tengine.core.events import InstrumentId
+from tengine.core.events import InstrumentId, MarketQuote
 from tengine.marketdata.canonical import MarketEvent
 
 __all__ = ["Freshness", "StalenessTracker", "SymbolFreshness"]
@@ -76,7 +76,9 @@ class StalenessTracker:
     updates: dict[InstrumentId, int] = field(default_factory=dict)
 
     def observe(self, event: MarketEvent) -> None:
-        """Record that an instrument was heard from."""
+        """Record the last executable quote; trade prints cannot refresh a CFD quote."""
+        if not isinstance(event, MarketQuote):
+            return
         instrument = event.instrument_id
         previous = self.last_seen.get(instrument, 0)
         # Never move the clock backwards: a late frame from a reconnected socket should

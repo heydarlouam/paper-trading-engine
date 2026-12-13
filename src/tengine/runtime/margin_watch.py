@@ -19,8 +19,9 @@ risk-screened, filled, and posted exactly like a user's order, which means a for
 liquidation is auditable and reproducible on replay by the same machinery as everything
 else. The gate lets them through because closing a position always reduces risk.
 
-Marks are the mid of the last quote, so an account holding an instrument the engine has
-never quoted is valued at cost. Nothing is liquidated on missing data.
+Positions are valued at their executable close side (Bid for longs, Ask for shorts). If any
+held instrument has no fresh quote, the account is not assessed or liquidated until fresh
+market data returns. A stale price must never trigger a forced close.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from tengine.core.events import (
     TimeInForce,
 )
 from tengine.core.fixed import Quantity
+from tengine.risk.monitor import assess
 from tengine.risk.policy import MarginState
 from tengine.risk.pretrade import liquidation_orders
 from tengine.runtime.equity import EquityRecorder
@@ -122,7 +124,10 @@ class MarginWatch:
         emitted: list[Event] = []
 
         for account_id in self._gate.books.account_ids():
-            assessment = self._gate.assess(account_id, now)
+            snapshot = self._gate.snapshot(account_id, now)
+            if snapshot.has_stale_marks:
+                continue
+            assessment = assess(snapshot, self._gate.policy)
 
             # The sweep has already valued the account, so sampling here costs nothing
             # and avoids a second timer computing the same number.

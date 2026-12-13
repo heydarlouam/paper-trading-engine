@@ -22,6 +22,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator
 
+from tengine.core.clock import Clock, LiveClock
 from tengine.marketdata.adapters.base import MarketDataSource
 from tengine.marketdata.canonical import MarketEvent
 from tengine.marketdata.staleness import StalenessTracker
@@ -69,6 +70,8 @@ class MarketDataPump:
         "_events",
         "_task",
         "published",
+        "reject_stale",
+        "_clock",
         "runner",
         "staleness",
         "store",
@@ -81,11 +84,15 @@ class MarketDataPump:
         *,
         staleness: StalenessTracker | None = None,
         store: MarketDataStore | None = None,
+        clock: Clock | None = None,
+        reject_stale: bool = False,
     ) -> None:
         self.runner = runner
         self._events = events
         self.staleness = staleness if staleness is not None else StalenessTracker()
         self.store = store
+        self._clock = clock or LiveClock()
+        self.reject_stale = reject_stale
         self._task: asyncio.Task[None] | None = None
         self.published = 0
 
@@ -133,6 +140,16 @@ class MarketDataPump:
         self.staleness.observe(event)
         if self.store is not None:
             self.store.record([event])
+
+        if self.reject_stale:
+            age_ns = self._clock.now_ns() - event.ts_ns
+            if abs(age_ns) > self.staleness.threshold_ns:
+                logger.warning(
+                    "dropping stale or future market event for %s (age %d ns)",
+                    event.instrument_id,
+                    age_ns,
+                )
+                return
 
         try:
             await self.runner.submit(event)

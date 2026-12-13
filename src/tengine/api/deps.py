@@ -34,6 +34,7 @@ from tengine.persistence.repositories import AuthRepository
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner
+from tengine.marketdata.staleness import StalenessTracker
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import bind_tenant
 
@@ -47,6 +48,7 @@ __all__ = [
     "get_runner",
     "get_session",
     "get_settings",
+    "get_staleness",
 ]
 
 _bearer = HTTPBearer(auto_error=False, description="JWT access token")
@@ -160,3 +162,9 @@ def get_equity(request: Request) -> EquityRecorder:
     recorder = request.app.state.equity
     assert isinstance(recorder, EquityRecorder)
     return recorder
+
+
+def get_staleness(request: Request) -> StalenessTracker:
+    tracker = request.app.state.staleness
+    assert isinstance(tracker, StalenessTracker)
+    return tracker

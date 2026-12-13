@@ -43,7 +43,7 @@ from tengine.marketdata.adapters.alpaca import (
 )
 from tengine.marketdata.adapters.binance import BinanceFeed, binance_stream_url
 from tengine.marketdata.adapters.replay import ReplaySource, record
-from tengine.marketdata.canonical import Bar
+from tengine.marketdata.canonical import Bar, MarketEvent
 from tengine.marketdata.connection import BackoffPolicy
 from tengine.marketdata.staleness import StalenessTracker
 from tengine.marketdata.store import MarketDataStore
@@ -418,3 +418,46 @@ class TestThePumpObservesTheStream:
             journal.close()
 
             assert len(store.quotes(BTC)) >= 1
+
+
+
+class TestStaleMarketData:
+    async def test_stale_quotes_are_observed_but_never_published_to_the_engine(
+        self, tmp_path: Path
+    ) -> None:
+        journal = EventJournal(tmp_path / "stale.jsonl")
+        engine = EngineState()
+        runner = EngineRunner(engine=engine, books=Bookkeeper(), journal=journal, bus=InProcessBus())
+        await runner.start()
+
+        tracker = StalenessTracker(threshold_ns=10)
+        clock = ManualClock(start_ns=100)
+        event = MarketQuote(
+            ts_ns=1,
+            instrument_id=BTC,
+            bid=Price.parse("99"),
+            ask=Price.parse("100"),
+            bid_size=Quantity.from_int(1),
+            ask_size=Quantity.from_int(1),
+        )
+
+        async def stale_events() -> AsyncIterator[MarketEvent]:
+            yield event
+
+        pump = MarketDataPump(
+            runner,
+            stale_events(),
+            staleness=tracker,
+            clock=clock,
+            reject_stale=True,
+        )
+        await pump.start()
+        await pump.join()
+        await runner.drain()
+        await pump.stop()
+        await runner.stop()
+        journal.close()
+
+        assert pump.published == 0
+        assert engine.last_quote(BTC) is None
+        assert tracker.freshness(BTC, now_ns=clock.now_ns()).state.value == "STALE"
