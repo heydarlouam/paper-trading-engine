@@ -31,7 +31,6 @@ from tengine.core.events import (
     MarketQuote,
     MarketTrade,
     OrderAmendRequested,
-    OrderFilled,
     OrderId,
     OrderRiskRejected,
     OrderSubmitted,
@@ -39,23 +38,18 @@ from tengine.core.events import (
     OrderType,
     PositionId,
     Side,
-    TimeInForce,
 )
-from tengine.core.fixed import Money, Price, Quantity, Rounding
+from tengine.core.fixed import Money, Quantity
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.staleness import StalenessTracker
 from tengine.oms.order import Order
-from tengine.risk.daytrades import DayTradeCounter
-from tengine.risk.margin import initial_requirement
 from tengine.risk.monitor import MarginAssessment, assess
 from tengine.risk.policy import MarginState, RiskPolicy
 from tengine.risk.snapshot import AccountSnapshot, snapshot_of
 from tengine.runtime.marks import marks_for
 
 __all__ = ["RiskGate"]
-
-_NANOS_PER_UTC_DAY = 86_400_000_000_000
 
 
 @dataclass(slots=True)
@@ -70,7 +64,6 @@ class RiskGate:
     margin_accounts: set[AccountId] = field(default_factory=set)
     """Accounts trading on margin. Populated at startup and on registration."""
 
-    day_trades: DayTradeCounter = field(default_factory=DayTradeCounter)
     states: dict[AccountId, MarginState] = field(default_factory=dict)
 
     # ---- account registry ---------------------------------------------------
@@ -89,30 +82,7 @@ class RiskGate:
     def snapshot(
         self, account_id: AccountId, now_ns: int, *, include_stale_marks: bool = False
     ) -> AccountSnapshot:
-        pending_margin = Money.zero()
-        pending_cash = Money.zero()
-        is_margin = self.is_margin(account_id)
-        for order in self.engine.working_orders():
-            if order.account_id != account_id or order.position_id is not None:
-                continue
-            if (
-                order.time_in_force is TimeInForce.DAY
-                and now_ns >= (order.accepted_at_ns // _NANOS_PER_UTC_DAY + 1) * _NANOS_PER_UTC_DAY
-            ):
-                continue
-            price = self._pending_order_price(order, now_ns=now_ns)
-            if price is None or not order.leaves_quantity.is_positive:
-                continue
-            notional = price.notional(
-                order.leaves_quantity,
-                Rounding.UP,
-                self.books.portfolio.multiplier(order.instrument_id),
-            )
-            if is_margin:
-                pending_margin = pending_margin + initial_requirement(notional, self.policy)
-            else:
-                pending_cash = pending_cash + notional
-
+        """Build a CFD account snapshot; pending orders reserve no margin or cash."""
         marks = marks_for(self.engine, self.books, account_id)
         if self.staleness is not None and not include_stale_marks:
             marks = {
@@ -120,51 +90,15 @@ class RiskGate:
                 for instrument_id, mark in marks.items()
                 if self.staleness.freshness(instrument_id, now_ns).is_usable
             }
-
         return snapshot_of(
             self.books,
             account_id,
             marks,
-            is_margin_account=is_margin,
-            day_trades_used=self.day_trades.count(account_id, now_ns),
-            pending_margin=pending_margin,
-            pending_cash=pending_cash,
+            is_margin_account=self.is_margin(account_id),
         )
-
-    def _pending_order_price(
-        self, order: Order | OrderSubmitted, *, now_ns: int | None = None
-    ) -> Price | None:
-        """Conservative price used consistently by screening and pending reserves.
-
-        Prefer the executable side of a fresh quote. In the live CFD runtime a stale or
-        missing quote is not replaced with a last trade, because a print is not an
-        executable price. Legacy isolated tests without a staleness tracker retain the
-        last-trade fallback.
-        """
-        quote = self.engine.last_quote(order.instrument_id)
-        market_price: Price | None = None
-        quote_is_fresh = (
-            self.staleness is None
-            or now_ns is None
-            or self.staleness.freshness(order.instrument_id, now_ns).is_usable
-        )
-        if quote is not None and quote_is_fresh:
-            market_price = quote.ask if order.side.value == "BUY" else quote.bid
-        elif quote is None and self.staleness is None:
-            market_price = self.engine.reference_price(order.instrument_id)
-        candidates = [
-            price
-            for price in (order.limit_price, order.stop_price, market_price)
-            if price is not None
-        ]
-        return max(candidates) if candidates else None
 
     def assess(self, account_id: AccountId, now_ns: int) -> MarginAssessment:
         return assess(self.snapshot(account_id, now_ns), self.policy)
-
-    def observe(self, fill: OrderFilled) -> None:
-        """Fold a fill into the day-trade count. Called by the runner after each step."""
-        self.day_trades.apply(fill)
 
     def transition(
         self, account_id: AccountId, assessment: MarginAssessment, ts_ns: int
