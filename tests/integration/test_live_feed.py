@@ -420,14 +420,15 @@ class TestThePumpObservesTheStream:
             assert len(store.quotes(BTC)) >= 1
 
 
-
 class TestStaleMarketData:
     async def test_stale_quotes_are_observed_but_never_published_to_the_engine(
         self, tmp_path: Path
     ) -> None:
         journal = EventJournal(tmp_path / "stale.jsonl")
         engine = EngineState()
-        runner = EngineRunner(engine=engine, books=Bookkeeper(), journal=journal, bus=InProcessBus())
+        runner = EngineRunner(
+            engine=engine, books=Bookkeeper(), journal=journal, bus=InProcessBus()
+        )
         await runner.start()
 
         tracker = StalenessTracker(threshold_ns=10)

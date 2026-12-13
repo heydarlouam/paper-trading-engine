@@ -415,7 +415,6 @@ async def test_each_threshold_is_reached_at_the_expected_price(
     assert scenario.state is expected
 
 
-
 async def test_stale_market_data_never_triggers_forced_liquidation(scenario: Scenario) -> None:
     scenario.gate.staleness = StalenessTracker(threshold_ns=30 * SECOND_NS)
     await open_the_position(scenario)

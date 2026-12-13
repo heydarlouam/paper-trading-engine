@@ -203,7 +203,6 @@ def test_sl_tp_protection_pair_reserves_position_quantity_once() -> None:
     assert isinstance(refusal, OrderRiskRejected)
 
 
-
 def test_stale_quote_is_not_used_to_value_positions_or_add_risk() -> None:
     engine = EngineState()
     books = Bookkeeper({AAPL: 1})
