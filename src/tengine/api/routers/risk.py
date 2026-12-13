@@ -84,9 +84,8 @@ async def account_risk(
     account_id: str,
     tenant: TenantContext = Depends(get_tenant),
     gate: RiskGate = Depends(get_gate),
-    engine: EngineState = Depends(get_engine),
 ) -> AccountRiskOut:
-    """Margin health and buying power, valued at the current marks."""
+    """The five CFD account figures, valued at the last known executable quotes."""
     account = AccountId(account_id)
     if not tenant.owns(account):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
