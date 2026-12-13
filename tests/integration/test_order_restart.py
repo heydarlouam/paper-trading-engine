@@ -134,7 +134,6 @@ class TestAfterRestart:
         finally:
             await _close(life2, client2)
 
-
     async def test_startup_rebuilds_a_projection_left_behind_by_a_crash(
         self, settings: Settings
     ) -> None:
@@ -173,9 +172,7 @@ class TestAfterRestart:
             assert len(after) == 1
             assert after[0]["id"] == before[0]["id"]
             balances = (
-                await client2.get(
-                    f"/accounts/{trader.account_id}/balances", headers=trader.headers
-                )
+                await client2.get(f"/accounts/{trader.account_id}/balances", headers=trader.headers)
             ).json()
             assert balances
         finally:
