@@ -456,9 +456,7 @@ class EngineRunner:
                         valuation_accounts.add(account_id)
 
             for account_id in sorted(valuation_accounts):
-                snapshot = self.risk.snapshot(
-                    account_id, event.ts_ns, include_stale_marks=True
-                )
+                snapshot = self.risk.snapshot(account_id, event.ts_ns, include_stale_marks=True)
                 marks = marks_for(self.engine, self.books, account_id)
                 used_margin = initial_requirement(snapshot.gross_exposure, self.risk.policy)
                 margin_level_bps = (
