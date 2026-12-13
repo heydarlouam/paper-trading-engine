@@ -22,6 +22,35 @@ async def cash_balance(client: httpx.AsyncClient, trader: Trader) -> str:
 
 
 class TestExternalLiquidityOnly:
+    async def test_market_order_waits_for_an_executable_quote(
+        self, client: httpx.AsyncClient, alice: Trader
+    ) -> None:
+        submitted = await alice.place(side="BUY", order_type="MARKET", quantity=LOT)
+        assert submitted.status_code == 201
+        order_id = submitted.json()["id"]
+
+        pending = (
+            await client.get(f"/orders/{order_id}", headers=alice.headers)
+        ).json()
+        assert pending["status"] == "PENDING"
+        assert (await client.get("/orders/fills", headers=alice.headers)).json() == []
+
+        quote = await alice.quote(
+            bid="60110", ask="60120", bid_size="0.50", ask_size="0.50"
+        )
+        assert quote.status_code == 202
+
+        fills = (await client.get("/orders/fills", headers=alice.headers)).json()
+        assert len(fills) == 1
+        assert fills[0]["order_id"] == order_id
+        assert fills[0]["side"] == "BUY"
+        assert Decimal(fills[0]["price"]) >= Decimal("60120")
+
+        filled = (
+            await client.get(f"/orders/{order_id}", headers=alice.headers)
+        ).json()
+        assert filled["status"] == "FILLED"
+
     async def test_accounts_never_match_each_others_resting_orders(
         self, client: httpx.AsyncClient, maker: Trader, taker: Trader
     ) -> None:
