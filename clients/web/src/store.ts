@@ -382,8 +382,13 @@ export const useStore = create<State>((set, get) => {
     },
 
     async refreshBook() {
+      const symbol = get().symbol;
       try {
-        set({ book: await api.book(get().symbol) });
+        const book = await api.book(symbol);
+        // A slow response for the previously selected instrument must not replace
+        // the book for the instrument the trader is viewing now.
+        if (get().symbol !== symbol) return;
+        set({ book });
       } catch {
         // A book that cannot be fetched is not worth a banner: the panel shows its own
         // empty state, and the next poll is a second away.
