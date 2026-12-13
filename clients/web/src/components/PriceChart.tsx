@@ -36,6 +36,8 @@ export function PriceChart() {
   const quote = useStore((state) => state.quote);
   const lastTrade = useStore((state) => state.lastTrade);
   const [timeframe, setTimeframe] = useState("15m");
+  const fitted = useRef(false);
+  const previousTimeframe = useRef(timeframe);
 
   const host = useRef<HTMLDivElement | null>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -43,7 +45,7 @@ export function PriceChart() {
   const pins = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
   const selected = TIMEFRAMES.find((item) => item.id === timeframe) ?? TIMEFRAMES[8];
-  const candleData = buildCandles(series, selected.seconds);
+  const candleData = buildCandles(series, selected);
 
   useEffect(() => {
     const container = host.current;
@@ -103,7 +105,7 @@ export function PriceChart() {
         close: item.close,
       })),
     );
-    if (candleData.length > 0) chart.current?.timeScale().fitContent();
+    if (candleData.length > 0 && !fitted.current) {\n      chart.current?.timeScale().fitContent();\n      fitted.current = true;\n    }
   }, [series, timeframe]);
 
   useEffect(() => {
