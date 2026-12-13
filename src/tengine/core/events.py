@@ -218,6 +218,14 @@ class MarketQuote(Event):
     bid_size: Quantity
     ask_size: Quantity
 
+    def __post_init__(self) -> None:
+        if not self.bid.is_positive or not self.ask.is_positive:
+            raise ValueError("market quote prices must be positive")
+        if self.ask < self.bid:
+            raise ValueError("market quote ask cannot be below bid")
+        if self.bid_size.is_negative or self.ask_size.is_negative:
+            raise ValueError("market quote sizes cannot be negative")
+
 
 @register_event
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -233,6 +241,12 @@ class MarketTrade(Event):
     instrument_id: InstrumentId
     price: Price
     size: Quantity
+
+    def __post_init__(self) -> None:
+        if not self.price.is_positive:
+            raise ValueError("market trade price must be positive")
+        if self.size.is_negative:
+            raise ValueError("market trade size cannot be negative")
 
 
 # --------------------------------------------------------------------------------------
