@@ -171,7 +171,7 @@ The web terminal is a compact CFD workflow:
 - account overview with Balance, Equity, Floating PnL, Realised PnL, Used Margin, Free Margin and percentage Margin Level;
 - Market / Limit / Stop / Stop-Limit order ticket;
 - account Balance, Equity, Used Margin, Free Margin and Margin Level;
-- open positions, pending orders and trade history;
+- open positions with an editor for remaining volume (reduce-only) and server-managed SL/TP protection, pending orders and trade history;
 - User Center for profile and clearly labelled virtual demo-fund requests;
 - Admin Console for account administration and virtual balance adjustments.
 
