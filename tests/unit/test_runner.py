@@ -503,16 +503,12 @@ class TestFailureIsolation:
             raise RuntimeError("simulated preflight failure")
 
         with pytest.raises(RuntimeError, match="simulated preflight failure"):
-            await runner.submit_checked(
-                submit(1, "refused", OrderType.MARKET), fail_precondition
-            )
+            await runner.submit_checked(submit(1, "refused", OrderType.MARKET), fail_precondition)
 
         produced = await runner.submit(submit(2, "o1", OrderType.MARKET))
         assert [type(event).__name__ for event in produced] == ["OrderAccepted"]
 
-    async def test_the_failing_caller_sees_a_pre_journal_error(
-        self, runner: EngineRunner
-    ) -> None:
+    async def test_the_failing_caller_sees_a_pre_journal_error(self, runner: EngineRunner) -> None:
         def fail_precondition() -> str:
             raise RuntimeError("simulated preflight failure")
 
