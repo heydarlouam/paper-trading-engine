@@ -34,15 +34,23 @@ export const TIMEFRAMES: Timeframe[] = [
   { id: "8H", label: "8H", seconds: 28800 },
   { id: "1D", label: "1D", seconds: 86400 },
   { id: "1W", label: "1W", seconds: 604800 },
-  // Calendar month is approximated as 30 days for live aggregation only.
   { id: "1M", label: "1M", seconds: 2592000 },
 ];
-export function buildCandles(points: readonly TickPoint[], intervalSeconds: number): Candle[] {
-  if (!Number.isSafeInteger(intervalSeconds) || intervalSeconds <= 0) return [];
+export function buildCandles(points: readonly TickPoint[], timeframe: Timeframe): Candle[] {
+  if (!Number.isSafeInteger(timeframe.seconds) || timeframe.seconds <= 0) return [];
   const buckets = new Map<number, Candle>();
   for (const point of points) {
     if (!Number.isFinite(point.time) || !Number.isFinite(point.value)) continue;
-    const time = Math.floor(point.time / intervalSeconds) * intervalSeconds;
+    let time: number;
+    if (timeframe.id === "1M") {
+      const date = new Date(point.time * 1000);
+      time = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1) / 1000;
+    } else if (timeframe.id === "1W") {
+      const mondayOffset = 3 * 86400;
+      time = Math.floor((point.time + mondayOffset) / timeframe.seconds) * timeframe.seconds - mondayOffset;
+    } else {
+      time = Math.floor(point.time / timeframe.seconds) * timeframe.seconds;
+    }
     const candle = buckets.get(time);
     if (!candle) {
       buckets.set(time, { time, open: point.value, high: point.value, low: point.value, close: point.value });
