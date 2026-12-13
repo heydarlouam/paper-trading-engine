@@ -316,6 +316,12 @@ money, in-process bus, repository-enforced tenancy, replay-first data, synchrono
 engine core, and a matching engine that composes with the quote-driven model rather than
 replacing it.
 
+The product direction is a linear, USD-settled Futures/Perpetual paper exchange. Its
+contract, price, Cross/Isolated margin, funding, wallet, and migration invariants are
+specified in [ADR-0017](decisions/ADR-0017-linear-usd-perpetual-contracts.md). This ADR
+is the target contract; features are not considered implemented until their code,
+ledger postings, replay behaviour, API, UI, and tests satisfy its acceptance invariants.
+
 ## Honest limitations
 
 Documented in full in `docs/data-caveats.md`. Briefly: free market data is delayed or
