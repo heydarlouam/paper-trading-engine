@@ -13,6 +13,7 @@ from tengine.core.events import (
     AccountId,
     Event,
     FundsDeposited,
+    HedgeModeActivated,
     InstrumentId,
     MarketQuote,
     OrderAccepted,
@@ -113,6 +114,7 @@ async def scenario(tmp_path: Path) -> AsyncIterator[Scenario]:
             ts_ns=1, account_id=ACCOUNT, amount=Money.from_int(10_000), reference="opening"
         )
     )
+    await runner.submit(HedgeModeActivated(ts_ns=2))
     await built.quote("100")
     yield built
     await runner.stop()
