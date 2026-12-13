@@ -58,6 +58,7 @@ from tengine.core.events import (
     PositionId,
     TimeInForce,
 )
+from tengine.core.fixed import Rounding, div_round
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -455,12 +456,26 @@ class EngineRunner:
                 snapshot = self.risk.snapshot(account_id, event.ts_ns)
                 assessment = assess(snapshot, self.risk.policy)
                 marks = marks_for(self.engine, self.books, account_id)
+                used_margin = initial_requirement(snapshot.gross_exposure, self.risk.policy)
+                margin_level_bps = (
+                    None
+                    if used_margin.is_zero
+                    else div_round(
+                        assessment.equity.raw * 10_000,
+                        used_margin.raw,
+                        Rounding.DOWN,
+                    )
+                )
                 await self.bus.publish(
                     AccountValuationUpdated(
                         ts_ns=event.ts_ns,
                         account_id=account_id,
+                        balance=self.books.balance(account_id),
                         cash=self.books.cash(account_id),
                         equity=assessment.equity,
+                        used_margin=used_margin,
+                        free_margin=assessment.equity - used_margin,
+                        margin_level_bps=margin_level_bps,
                         unrealized_pnl=self.books.unrealized_pnl(account_id, marks),
                         realized_pnl=self.books.realized_pnl(account_id),
                         fees=self.books.fees_paid(account_id),
