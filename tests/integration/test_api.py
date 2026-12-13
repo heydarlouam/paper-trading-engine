@@ -207,13 +207,13 @@ class TestTheFullPath:
         held = positions[0]
         assert held["symbol"] == SYMBOL
         assert held["quantity"] == LOT
-        assert held["mark"] == MID, f"the mid of {BID}/{ASK}"
+        assert held["mark"] == BID, f"the long close-out mark is Bid {BID}"
         assert held["unrealized_pnl"] is not None
 
     async def test_equity_reflects_the_cost_of_trading(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """Buying and marking to the mid loses the slippage. It should show."""
+        """Buying at Ask and valuing the long at Bid must include the spread."""
         await alice.place()
         await alice.quote()
 
