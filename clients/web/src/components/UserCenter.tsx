@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, ApiError, type AdminFinancialRequest, type LedgerEntry } from "../lib/api";
 import { useStore } from "../store";
 import type { Account, Balances, Metrics, Risk, User } from "../lib/types";
@@ -11,6 +11,7 @@ type Tab = "profile" | "deposit" | "withdrawal" | "activity" | "risk";
 
 export function UserCenter({ onBack }: { onBack: () => void }) {
   const financialRevision = useStore((state) => state.financialRevision);
+  const accountLoadVersion = useRef(0);
   const [tab, setTab] = useState<Tab>("profile");
   const [user, setUser] = useState<User | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -29,6 +30,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
 
   async function loadAccount(selected: string) {
+    const version = ++accountLoadVersion.current;
     setAccountId(selected);
     if (!selected) {
       setDeposits([]);
@@ -43,6 +45,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
       api.myDeposits(selected), api.myWithdrawals(selected), api.ledger(selected, 200),
       api.balances(selected),
     ]);
+    if (version !== accountLoadVersion.current) return;
     setDeposits(d);
     setWithdrawals(w);
     setLedger(l);
@@ -51,6 +54,7 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
       api.risk(selected).catch(() => null),
       api.metrics(selected).catch(() => null),
     ]);
+    if (version !== accountLoadVersion.current) return;
     setRisk(r);
     setMetrics(m);
   }
