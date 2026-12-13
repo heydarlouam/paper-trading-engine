@@ -38,7 +38,7 @@ export function AccountPanel() {
   return (
     <Panel
       title="Account"
-      hint={risk?.mode.toLowerCase()}
+      hint="CFD demo"
       bodyClassName="p-3 space-y-3"
       actions={
         risk ? (
@@ -55,13 +55,13 @@ export function AccountPanel() {
           <div className="grid grid-cols-2 gap-3">
             <Stat label="Equity" value={money(balances.equity)} />
             <Stat
-              label="Unrealised"
+              label="Floating PnL"
               value={signedMoney(balances.unrealized_pnl)}
               tone={directionClass(balances.unrealized_pnl)}
             />
-            <Stat label="Cash" value={money(balances.cash)} />
+            <Stat label="Balance" value={money(balances.balance)} />
             <Stat
-              label="Realised"
+              label="Realised PnL"
               value={signedMoney(balances.realized_pnl)}
               tone={directionClass(balances.realized_pnl)}
             />
@@ -75,7 +75,6 @@ export function AccountPanel() {
               <Stat
                 label="Buying power"
                 value={money(risk.mode === "MARGIN" ? risk.overnight_buying_power : risk.cash_buying_power)}
-                sub={risk.mode === "MARGIN" ? `${money(risk.cash_buying_power)} cash` : undefined}
                 title="What the pre-trade gate checks an order against"
               />
               <Stat

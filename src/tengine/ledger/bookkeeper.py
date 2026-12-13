@@ -218,7 +218,23 @@ class Bookkeeper:
     # ---- account views ------------------------------------------------------
 
     def cash(self, account_id: AccountId) -> Money:
+        """Settlement cash after notional position movements; not the CFD account balance."""
         return self.ledger.cash(account_id)
+
+    def balance(self, account_id: AccountId) -> Money:
+        """CFD balance: funding plus realised PnL and adjustments, less fees and withdrawals.
+
+        Opening a position moves notional through the settlement ledger but does not
+        change the account balance. Only realised trading results and account-level
+        financial events change this figure.
+        """
+        return (
+            self.ledger.balance(account_id, LedgerAccount.OPENING_BALANCE)
+            + self.ledger.balance(account_id, LedgerAccount.ADMIN_ADJUSTMENTS)
+            + self.ledger.balance(account_id, LedgerAccount.REALIZED_PNL)
+            - self.ledger.balance(account_id, LedgerAccount.FEES)
+            - self.ledger.balance(account_id, LedgerAccount.WITHDRAWALS)
+        )
 
     def realized_pnl(self, account_id: AccountId) -> Money:
         """From the ledger, which is authoritative. The portfolio's per-instrument
@@ -232,15 +248,13 @@ class Bookkeeper:
         return (self.hedge_portfolio or self.portfolio).unrealized_pnl(account_id, marks)
 
     def equity(self, account_id: AccountId, marks: Marks) -> Money:
-        """Cash plus the market value of open positions.
+        """CFD equity: account balance plus floating PnL.
 
-        Shorts contribute negatively, because their market value is what it would cost
-        to close them. Equivalently -- and asserted as a property --
-        ``equity == deposits + admin adjustments + realised - fees + unrealised``.
+        This is algebraically identical to settlement cash plus long market value less
+        short close-out value, while keeping the customer-facing Balance independent of
+        notional cash movements when positions are opened.
         """
-        return self.cash(account_id) + (self.hedge_portfolio or self.portfolio).market_value(
-            account_id, marks
-        )
+        return self.balance(account_id) + self.unrealized_pnl(account_id, marks)
 
     def account_ids(self) -> tuple[AccountId, ...]:
         """Every account known to either projection."""

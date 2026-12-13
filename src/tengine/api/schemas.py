@@ -286,6 +286,7 @@ class InstrumentOut(Base):
 
 class BalancesOut(Base):
     account_id: str
+    balance: str
     cash: str
     securities: str
     securities_sold_short: str
@@ -303,11 +304,13 @@ class BalancesOut(Base):
         account_id: str,
         balances: dict[str, Money],
         *,
+        balance: Money,
         equity: Money,
         unrealized: Money,
     ) -> BalancesOut:
         return cls(
             account_id=account_id,
+            balance=str(balance),
             cash=str(balances["CASH"]),
             securities=str(balances["SECURITIES"]),
             securities_sold_short=str(balances["SECURITIES_SOLD_SHORT"]),

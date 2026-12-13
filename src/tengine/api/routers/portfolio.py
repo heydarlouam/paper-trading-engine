@@ -102,6 +102,7 @@ async def balances(
     return BalancesOut.build(
         account_id,
         {key.value: value for key, value in totals.items()},
+        balance=books.balance(account),
         equity=books.equity(account, marks),
         unrealized=books.unrealized_pnl(account, marks),
     )

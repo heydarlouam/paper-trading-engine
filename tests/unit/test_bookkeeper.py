@@ -129,10 +129,11 @@ class TestInvariants:
 
 
 class TestEquity:
-    def test_equity_is_cash_plus_market_value(self) -> None:
+    def test_equity_is_balance_plus_floating_pnl(self) -> None:
         books = funded("10000")
         books.apply(fill("f1", Side.BUY, 100, "50"))
-        # 5000 cash left, 100 shares marked at 55 = 5500.
+        assert books.balance(ALICE) == Money.parse("10000")
+        assert books.unrealized_pnl(ALICE, MARKS) == Money.parse("500")
         assert books.equity(ALICE, MARKS) == Money.parse("10500")
 
     def test_equity_matches_the_other_derivation(self) -> None:
@@ -142,12 +143,7 @@ class TestEquity:
         books.apply(fill("f1", Side.BUY, 100, "50", fees="1"))
         books.apply(fill("f2", Side.SELL, 40, "60", fees="1", ts_ns=2000))
 
-        derived = (
-            books.ledger.balance(ALICE, LedgerAccount.OPENING_BALANCE)
-            + books.realized_pnl(ALICE)
-            - books.fees_paid(ALICE)
-            + books.unrealized_pnl(ALICE, MARKS)
-        )
+        derived = books.balance(ALICE) + books.unrealized_pnl(ALICE, MARKS)
         assert books.equity(ALICE, MARKS) == derived
 
     def test_a_short_reduces_equity_when_the_price_rises(self) -> None:
@@ -192,3 +188,27 @@ class TestWithTheEngine:
         assert books.ledger.is_balanced
         assets, claims = books.ledger.accounting_equation(ALICE)
         assert assets == claims
+
+
+
+class TestCFDBalance:
+    def test_opening_long_or_short_changes_cash_not_balance(self) -> None:
+        long_books = funded("10000")
+        long_books.apply(fill("long-open", Side.BUY, 100, "50", fees="1"))
+        assert long_books.cash(ALICE) == Money.parse("4999")
+        assert long_books.balance(ALICE) == Money.parse("9999")
+
+        short_books = funded("10000")
+        short_books.apply(fill("short-open", Side.SELL, 100, "50", fees="1"))
+        assert short_books.cash(ALICE) == Money.parse("14999")
+        assert short_books.balance(ALICE) == Money.parse("9999")
+
+    def test_realised_pnl_and_fees_change_balance(self) -> None:
+        books = funded("10000")
+        books.apply(fill("open", Side.BUY, 100, "50", fees="1"))
+        books.apply(fill("close", Side.SELL, 40, "60", fees="1", ts_ns=2000))
+
+        assert books.realized_pnl(ALICE) == Money.parse("400")
+        assert books.fees_paid(ALICE) == Money.parse("2")
+        assert books.balance(ALICE) == Money.parse("10398")
+        assert books.equity(ALICE, MARKS) == Money.parse("10698")

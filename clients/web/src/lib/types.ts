@@ -52,6 +52,7 @@ export interface Instrument {
 
 export interface Balances {
   account_id: string;
+  balance: string;
   cash: string;
   securities: string;
   securities_sold_short: string;

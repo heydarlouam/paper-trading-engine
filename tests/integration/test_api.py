@@ -30,6 +30,7 @@ class TestRegistrationAndAuth:
             await client.get(f"/accounts/{alice.account_id}/balances", headers=alice.headers)
         ).json()
         assert balances["cash"] == "100000"
+        assert balances["balance"] == "100000"
         assert balances["opening_balance"] == "100000"
         assert balances["equity"] == "100000"
 
