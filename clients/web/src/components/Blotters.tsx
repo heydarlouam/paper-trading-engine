@@ -432,7 +432,9 @@ function Fills() {
 
 function TradeHistory() {
   const fills = useStore((state) => state.fills);
+  const tradeResults = useStore((state) => state.tradeResults);
   const cycles = buildTradeCycles(fills);
+  const resultByPosition = new Map(tradeResults.map((result) => [result.position_id, result]));
   const [expanded, setExpanded] = useState<string | null>(null);
 
   if (cycles.length === 0) {
@@ -443,53 +445,67 @@ function TradeHistory() {
     <table className="w-full">
       <thead className="sticky top-0 bg-surface">
         <tr>
-          <Th>Opened</Th><Th>Symbol</Th><Th>Direction</Th><Th right>Entry size</Th>
-          <Th>Closed</Th><Th right>Executions</Th><Th right>Details</Th>
+          <Th>Opened</Th><Th>Symbol</Th><Th>Direction</Th><Th right>Entry</Th>
+          <Th right>Exit</Th><Th>Closed</Th><Th right>Size</Th><Th right>Net P&amp;L</Th><Th right>Details</Th>
         </tr>
       </thead>
       <tbody>
-        {cycles.map((trade) => (
-          <Fragment key={trade.id}>
-            <tr key={trade.id} className="border-t border-hairline/60 hover:bg-white/[0.03]">
-              <Td className="tnum text-ink-3">{clockTime(trade.openedAtNs)}</Td>
-              <Td className="font-medium">{trade.symbol}</Td>
-              <Td><span style={{ color: trade.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
-                {trade.side === "BUY" ? "▲ Long" : "▼ Short"}
-              </span></Td>
-              <Td right className="tnum">{fmtQuantity(trade.entryQuantity)}</Td>
-              <Td className="tnum text-ink-3">{clockTime(trade.closedAtNs)}</Td>
-              <Td right className="tnum text-ink-2">{trade.fills.length}</Td>
-              <Td right><Button variant="ghost" onClick={() => setExpanded(expanded === trade.id ? null : trade.id)}>
-                {expanded === trade.id ? "Hide" : "View"}
-              </Button></Td>
-            </tr>
-            {expanded === trade.id && (
-              <tr key={"details-" + trade.id} className="border-t border-hairline/40 bg-plane/40">
-                <td colSpan={7} className="p-3">
-                  <div className="mb-2 text-[10px] font-medium uppercase tracking-wide text-ink-3">
-                    Entry and exit executions · {trade.positionId}
-                  </div>
-                  <table className="w-full">
-                    <thead><tr><Th>Time</Th><Th>Action</Th><Th right>Price</Th><Th right>Quantity</Th><Th right>Fee</Th></tr></thead>
-                    <tbody>
-                      {trade.fills.map((fill) => (
-                        <tr key={fill.id} className="border-t border-hairline/40">
-                          <Td className="tnum text-ink-3">{clockTime(fill.executed_at_ns)}</Td>
-                          <Td><span style={{ color: fill.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
-                            {fill.side === "BUY" ? "▲ Buy" : "▼ Sell"}
-                          </span></Td>
-                          <Td right className="tnum">{fmtPrice(fill.price)}</Td>
-                          <Td right className="tnum">{fmtQuantity(fill.quantity)}</Td>
-                          <Td right className="tnum text-ink-3">{money(fill.fees)}</Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </td>
+        {cycles.map((trade) => {
+          const result = resultByPosition.get(trade.positionId ?? "");
+          return (
+            <Fragment key={trade.id}>
+              <tr className="border-t border-hairline/60 hover:bg-white/[0.03]">
+                <Td className="tnum text-ink-3">{clockTime(trade.openedAtNs)}</Td>
+                <Td className="font-medium">{trade.symbol}</Td>
+                <Td><span style={{ color: trade.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
+                  {trade.side === "BUY" ? "▲ Long" : "▼ Short"}
+                </span></Td>
+                <Td right className="tnum">{fmtPrice(trade.entryPrice)}</Td>
+                <Td right className="tnum">{fmtPrice(trade.exitPrice)}</Td>
+                <Td className="tnum text-ink-3">{clockTime(trade.closedAtNs)}</Td>
+                <Td right className="tnum">{fmtQuantity(trade.entryQuantity)}</Td>
+                <Td right className={`tnum ${result ? directionClass(result.net_pnl) : "text-ink-3"}`}>
+                  {result ? signedMoney(result.net_pnl) : "—"}
+                </Td>
+                <Td right><Button variant="ghost" onClick={() => setExpanded(expanded === trade.id ? null : trade.id)}>
+                  {expanded === trade.id ? "Hide" : "View"}
+                </Button></Td>
               </tr>
-            )}
-          </Fragment>
-        ))}
+              {expanded === trade.id && (
+                <tr className="border-t border-hairline/40 bg-plane/40">
+                  <td colSpan={9} className="p-3">
+                    <div className="mb-2 flex flex-wrap gap-x-5 gap-y-1 text-[10px] font-medium uppercase tracking-wide text-ink-3">
+                      <span>One position lifecycle · {trade.positionId}</span>
+                      {result && <span>Gross P&amp;L: {signedMoney(result.realized_pnl)}</span>}
+                      {result && <span>Fees: {money(result.fees)}</span>}
+                      {result && <span>Net P&amp;L: {signedMoney(result.net_pnl)}</span>}
+                    </div>
+                    <table className="w-full">
+                      <thead><tr><Th>Execution time</Th><Th>Role</Th><Th>Action</Th><Th right>Price</Th><Th right>Quantity</Th><Th right>Fee</Th></tr></thead>
+                      <tbody>
+                        {trade.fills.map((fill) => {
+                          const isEntry = fill.side === trade.side;
+                          return (
+                            <tr key={fill.id} className="border-t border-hairline/40">
+                              <Td className="tnum text-ink-3">{clockTime(fill.executed_at_ns)}</Td>
+                              <Td className="text-ink-2">{isEntry ? "Entry execution" : "Exit execution"}</Td>
+                              <Td><span style={{ color: fill.side === "BUY" ? "var(--dir-up)" : "var(--dir-down)" }}>
+                                {fill.side === "BUY" ? "▲ Buy" : "▼ Sell"}
+                              </span></Td>
+                              <Td right className="tnum">{fmtPrice(fill.price)}</Td>
+                              <Td right className="tnum">{fmtQuantity(fill.quantity)}</Td>
+                              <Td right className="tnum text-ink-3">{money(fill.fees)}</Td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
       </tbody>
     </table>
   );
