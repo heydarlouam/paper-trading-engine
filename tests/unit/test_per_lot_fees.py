@@ -6,6 +6,7 @@ import pytest
 
 from tengine.core.events import (
     MarketQuote,
+    OrderCancelRequested,
     OrderFilled,
     OrderId,
     OrderSubmitted,
@@ -18,7 +19,8 @@ from tengine.engine.fees import PerLotFees
 from tengine.engine.fills import QuoteDrivenFillModel
 from tengine.engine.slippage import NoSlippage
 from tengine.engine.state import EngineState
-from tests.support import AAPL, ALICE
+from tengine.ledger.bookkeeper import Bookkeeper
+from tests.support import AAPL, ALICE, deposit
 
 
 @pytest.mark.parametrize(
@@ -149,5 +151,13 @@ def test_unfilled_pending_order_does_not_incur_commission() -> None:
         stop_price=None,
     )
 
-    assert not any(isinstance(event, OrderFilled) for event in engine.apply(pending))
+    books = Bookkeeper()
+    books.apply(deposit("1000"))
+    books.apply_all(engine.apply(pending))
     assert not any(isinstance(event, OrderFilled) for event in engine.apply(quote(2, "1")))
+
+    cancelled = engine.apply(
+        OrderCancelRequested(ts_ns=3, account_id=ALICE, order_id=OrderId("pending"))
+    )
+    books.apply_all(cancelled)
+    assert books.fees_paid(ALICE).is_zero
