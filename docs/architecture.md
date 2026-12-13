@@ -122,10 +122,10 @@ change Balance. Realised PnL, fees and account-level virtual funding events do.
 
 Commission is charged only on executed fills. The selected CFD model charges USD 40
 per standard lot on each executed side; a 0.01-lot fill therefore costs USD 0.40.
-Alternative per-unit and notional fee models receive the instrument's configured
-contract-size multiplier on market, forced-close and internal-cross fill paths. Replay
-uses the same instrument multiplier mapping as the live engine so projected fees and
-ledger postings remain reproducible.
+Notional fee models receive the instrument's configured contract-size multiplier on
+market, forced-close and internal-cross fill paths; per-unit fees remain per traded
+unit/contract by design. Replay uses the same instrument multiplier mapping as the live
+engine so projected fees and ledger postings remain reproducible.
 
 ### Current demo risk policy and limitations
 
@@ -134,9 +134,10 @@ The current demo implementation is intentionally permissive:
 - New orders are **not rejected by a pre-trade buying-power check**.
 - Working orders do not reserve Used Margin.
 - Margin states are based on Equity versus the maintenance requirement: at or above
-  125% is `HEALTHY`, 100%-125% is `AT_RISK`, 50%-100% is `MARGIN_CALL`, and at or
-  below the configured 50% liquidation cushion is `LIQUIDATING`. Negative Equity always
-  triggers liquidation, including when there is no remaining maintenance requirement.
+  125% is `HEALTHY`; from 100% up to (but not including) 125% is `AT_RISK`; above
+  50% and below 100% is `MARGIN_CALL`; at or below the configured 50% liquidation
+  cushion is `LIQUIDATING`. Negative Equity always triggers liquidation, including
+  when there is no remaining maintenance requirement.
 - Forced closes are position-bound and validated inside the single writer against the
   exact live account, instrument, side and quantity. A stale snapshot cannot over-close
   or reverse a position; a close rejected because the quote or position changed is retried
