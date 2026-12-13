@@ -31,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -272,6 +272,31 @@ class EngineRunner:
             if precondition_failure is not None:
                 raise SubmissionRefused(precondition_failure)
 
+        # A manual market close and the active SL/TP pair are alternative exits
+        # for the same position, not additive close reservations. Attach the close
+        # order to that protection group so quote allocation and replay preserve the
+        # relationship until an actual fill resolves it.
+        if (
+            isinstance(event, OrderSubmitted)
+            and event.position_id is not None
+            and event.order_type is OrderType.MARKET
+            and event.protection_group_id is None
+        ):
+            protection_groups = {
+                order.protection_group_id
+                for order in self.engine.working_orders()
+                if order.account_id == event.account_id
+                and order.instrument_id == event.instrument_id
+                and order.position_id == event.position_id
+                and order.protection_group_id is not None
+            }
+            if len(protection_groups) > 1:
+                raise SubmissionRefused(
+                    "position has conflicting active protection groups; reconcile SL/TP first"
+                )
+            if protection_groups:
+                event = replace(event, protection_group_id=next(iter(protection_groups)))
+
         preflight_produced: list[Event] = []
         preflight_source: Event | None = None
 
@@ -344,31 +369,6 @@ class EngineRunner:
                 await self.bus.publish(refusal)
                 self.processed += 1
                 return [*preflight_produced, refusal]
-
-        # A manual market close supersedes SL/TP on the same position. Retire
-        # the protection group only after the close has passed risk screening.
-        if (
-            isinstance(event, OrderSubmitted)
-            and event.position_id is not None
-            and event.order_type is OrderType.MARKET
-            and event.protection_group_id is None
-        ):
-            for order in self.engine.working_orders():
-                if (
-                    order.account_id == event.account_id
-                    and order.position_id == event.position_id
-                    and order.protection_group_id is not None
-                ):
-                    cancel = OrderCancelRequested(
-                        ts_ns=event.ts_ns,
-                        account_id=order.account_id,
-                        order_id=order.order_id,
-                    )
-                    self.journal.append(cancel)
-                    canceled = self.engine.apply(cancel)
-                    if canceled:
-                        self.journal.append_all(canceled)
-                        preflight_produced.extend(canceled)
 
         # A pending order is screened again immediately before the market event
         # can trigger or fill it. These rejection commands are journalled first so
