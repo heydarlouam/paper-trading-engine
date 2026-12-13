@@ -55,6 +55,7 @@ from tengine.persistence.repositories import (
     PortfolioRepository,
 )
 from tengine.portfolio.closing import close_refusal
+from tengine.portfolio.state import QuoteMark, mark_for_position
 from tengine.runtime.runner import EngineRunner, SubmissionRefused
 from tengine.tenancy.context import TenantContext
 from tengine.tenancy.scoping import mark_unscoped
@@ -129,7 +130,7 @@ async def positions(
         instrument = InstrumentId(row.instrument_id)
         multiplier = books.multiplier(instrument)
         marks = _current_marks(books, engine, account)
-        mark = marks.get(instrument)
+        close_mark = mark_for_position(marks, instrument, is_long=live.is_long)
         out.append(
             PositionOut(
                 position_id=row.position_id,
@@ -139,8 +140,12 @@ async def positions(
                 cost_basis=str(row.cost_basis),
                 average_cost=str(live.average_cost(multiplier)),
                 realized_pnl=str(row.realized_pnl),
-                unrealized_pnl=None if mark is None else str(live.unrealized_pnl(mark, multiplier)),
-                mark=None if mark is None else str(mark),
+                unrealized_pnl=(
+                    None
+                    if close_mark is None
+                    else str(live.unrealized_pnl(close_mark, multiplier))
+                ),
+                mark=None if close_mark is None else str(close_mark),
             )
         )
     return out
@@ -441,7 +446,8 @@ def _current_marks(
     for hedge_position in books.hedge_positions(account):
         quote = engine.last_quote(hedge_position.position.instrument_id)
         if quote is not None:
-            marks[hedge_position.position.instrument_id] = Price(
-                (quote.bid.raw + quote.ask.raw) // 2
+            marks[hedge_position.position.instrument_id] = QuoteMark(
+                bid=quote.bid,
+                ask=quote.ask,
             )
     return marks
