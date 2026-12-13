@@ -4,78 +4,71 @@ from __future__ import annotations
 
 import pytest
 
-from tengine.core.events import (
-    IndexPriceUpdated,
-    InstrumentId,
-    MarkPriceUpdated,
-    decode_event,
-    encode_event,
-)
-from tengine.core.fixed import Price
+from tengine.core import events, fixed
 
 
-BTC = InstrumentId("BTCUSD")
+BTC = events.InstrumentId("BTCUSD")
 
 
 def test_index_price_event_round_trips_through_journal_codec() -> None:
-    event = IndexPriceUpdated(
+    event = events.IndexPriceUpdated(
         ts_ns=123,
         instrument_id=BTC,
-        price=Price.parse("100.25"),
+        price=fixed.Price.parse("100.25"),
         source_count=3,
     )
 
-    assert decode_event(encode_event(event)) == event
+    assert events.decode_event(events.encode_event(event)) == event
 
 
 def test_mark_price_event_round_trips_with_index_and_premium() -> None:
-    event = MarkPriceUpdated(
+    event = events.MarkPriceUpdated(
         ts_ns=456,
         instrument_id=BTC,
-        price=Price.parse("100.5"),
-        index_price=Price.parse("100"),
+        price=fixed.Price.parse("100.5"),
+        index_price=fixed.Price.parse("100"),
         premium_bps=50,
     )
 
-    assert decode_event(encode_event(event)) == event
+    assert events.decode_event(events.encode_event(event)) == event
 
 
 @pytest.mark.parametrize("price", ["0", "-1"])
 def test_index_price_event_rejects_non_positive_price(price: str) -> None:
     with pytest.raises(ValueError, match="index price must be positive"):
-        IndexPriceUpdated(
+        events.IndexPriceUpdated(
             ts_ns=1,
             instrument_id=BTC,
-            price=Price.parse(price),
+            price=fixed.Price.parse(price),
             source_count=1,
         )
 
 
 def test_index_price_event_requires_at_least_one_source() -> None:
     with pytest.raises(ValueError, match="source_count must be positive"):
-        IndexPriceUpdated(
+        events.IndexPriceUpdated(
             ts_ns=1,
             instrument_id=BTC,
-            price=Price.parse("100"),
+            price=fixed.Price.parse("100"),
             source_count=0,
         )
 
 
 def test_mark_price_event_rejects_invalid_price_or_premium() -> None:
     with pytest.raises(ValueError, match="mark and index prices must be positive"):
-        MarkPriceUpdated(
+        events.MarkPriceUpdated(
             ts_ns=1,
             instrument_id=BTC,
-            price=Price.parse("0"),
-            index_price=Price.parse("100"),
+            price=fixed.Price.parse("0"),
+            index_price=fixed.Price.parse("100"),
             premium_bps=0,
         )
 
     with pytest.raises(ValueError, match="mark premium must keep"):
-        MarkPriceUpdated(
+        events.MarkPriceUpdated(
             ts_ns=1,
             instrument_id=BTC,
-            price=Price.parse("100"),
-            index_price=Price.parse("100"),
+            price=fixed.Price.parse("100"),
+            index_price=fixed.Price.parse("100"),
             premium_bps=-10_000,
         )
