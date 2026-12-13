@@ -5,20 +5,13 @@ import { mergeValuation, valuationPatch } from "../src/lib/valuation.ts";
 const base = {
   account_id: "acct-1",
   balance: "100",
-  cash: "80",
   equity: "120",
   used_margin: "10",
-  free_margin: "105",
+  free_margin: "110",
   margin_level_bps: 120000,
   unrealized_pnl: "20",
   realized_pnl: "2",
   fees: "0.4",
-  maintenance_requirement: "3.4",
-  excess: "116.6",
-  deficiency: "0",
-  pending_margin: "5",
-  pending_cash: "0",
-  stale_marks: false,
 };
 
 describe("valuationPatch: live CFD account values", () => {
@@ -30,12 +23,10 @@ describe("valuationPatch: live CFD account values", () => {
     assert.equal(patch?.risk.equity, "121.25");
   });
 
-  it("copies margin reservations and derived margin fields without recalculation", () => {
-    const patch = valuationPatch({ ...base, pending_margin: "7.125", free_margin: "90.5" });
-    assert.equal(patch?.risk.pending_margin, "7.125");
+  it("copies used margin and free margin without recalculation", () => {
+    const patch = valuationPatch({ ...base, used_margin: "15.25", free_margin: "90.5" });
+    assert.equal(patch?.risk.used_margin, "15.25");
     assert.equal(patch?.risk.free_margin, "90.5");
-    assert.equal(patch?.risk.used_margin, "10");
-    assert.equal(patch?.risk.maintenance_requirement, "3.4");
   });
 
   it("passes null margin level through: undefined is not zero", () => {
@@ -80,17 +71,11 @@ describe("mergeValuation: the fold the store performs", () => {
   };
   const risk = {
     account_id: "acct-1",
-    state: "HEALTHY" as const,
     balance: "100",
     equity: "100",
     used_margin: "10",
     free_margin: "90",
-    maintenance_requirement: "3",
-    excess: "97",
-    deficiency: "0",
     margin_level_bps: 100000,
-    pending_margin: "0",
-    stale_marks: false,
   };
 
   it("carries a null margin level into state", () => {
