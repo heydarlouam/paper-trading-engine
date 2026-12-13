@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from tengine.core.events import AccountId, InstrumentId, PositionId, Side, TimeInForce
+from tengine.core.events import AccountId, InstrumentId, OrderType, PositionId, Side, TimeInForce
 from tengine.core.fixed import Quantity
 from tengine.oms.order import Order
 
@@ -41,7 +41,7 @@ def pending_closing_quantity(
     total = Quantity.zero()
     for order in working:
         if (
-            order.protection_group_id is None
+            (order.protection_group_id is None or order.order_type is OrderType.MARKET)
             and not (
                 now_ns is not None
                 and order.time_in_force is TimeInForce.DAY
