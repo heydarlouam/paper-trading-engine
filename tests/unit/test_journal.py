@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import tengine.core.journal as journal_module
+
 import pytest
 
 from tengine.core.events import (
@@ -69,6 +71,49 @@ def make_fill(ts_ns: int, order_id: str) -> OrderFilled:
         fees=Money.parse("0.01"),
         leaves_quantity=Quantity.zero(),
     )
+
+
+class TestDurableWrites:
+    def test_append_syncs_each_record_and_append_all_syncs_one_batch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[int] = []
+
+        def record_fsync(fd: int) -> None:
+            calls.append(fd)
+
+        with EventJournal(tmp_path / "durable.jsonl", sync_on_append=True) as journal:
+            with monkeypatch.context() as patch:
+                patch.setattr(journal_module.os, "fsync", record_fsync)
+                journal.append(make_quote(1, "1", "2"))
+                assert len(calls) == 1
+                journal.append_all(
+                    [make_quote(2, "1", "2"), make_quote(3, "1", "2")]
+                )
+                assert len(calls) == 2
+
+    def test_a_failed_fsync_poison_the_journal_until_reopen(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "failed-sync.jsonl"
+
+        def fail_fsync(fd: int) -> None:
+            raise OSError("simulated fsync failure")
+
+        with EventJournal(path, sync_on_append=True) as journal:
+            with monkeypatch.context() as patch:
+                patch.setattr(journal_module.os, "fsync", fail_fsync)
+                with pytest.raises(OSError, match="simulated fsync failure"):
+                    journal.append(make_quote(1, "1", "2"))
+                assert journal.failed
+                assert "failed write state" in (journal.readiness() or "")
+                with pytest.raises(RuntimeError, match="failed write state"):
+                    journal.append(make_quote(2, "1", "2"))
+
+        # The failed fsync has an ambiguous outcome: the complete record may be present.
+        # Reopening rescans the file and establishes its actual durable sequence.
+        with EventJournal(path) as reopened:
+            assert reopened.last_seq == 1
 
 
 class TestCodec:
