@@ -109,6 +109,17 @@ export function PriceChart() {
   }, [series, timeframe]);
 
   useEffect(() => {
+    if (previousTimeframe.current !== timeframe) {
+      chart.current?.timeScale().fitContent();
+      previousTimeframe.current = timeframe;
+    }
+  }, [timeframe]);
+
+  useEffect(() => {
+    fitted.current = false;
+  }, [symbol]);
+
+  useEffect(() => {
     const plugin = pins.current;
     if (!plugin) return;
     const pinned: SeriesMarker<Time>[] = markers.map((marker) => ({
