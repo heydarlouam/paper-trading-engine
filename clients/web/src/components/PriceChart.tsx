@@ -1,9 +1,9 @@
 /**
  * The price chart.
  *
- * One series, one axis. What is plotted is the **mid** when a quote arrives and the
- * **print** when a trade happens, which is a single consistent measure of "what this
- * instrument is worth right now" rather than two scales sharing a frame.
+ * One series, one axis. The line plots the midpoint of executable Bid/Ask quotes only.
+ * Last-trade prints are displayed separately and never replace or contaminate the quote
+ * series. Neither midpoint nor last trade is an executable price for order fills.
  *
  * Markers are this account's own executions. They are the reason the chart earns its
  * space: a price line alone is available from any data provider, but a price line with
@@ -43,7 +43,7 @@ export function PriceChart() {
   const series = useStore((state) => state.series);
   const markers = useStore((state) => state.markers);
   const symbol = useStore((state) => state.symbol);
-  const book = useStore((state) => state.book);
+  const lastTrade = useStore((state) => state.lastTrade);
 
   const host = useRef<HTMLDivElement | null>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -155,28 +155,30 @@ export function PriceChart() {
       className="h-full min-h-0"
       bodyClassName="relative"
       actions={
-        last ? (
-          <div className="flex items-baseline gap-2">
-            <span className="tnum text-[15px] font-medium text-ink">{fmtPrice(String(last.value))}</span>
-            <span
-              className="tnum text-[11px]"
-              style={{ color: change >= 0 ? "var(--dir-up)" : "var(--dir-down)" }}
-            >
-              {change >= 0 ? "▲" : "▼"} {change >= 0 ? "+" : "−"}
-              {fmtPrice(String(Math.abs(change)))}
+        <div className="flex items-baseline gap-3">
+          {last && (
+            <span className="tnum text-[12px] text-ink-2">
+              Mid {fmtPrice(String(last.value))}
+              <span
+                className="ml-1 text-[10px]"
+                style={{ color: change >= 0 ? "var(--dir-up)" : "var(--dir-down)" }}
+              >
+                {change >= 0 ? "+" : "−"}{fmtPrice(String(Math.abs(change)))}
+              </span>
             </span>
-          </div>
-        ) : book?.reference ? (
-          <span className="tnum text-[12px] text-ink-3">ref {fmtPrice(book.reference)}</span>
-        ) : null
+          )}
+          {lastTrade && (
+            <span className="tnum text-[12px] text-ink-3">Last {fmtPrice(lastTrade)}</span>
+          )}
+        </div>
       }
     >
       <div ref={host} className="absolute inset-0" />
       {series.length === 0 && (
         <div className="absolute inset-0">
           <Empty>
-            The line is built from the live stream, so it starts here. Push a quote, or run
-            the app with a feed, and it will fill in.
+            The line uses quote midpoint only. Push an external Bid/Ask quote, or run the
+            app with its configured feed, and it will fill in.
           </Empty>
         </div>
       )}
