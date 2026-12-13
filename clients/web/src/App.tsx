@@ -3,16 +3,12 @@ import { useStore } from "./store";
 import { Header } from "./components/Header";
 import { SignIn } from "./components/SignIn";
 import { PriceChart } from "./components/PriceChart";
-import { DepthLadder } from "./components/DepthLadder";
-import { Tape } from "./components/Tape";
 import { OrderTicket } from "./components/OrderTicket";
 import { Blotters } from "./components/Blotters";
 import { AccountPanel } from "./components/AccountPanel";
 import { AdminEntry } from "./components/AdminEntry";
 import { UserCenter } from "./components/UserCenter";
 
-/** Feed health has no event that announces every change, so it is polled. */
-const BOOK_POLL_MS = 1_500;
 const HEALTH_POLL_MS = 5_000;
 
 function Banner() {
@@ -51,20 +47,14 @@ function Banner() {
 }
 
 function Terminal() {
-  const refreshBook = useStore((state) => state.refreshBook);
   const refreshHealth = useStore((state) => state.refreshHealth);
-  // The ticket and the ladder share a price: clicking a level loads it into the ticket,
-  // which is the single most common thing a trader does with a depth display.
-  const [limitPrice, setLimitPrice] = useState("");
 
   useEffect(() => {
-    const book = window.setInterval(() => void refreshBook(), BOOK_POLL_MS);
     const health = window.setInterval(() => void refreshHealth(), HEALTH_POLL_MS);
     return () => {
-      window.clearInterval(book);
       window.clearInterval(health);
     };
-  }, [refreshBook, refreshHealth]);
+  }, [refreshHealth]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -74,13 +64,9 @@ function Terminal() {
         <a href="/?admin=1" className="rounded border border-hairline px-3 py-1.5 text-[11px] text-ink-2 hover:border-accent hover:text-ink">Admin console</a>
       </div>
       <Banner />
-      <main className="grid min-h-0 flex-1 gap-2 overflow-auto p-2 lg:grid-cols-[minmax(0,1fr)_20rem_17rem] lg:grid-rows-[minmax(14rem,1.35fr)_minmax(12rem,1fr)]">
+      <main className="grid min-h-0 flex-1 gap-2 overflow-auto p-2 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[minmax(14rem,1.35fr)_minmax(12rem,1fr)]">
         <div className="min-h-[18rem] lg:min-h-0">
           <PriceChart />
-        </div>
-
-        <div className="min-h-[22rem] lg:row-span-2 lg:min-h-0">
-          <DepthLadder onPickPrice={setLimitPrice} />
         </div>
 
         {/* The rail scrolls as one column and its fixed panels keep their natural
@@ -88,13 +74,10 @@ function Terminal() {
             unreadable sliver — which is what `flex` shrinking does by default. */}
         <div className="flex min-h-0 flex-col gap-2 overflow-y-auto lg:row-span-2">
           <div className="shrink-0">
-            <OrderTicket limitPrice={limitPrice} onLimitPrice={setLimitPrice} />
+            <OrderTicket />
           </div>
           <div className="shrink-0">
             <AccountPanel />
-          </div>
-          <div className="min-h-[14rem] flex-1">
-            <Tape />
           </div>
         </div>
 
