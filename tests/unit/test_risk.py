@@ -1,4 +1,4 @@
-"""CFD account valuation and the negative-equity stop-out threshold."""
+"""CFD account valuation and maintenance-based margin state thresholds."""
 
 from __future__ import annotations
 
@@ -63,17 +63,38 @@ def test_leverage_is_fixed_at_three_hundred_to_one() -> None:
     assert initial_requirement(Money.parse("20000"), POLICY) == Money.parse("66.666666667")
 
 
-def test_positive_equity_is_not_stopped_out_by_maintenance_thresholds() -> None:
+def test_equity_below_maintenance_is_a_margin_call_even_when_still_positive() -> None:
     # Equity is positive even though it is below the legacy maintenance calculation.
     held = account("-10000", longs="10010", positions=(holding(200, "10010"),))
     assessment = assess(held, POLICY)
     assert assessment.equity == Money.parse("10")
-    assert assessment.state is MarginState.HEALTHY
+    assert assessment.state is MarginState.MARGIN_CALL
 
 
-def test_zero_equity_is_not_negative_equity() -> None:
+def test_zero_equity_reaches_the_liquidation_threshold() -> None:
     held = account("-10000", longs="10000", positions=(holding(200, "10000"),))
+    assert assess(held, POLICY).state is MarginState.LIQUIDATING
+
+
+def test_125_percent_of_maintenance_is_healthy() -> None:
+    held = account("-8750", longs="10000", positions=(holding(200, "10000"),))
+    # Maintenance is 17.00; equity is 1,250% of that requirement.
     assert assess(held, POLICY).state is MarginState.HEALTHY
+
+
+def test_between_100_and_125_percent_of_maintenance_is_at_risk() -> None:
+    held = account("-9978", longs="10000", positions=(holding(200, "10000"),))
+    assert assess(held, POLICY).state is MarginState.AT_RISK
+
+
+def test_between_50_and_100_percent_of_maintenance_is_margin_call() -> None:
+    held = account("-9990", longs="10000", positions=(holding(200, "10000"),))
+    assert assess(held, POLICY).state is MarginState.MARGIN_CALL
+
+
+def test_at_exactly_50_percent_of_maintenance_is_liquidating() -> None:
+    held = account("-9991.5", longs="10000", positions=(holding(200, "10000"),))
+    assert assess(held, POLICY).state is MarginState.LIQUIDATING
 
 
 def test_negative_equity_triggers_stop_out() -> None:
