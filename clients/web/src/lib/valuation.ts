@@ -5,9 +5,8 @@
  * without a WebSocket. The server sends exact decimal strings; this module copies them and
  * never recomputes ledger or margin arithmetic.
  *
- * `margin_ratio_bps` is the one nullable field. `null` means the ratio is undefined (no
- * exposure) and must reach the UI as null, not as zero. A missing key means "this event
- * does not say", and leaves the previous value alone.
+ * `margin_level_bps` is nullable. `null` means there is no used margin and the ratio
+ * is undefined; it must reach the UI as null, not as zero.
  */
 import type { Balances, Risk, StreamEvent } from "./types";
 
@@ -32,36 +31,34 @@ export function valuationPatch(payload: Payload): ValuationPatch | null {
   const risk: Partial<Risk> = {};
 
   const cash = text(payload, "cash");
+  const balance = text(payload, "balance");
   const equity = text(payload, "equity");
+  const usedMargin = text(payload, "used_margin");
+  const freeMargin = text(payload, "free_margin");
   const unrealized = text(payload, "unrealized_pnl");
   const realized = text(payload, "realized_pnl");
   const fees = text(payload, "fees");
   if (cash !== undefined) balances.cash = cash;
+  if (balance !== undefined) {
+    balances.balance = balance;
+    risk.balance = balance;
+  }
   if (equity !== undefined) {
     balances.equity = equity;
     risk.equity = equity;
   }
+  if (usedMargin !== undefined) risk.used_margin = usedMargin;
+  if (freeMargin !== undefined) risk.free_margin = freeMargin;
   if (unrealized !== undefined) balances.unrealized_pnl = unrealized;
   if (realized !== undefined) balances.realized_pnl = realized;
   if (fees !== undefined) balances.fees = fees;
 
-  const requirement = text(payload, "maintenance_requirement");
-  const excess = text(payload, "excess");
-  const deficiency = text(payload, "deficiency");
-  const pendingMargin = text(payload, "pending_margin");
-  const pendingCash = text(payload, "pending_cash");
-  if (requirement !== undefined) risk.maintenance_requirement = requirement;
-  if (excess !== undefined) risk.excess = excess;
-  if (deficiency !== undefined) risk.deficiency = deficiency;
-  if (pendingMargin !== undefined) risk.pending_margin = pendingMargin;
-  if (pendingCash !== undefined) risk.pending_cash = pendingCash;
-
   if (typeof payload.stale_marks === "boolean") risk.stale_marks = payload.stale_marks;
 
-  if ("margin_ratio_bps" in payload) {
-    const ratio = payload.margin_ratio_bps;
-    if (ratio === null) risk.margin_ratio_bps = null;
-    else if (typeof ratio === "number") risk.margin_ratio_bps = ratio;
+  if ("margin_level_bps" in payload) {
+    const level = payload.margin_level_bps;
+    if (level === null) risk.margin_level_bps = null;
+    else if (typeof level === "number") risk.margin_level_bps = level;
   }
 
   return { accountId, balances, risk };
