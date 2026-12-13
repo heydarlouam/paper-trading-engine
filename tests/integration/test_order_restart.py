@@ -154,7 +154,7 @@ class TestAfterRestart:
             },
         )
         assert placed.status_code == 201
-        quoted = await trader.quote()
+        quoted = await trader.quote(bid_size=LOT, ask_size=LOT)
         assert quoted.status_code == 202
         before = (await client1.get("/orders/fills", headers=trader.headers)).json()
         assert len(before) == 1
