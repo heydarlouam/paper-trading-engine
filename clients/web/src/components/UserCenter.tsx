@@ -126,9 +126,9 @@ export function UserCenter({ onBack }: { onBack: () => void }) {
               <div className="font-medium">{a.name}</div>
               <Info label="Account ID" value={a.id} />
               <Info label="Base currency" value={a.base_currency} />
-              <Info label="Mode" value={a.mode} />
+              <Info label="Account type" value="CFD demo" />
               {balances && a.id === accountId && <>
-                <Info label="Cash balance" value={money(balances.cash)} />
+                <Info label="Balance" value={money(balances.balance)} />
                 <Info label="Equity" value={money(balances.equity)} />
                 <Info label="Unrealised PnL" value={money(balances.unrealized_pnl)} />
               </>}

@@ -58,14 +58,14 @@ from tengine.core.events import (
     PositionId,
     TimeInForce,
 )
-from tengine.core.fixed import Rounding, div_round
+from tengine.core.fixed import Money, Rounding, div_round
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.ledger.entries import Transaction
 from tengine.persistence.projections import ProjectionBatch, ProjectionWriter
 from tengine.persistence.session import session_scope
-from tengine.risk.margin import maintenance_requirement
+from tengine.risk.margin import initial_requirement, maintenance_requirement
 from tengine.risk.monitor import assess
 from tengine.runtime.marks import marks_for
 from tengine.runtime.risk_gate import RiskGate
@@ -439,6 +439,12 @@ class EngineRunner:
         for outcome in produced:
             await self.bus.publish(outcome)
 
+        # 6. Day-trade accounting, which needs the fills the step produced.
+        if self.risk is not None:
+            for outcome in produced:
+                if isinstance(outcome, OrderFilled):
+                    self.risk.observe(outcome)
+
         # A quote changes the mark-to-market value of every account holding that
         # instrument. Publish a compact, private valuation after fills from this same
         # quote have been applied. This is derived state, not a journalled business fact.
@@ -450,7 +456,17 @@ class EngineRunner:
                 snapshot = self.risk.snapshot(account_id, event.ts_ns)
                 assessment = assess(snapshot, self.risk.policy)
                 marks = marks_for(self.engine, self.books, account_id)
-                used_margin = initial_requirement(snapshot.gross_exposure, self.risk.policy)
+                if self.risk.staleness is not None:
+                    marks = {
+                        instrument_id: mark
+                        for instrument_id, mark in marks.items()
+                        if self.risk.staleness.freshness(instrument_id, event.ts_ns).is_usable
+                    }
+                used_margin = (
+                    initial_requirement(snapshot.gross_exposure, self.risk.policy)
+                    if snapshot.is_margin_account
+                    else Money.zero()
+                )
                 margin_level_bps = (
                     None
                     if used_margin.is_zero
@@ -468,7 +484,7 @@ class EngineRunner:
                         cash=self.books.cash(account_id),
                         equity=assessment.equity,
                         used_margin=used_margin,
-                        free_margin=assessment.equity - used_margin,
+                        free_margin=assessment.equity - used_margin - snapshot.pending_margin,
                         margin_level_bps=margin_level_bps,
                         unrealized_pnl=self.books.unrealized_pnl(account_id, marks),
                         realized_pnl=self.books.realized_pnl(account_id),

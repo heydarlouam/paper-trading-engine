@@ -38,6 +38,10 @@ export function valuationPatch(payload: Payload): ValuationPatch | null {
   const unrealized = text(payload, "unrealized_pnl");
   const realized = text(payload, "realized_pnl");
   const fees = text(payload, "fees");
+  const maintenance = text(payload, "maintenance_requirement");
+  const excess = text(payload, "excess");
+  const deficiency = text(payload, "deficiency");
+  const pendingMargin = text(payload, "pending_margin");
   if (cash !== undefined) balances.cash = cash;
   if (balance !== undefined) {
     balances.balance = balance;
@@ -52,6 +56,10 @@ export function valuationPatch(payload: Payload): ValuationPatch | null {
   if (unrealized !== undefined) balances.unrealized_pnl = unrealized;
   if (realized !== undefined) balances.realized_pnl = realized;
   if (fees !== undefined) balances.fees = fees;
+  if (maintenance !== undefined) risk.maintenance_requirement = maintenance;
+  if (excess !== undefined) risk.excess = excess;
+  if (deficiency !== undefined) risk.deficiency = deficiency;
+  if (pendingMargin !== undefined) risk.pending_margin = pendingMargin;
 
   if (typeof payload.stale_marks === "boolean") risk.stale_marks = payload.stale_marks;
 

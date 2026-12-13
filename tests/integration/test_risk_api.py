@@ -173,6 +173,11 @@ class TestBuyingPowerIsEnforced:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert Decimal(reserved["pending_margin"]) > 0
+        assert Decimal(reserved["free_margin"]) == (
+            Decimal(reserved["equity"])
+            - Decimal(reserved["used_margin"])
+            - Decimal(reserved["pending_margin"])
+        )
         assert Decimal(reserved["free_margin"]) < Decimal(before["free_margin"])
 
         cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
