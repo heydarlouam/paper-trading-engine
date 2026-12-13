@@ -20,7 +20,7 @@ from tengine.core.events import (
 from tengine.core.fixed import Money
 
 
-def valuation(level: int | None) -> AccountValuationUpdated:
+def valuation(level: int | None, *, stale_marks: bool = False) -> AccountValuationUpdated:
     return AccountValuationUpdated(
         ts_ns=1,
         account_id=AccountId("acct-1"),
@@ -29,6 +29,7 @@ def valuation(level: int | None) -> AccountValuationUpdated:
         used_margin=Money.zero() if level is None else Money.parse("1"),
         free_margin=Money.parse("100") if level is None else Money.parse("99"),
         margin_level_bps=level,
+        stale_marks=stale_marks,
         unrealized_pnl=Money.zero(),
         realized_pnl=Money.zero(),
         fees=Money.zero(),
@@ -57,6 +58,10 @@ class TestNullSurvivesTheWire:
         frame = json.loads(dumps_canonical(encode_event(status(None))))
         assert "ratio_bps" in frame["payload"]
         assert frame["payload"]["ratio_bps"] is None
+
+    def test_the_valuation_frame_carries_explicit_stale_mark_status(self) -> None:
+        frame = json.loads(dumps_canonical(encode_event(valuation(None, stale_marks=True))))
+        assert frame["payload"]["stale_marks"] is True
 
     def test_a_defined_zero_is_still_a_zero(self) -> None:
         frame = json.loads(dumps_canonical(encode_event(valuation(0))))
