@@ -155,6 +155,7 @@ class EngineState:
         "_last_trade_size",
         "_last_trade_ts",
         "_mark_prices",
+        "_multipliers",
         "_seen",
         "_trade_seq",
         "fee_model",
@@ -167,12 +168,19 @@ class EngineState:
         fill_model: FillModel | None = None,
         fee_model: FeeModel | None = None,
         matcher: Matcher | None = None,
+        multipliers: Mapping[InstrumentId, int] | None = None,
     ) -> None:
         self.fill_model: FillModel = (
             fill_model if fill_model is not None else QuoteDrivenFillModel()
         )
         self.fee_model: FeeModel = fee_model if fee_model is not None else PerLotFees()
         self.matcher: Matcher = matcher if matcher is not None else NoCrossing()
+        self._multipliers = dict(multipliers or {})
+        if any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+            for value in self._multipliers.values()
+        ):
+            raise ValueError("instrument multipliers must be positive integers")
         self._books: dict[InstrumentId, OrderBook] = {}
         self._index_prices: dict[InstrumentId, IndexPriceUpdated] = {}
         self._mark_prices: dict[InstrumentId, MarkPriceUpdated] = {}
@@ -265,6 +273,7 @@ class EngineState:
                 side=event.side,
                 price=event.price,
                 quantity=event.quantity,
+                multiplier=self.multiplier(event.instrument_id),
             ),
             leaves_quantity=filled.leaves_quantity,
             position_id=event.position_id,
@@ -660,6 +669,7 @@ class EngineState:
                         side=order.side,
                         price=fill.price,
                         quantity=fill.quantity,
+                        multiplier=self.multiplier(order.instrument_id),
                     ),
                     leaves_quantity=filled.leaves_quantity,
                     position_id=order.position_id or PositionId(str(order.order_id)),
@@ -734,6 +744,7 @@ class EngineState:
                 side=order.side,
                 price=trade.price,
                 quantity=trade.quantity,
+                multiplier=self.multiplier(order.instrument_id),
             ),
             leaves_quantity=filled.leaves_quantity,
             position_id=order.position_id or PositionId(str(order.order_id)),
@@ -766,6 +777,10 @@ class EngineState:
             book = OrderBook(instrument_id)
             self._books[instrument_id] = book
         return book
+
+    def multiplier(self, instrument_id: InstrumentId) -> int:
+        """Underlying units represented by one standard lot for fee notional math."""
+        return self._multipliers.get(instrument_id, 1)
 
     def knows_order(self, order_id: OrderId) -> bool:
         """Whether this id was ever accepted, including orders now terminal.
