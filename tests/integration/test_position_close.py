@@ -108,9 +108,7 @@ class TestFullClose:
         credits = sum(Decimal(entry["credit"]) for entry in entries)
         assert debits == credits
 
-    async def test_used_margin_is_released(
-        self, client: httpx.AsyncClient, alice: Trader
-    ) -> None:
+    async def test_used_margin_is_released(self, client: httpx.AsyncClient, alice: Trader) -> None:
         await open_long(alice, client)
         held = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
