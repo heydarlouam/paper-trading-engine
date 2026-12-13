@@ -80,17 +80,20 @@ Ask for a Short.
 
 A manual market close submitted against a position with an active SL/TP pair joins that
 pair's protection group as an alternative exit. Acceptance alone never cancels SL/TP.
-The quote fill model allocates a given position/group to only one eligible exit per quote:
+The quote fill model allocates a given position/group to only one filled exit per quote:
 a triggered stop retains its market-order arrival priority; otherwise the manual market
-close takes priority over a marketable take-profit limit. Partial fills resize every
-remaining group leg to the open position quantity. A fully closed position retires the
-whole group. This keeps protection live while a close waits for a quote without allowing
-the close and its protective sibling to consume the same position twice.
+close takes priority over a marketable take-profit limit. An ineligible limit or an
+unfilled FOK does not reserve the group. Partial fills resize every remaining group leg
+to the open position quantity. A fully closed position retires the whole group. This
+keeps protection live while a close waits for a quote without allowing the close and its
+protective sibling to consume the same position twice.
 
 Trade prints can update informational last-traded-price data, but **never fill or trigger
 orders**. A print is not an executable Bid/Ask and does not prove that liquidity was
 available at that price. Quote size caps simulated fills; adverse slippage is applied
-according to the configured fill model.
+according to the configured fill model. Participation impact is calculated against the
+remaining displayed size at each allocation step, so later orders cannot reuse the
+original quote capacity when calculating their execution penalty.
 
 The CFD terminal does not render a depth ladder or tape. BiQuote provides Bid/Ask
 prices only and no verified depth. The adapter supplies a configured displayed-size
@@ -117,15 +120,27 @@ Settlement cash is an internal ledger balance. It is not the customer-facing CFD
 Balance: opening a position moves notional through settlement accounts but does not
 change Balance. Realised PnL, fees and account-level virtual funding events do.
 
+Commission is charged only on executed fills. The selected CFD model charges USD 40
+per standard lot on each executed side; a 0.01-lot fill therefore costs USD 0.40.
+Alternative per-unit and notional fee models receive the instrument's configured
+contract-size multiplier on market, forced-close and internal-cross fill paths. Replay
+uses the same instrument multiplier mapping as the live engine so projected fees and
+ledger postings remain reproducible.
+
 ### Current demo risk policy and limitations
 
 The current demo implementation is intentionally permissive:
 
 - New orders are **not rejected by a pre-trade buying-power check**.
 - Working orders do not reserve Used Margin.
-- Stop Out is triggered when account Equity becomes negative. The historical
-  `AT_RISK` / `MARGIN_CALL` threshold fields are not an active 50%-margin-level stop-out
-  policy in the current runtime.
+- Margin states are based on Equity versus the maintenance requirement: at or above
+  125% is `HEALTHY`, 100%-125% is `AT_RISK`, 50%-100% is `MARGIN_CALL`, and at or
+  below the configured 50% liquidation cushion is `LIQUIDATING`. Negative Equity always
+  triggers liquidation, including when there is no remaining maintenance requirement.
+- Forced closes are position-bound and validated inside the single writer against the
+  exact live account, instrument, side and quantity. A stale snapshot cannot over-close
+  or reverse a position; a close rejected because the quote or position changed is retried
+  by the next stop-out sweep.
 - If any open position lacks a fresh executable quote, the margin monitor defers the
   account's forced close. It never liquidates at a stale or fabricated price.
 - The risk API and account valuation stream expose `stale_marks`; the web client warns
