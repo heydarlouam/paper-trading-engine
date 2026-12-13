@@ -29,15 +29,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from tengine.api.deps import get_books, get_engine, get_equity, get_gate, get_tenant
 from tengine.api.schemas import AccountRiskOut, LeaderboardEntryOut, MetricsOut
 from tengine.core.clock import LiveClock
+from tengine.core.fixed import Money, Rounding, div_round
 from tengine.core.events import AccountId
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.portfolio.metrics import PerformanceMetrics, compute_metrics
-from tengine.risk.buying_power import (
-    cash_buying_power,
-    day_trade_buying_power,
-    overnight_buying_power,
-)
+from tengine.risk.margin import initial_requirement
 from tengine.runtime.equity import EquityRecorder
 from tengine.runtime.marks import marks_for
 from tengine.runtime.risk_gate import RiskGate
@@ -46,8 +43,7 @@ from tengine.tenancy.context import TenantContext
 router = APIRouter(tags=["risk"])
 
 _clock = LiveClock()
-"""Wall time is legitimate here: this is the API layer, not the engine core. The
-day-trade window needs to know what "today" is, and no replay depends on it."""
+"""Wall time is legitimate here: this is the API layer, not the engine core."""
 
 _PSEUDONYM_LENGTH: Final = 8
 
@@ -99,22 +95,30 @@ async def account_risk(
     snapshot = gate.snapshot(account, now)
     assessment = gate.assess(account, now)
 
+    used_margin = (
+        initial_requirement(snapshot.gross_exposure, gate.policy)
+        if snapshot.is_margin_account
+        else Money.zero()
+    )
+    free_margin = snapshot.equity - used_margin - snapshot.pending_margin
+    margin_level_bps = (
+        None
+        if used_margin.is_zero
+        else div_round(snapshot.equity.raw * 10_000, used_margin.raw, Rounding.DOWN)
+    )
+
     return AccountRiskOut(
         account_id=account_id,
-        mode="MARGIN" if snapshot.is_margin_account else "CASH",
         state=assessment.state.value,
+        balance=str(gate.books.balance(account)),
         equity=str(assessment.equity),
+        used_margin=str(used_margin),
+        free_margin=str(free_margin),
         maintenance_requirement=str(assessment.requirement.total),
         excess=str(assessment.excess),
         deficiency=str(assessment.deficiency),
-        margin_ratio_bps=assessment.margin_ratio_bps,
-        cash_buying_power=str(cash_buying_power(snapshot)),
+        margin_level_bps=margin_level_bps,
         pending_margin=str(snapshot.pending_margin),
-        pending_cash=str(snapshot.pending_cash),
-        overnight_buying_power=str(overnight_buying_power(snapshot, gate.policy)),
-        day_trade_buying_power=str(day_trade_buying_power(snapshot, gate.policy)),
-        day_trades_used=snapshot.day_trades_used,
-        regime=gate.policy.regime.value,
         stale_marks=assessment.stale_marks,
     )
 

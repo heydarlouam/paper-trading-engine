@@ -34,17 +34,13 @@ class TestAccountMode:
         The bootstrap moves every account to MARGIN, so a registered account is a
         margin account whether or not the caller asked for one.
         """
-        risk = (
-            await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
-        ).json()
-        assert risk["mode"] == "MARGIN"
+        accounts = (await client.get("/accounts", headers=alice.headers)).json()
+        assert accounts[0]["mode"] == "MARGIN"
 
     async def test_a_margin_account_can_be_requested(self, client: httpx.AsyncClient) -> None:
         trader = await margin_trader(client, "margin@example.com")
-        risk = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        assert risk["mode"] == "MARGIN"
+        accounts = (await client.get("/accounts", headers=trader.headers)).json()
+        assert accounts[0]["mode"] == "MARGIN"
 
     async def test_a_nonsense_mode_is_refused(self, client: httpx.AsyncClient) -> None:
         response = await client.post(
@@ -55,39 +51,32 @@ class TestAccountMode:
 
 
 class TestRiskEndpoint:
-    async def test_a_flat_cash_account_is_healthy(
+    async def test_a_flat_demo_account_is_healthy(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
         risk = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
         assert risk["state"] == "HEALTHY"
+        assert risk["balance"] == "100000"
         assert risk["equity"] == "100000"
+        assert risk["used_margin"] == "0"
+        assert risk["free_margin"] == "100000"
         assert risk["maintenance_requirement"] == "0"
         assert risk["deficiency"] == "0"
+        assert risk["margin_level_bps"] is None
 
-    async def test_the_1_to_300_policy_sets_the_three_buying_powers(
+    async def test_the_1_to_300_policy_reports_margin_fields(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """Cash is unchanged; overnight buys 300x the uncommitted equity.
-
-        A flat account has committed nothing, so its 100,000 of equity supports
-        30,000,000 of notional overnight. Intraday is four times maintenance excess,
-        which is 400,000 while the account holds nothing.
-        """
+        """A flat account has no used margin and all equity remains free."""
         risk = (
             await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
         ).json()
-        assert risk["cash_buying_power"] == "100000"
-        assert risk["overnight_buying_power"] == "30000000"
-        assert risk["day_trade_buying_power"] == "400000"
+        assert risk["used_margin"] == "0"
+        assert risk["free_margin"] == "100000"
+        assert risk["margin_level_bps"] is None
 
-    async def test_the_regime_is_reported(self, client: httpx.AsyncClient, alice: Trader) -> None:
-        """Which day-trading rule is in force is part of the answer, so it is reported."""
-        risk = (
-            await client.get(f"/accounts/{alice.account_id}/risk", headers=alice.headers)
-        ).json()
-        assert risk["regime"] == "intraday_margin"
 
     async def test_holding_a_position_creates_a_requirement(
         self, client: httpx.AsyncClient
@@ -100,7 +89,9 @@ class TestRiskEndpoint:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert risk["maintenance_requirement"] != "0"
-        assert risk["margin_ratio_bps"] > 0
+        assert Decimal(risk["used_margin"]) > 0
+        assert Decimal(risk["free_margin"]) < Decimal(risk["equity"])
+        assert risk["margin_level_bps"] > 0
 
     async def test_another_users_risk_is_not_found(
         self, client: httpx.AsyncClient, alice: Trader, bob: Trader
@@ -183,9 +174,7 @@ class TestBuyingPowerIsEnforced:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert Decimal(reserved["pending_margin"]) > 0
-        assert Decimal(reserved["overnight_buying_power"]) < Decimal(
-            before["overnight_buying_power"]
-        )
+        assert Decimal(reserved["free_margin"]) < Decimal(before["free_margin"])
 
         cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
         assert cancelled.status_code == 200, cancelled.text
@@ -193,7 +182,7 @@ class TestBuyingPowerIsEnforced:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert Decimal(released["pending_margin"]) == 0
-        assert released["overnight_buying_power"] == before["overnight_buying_power"]
+        assert released["free_margin"] == before["free_margin"]
 
     async def test_multiple_pending_orders_cannot_overcommit_the_same_margin(
         self, client: httpx.AsyncClient
@@ -331,9 +320,7 @@ class TestBuyingPowerIsEnforced:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert Decimal(after_cancel["pending_margin"]) == 0
-        assert Decimal(after_cancel["overnight_buying_power"]) > Decimal(
-            after_fill["overnight_buying_power"]
-        )
+        assert Decimal(after_cancel["free_margin"]) > Decimal(after_fill["free_margin"])
 
 
 class TestMetricsEndpoint:

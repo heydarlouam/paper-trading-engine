@@ -658,25 +658,20 @@ class ImpliedVolatilityOut(Base):
 
 
 class AccountRiskOut(Base):
-    """Margin health and the three flavours of buying power."""
+    """CFD balance, exposure margin, and margin-call health."""
 
     account_id: str
-    mode: str
     state: str
+    balance: str
     equity: str
+    used_margin: str
+    free_margin: str
     maintenance_requirement: str
     excess: str
     deficiency: str
-    margin_ratio_bps: int | None
-    cash_buying_power: str
+    margin_level_bps: int | None
     pending_margin: str
-    pending_cash: str
-    overnight_buying_power: str
-    day_trade_buying_power: str
-    day_trades_used: int
-    regime: str
     stale_marks: bool
-    """True when a position was valued at cost because no quote was available."""
 
 
 class MetricsOut(Base):

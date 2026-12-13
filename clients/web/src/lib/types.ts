@@ -128,23 +128,18 @@ export interface Book {
 
 export interface Risk {
   account_id: string;
-  mode: string;
   state: "HEALTHY" | "AT_RISK" | "MARGIN_CALL" | "LIQUIDATING";
+  balance: string;
   equity: string;
+  used_margin: string;
+  free_margin: string;
   maintenance_requirement: string;
-  pending_margin: string;
-  pending_cash: string;
   excess: string;
   deficiency: string;
-  margin_ratio_bps: number | null;
-  cash_buying_power: string;
-  overnight_buying_power: string;
-  day_trade_buying_power: string;
-  day_trades_used: number;
-  regime: string;
+  margin_level_bps: number | null;
+  pending_margin: string;
   stale_marks: boolean;
 }
-
 export interface Metrics {
   account_id: string;
   periods: number;

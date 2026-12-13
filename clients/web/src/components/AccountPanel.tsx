@@ -16,7 +16,6 @@
 import { useStore } from "../store";
 import { directionClass, marginRatio, money, signedMoney } from "../lib/format";
 import { performanceFigures } from "../lib/performance";
-import { DEMO_INTRADAY_LABEL, DEMO_INTRADAY_NOTE, regimeLabel } from "../lib/risk";
 import { Badge, Empty, Panel, Stat } from "./ui";
 
 const MARGIN_TONE: Record<string, { tone: string; icon: string }> = {
@@ -69,40 +68,21 @@ export function AccountPanel() {
 
           {risk && (
             <div className="grid grid-cols-2 gap-3 border-t border-hairline pt-3">
-              {/* The pre-trade gate spends overnight buying power on a margin account, so that
-                  is the figure shown. Showing cash here would mislabel what orders are checked
-                  against. */}
+              <Stat label="Used margin" value={money(risk.used_margin)} />
               <Stat
-                label="Buying power"
-                value={money(risk.mode === "MARGIN" ? risk.overnight_buying_power : risk.cash_buying_power)}
-                title="What the pre-trade gate checks an order against"
+                label="Free margin"
+                value={money(risk.free_margin)}
+                tone={Number(risk.free_margin) < 0 ? "down" : ""}
               />
+              <Stat label="Maintenance" value={money(risk.maintenance_requirement)} />
               <Stat
-                label="Maintenance"
-                value={money(risk.maintenance_requirement)}
-                sub={
-                  Number(risk.deficiency) > 0
-                    ? `${money(risk.deficiency)} short`
-                    : `${money(risk.excess)} excess`
-                }
-                tone={Number(risk.deficiency) > 0 ? "down" : ""}
-              />
-              <Stat
-                label="Day trades"
-                value={`${risk.day_trades_used}`}
-                sub={regimeLabel(risk.regime)}
-              />
-              <p className="col-span-2 text-[11px] text-ink-3" title={DEMO_INTRADAY_NOTE}>
-                {DEMO_INTRADAY_LABEL}: {money(risk.day_trade_buying_power)}. {DEMO_INTRADAY_NOTE}
-              </p>
-              <Stat
-                label="Margin ratio"
-                value={marginRatio(risk.margin_ratio_bps)}
+                label="Margin level"
+                value={marginRatio(risk.margin_level_bps)}
                 sub={risk.stale_marks ? "some marks stale" : undefined}
                 tone={risk.stale_marks ? "text-warning" : ""}
                 title={
                   risk.stale_marks
-                    ? "At least one position was valued at cost because no quote was available"
+                    ? "At least one position has no fresh executable quote"
                     : undefined
                 }
               />

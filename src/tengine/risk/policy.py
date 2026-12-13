@@ -1,23 +1,8 @@
-"""Risk configuration: rates, regimes, and the thresholds the margin machine uses.
+"""CFD demo-account risk configuration.
 
-Every number a regulator sets lives here rather than being spelled inline at the point
-of use. That is not tidiness -- regulations change, and a rate written into three
-different functions changes in two of them.
-
-The day-trading regime
-----------------------
-``DayTradingRegime`` exists because of a claim this project could not verify. The source
-material states that FINRA ended the $25,000 pattern-day-trader minimum-equity
-requirement on 4 June 2026 via Regulatory Notice 26-10, replacing it with an
-intraday-margin framework. That date is after the knowledge cutoff of the assistant that
-helped build this, so it is recorded as unverified in ``docs/data-caveats.md`` and
-neither reading is hardcoded.
-
-The default is ``INTRADAY_MARGIN``. FINRA Regulatory Notice 26-10 replaced the
-pattern-day-trader rule, and its $25,000 minimum equity requirement, with intraday margin
-standards effective 4 June 2026 (phase-in to 20 October 2027). ``LEGACY_PDT`` remains
-available as configuration for comparison. **What the engine implements under
-``INTRADAY_MARGIN`` is an approximation, not the rule text.** See ``docs/data-caveats.md``.
+Day-trading regimes remain only as legacy compatibility for historical tests and
+stored account metadata. The CFD product uses unrestricted intraday access subject
+to the same leverage, initial-margin, maintenance, and Stop Out rules at all times.
 """
 
 from __future__ import annotations
@@ -34,19 +19,16 @@ _BPS: Final = 10_000
 
 
 class DayTradingRegime(Enum):
-    """Which day-trading rule set applies. See the module docstring."""
+    """Legacy day-trading regimes; not exposed or applied by the CFD product."""
 
     LEGACY_PDT = "legacy_pdt"
-    """FINRA 4210: a pattern day trader must hold $25,000 minimum equity."""
+    """Legacy pattern-day-trader compatibility mode."""
 
     INTRADAY_MARGIN = "intraday_margin"
-    """FINRA 4210 intraday margin standards (Notice 26-10). No flat minimum. The engine
-    approximates them with a display-only multiple of maintenance excess; the intraday
-    deficit test itself is not modelled. See ``docs/data-caveats.md``."""
+    """Legacy intraday buying-power display mode."""
 
     UNRESTRICTED = "unrestricted"
-    """No day-trading restriction at all. For tests and for non-US venues."""
-
+    """CFD product mode: no PDT or day-trading buying-power restriction."""
 
 class MarginState(Enum):
     """The margin-call state machine.
@@ -109,7 +91,7 @@ class RiskPolicy:
 
     # ---- day trading ----------------------------------------------------------
 
-    regime: DayTradingRegime = DayTradingRegime.INTRADAY_MARGIN
+    regime: DayTradingRegime = DayTradingRegime.UNRESTRICTED
     pdt_minimum_equity: Money = field(default_factory=lambda: Money.from_int(25_000))
     pdt_day_trade_limit: int = 3
     """Day trades allowed in a rolling five business days before the label applies."""

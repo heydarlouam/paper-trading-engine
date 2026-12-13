@@ -158,12 +158,12 @@ class TestBuyingPower:
 class TestDayTradingRegimes:
     """FINRA Notice 26-10 replaced the PDT rule; the default follows it.
 
-    The engine's intraday regime is an approximation (see ``docs/data-caveats.md``), and
+    The CFD product does not apply day-trading restrictions, and
     LEGACY_PDT stays selectable for comparison.
     """
 
     def test_the_default_follows_finra_notice_26_10(self) -> None:
-        assert RiskPolicy().regime is DayTradingRegime.INTRADAY_MARGIN
+        assert RiskPolicy().regime is DayTradingRegime.UNRESTRICTED
         assert not RiskPolicy().enforces_pdt_minimum
 
     def test_the_legacy_rule_is_still_selectable(self) -> None:
