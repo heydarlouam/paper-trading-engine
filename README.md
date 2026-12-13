@@ -338,23 +338,23 @@ See [docs/data-caveats.md](docs/data-caveats.md) and
 ## Demo trading contract
 
 The seeded instrument universe is BTCUSD, ETHUSD, UKOIL, USOIL, US30, XAGUSD,
-and XAUUSD. Quantity minimums and increments are instrument-specific:
+and XAUUSD. The current seed uses these quantity bounds for all seven instruments:
 
-| Instrument | Contract size | Minimum size | Step size |
-|---|---:|---:|---:|
-| BTCUSD | 1 | 0.0001 | 0.0001 |
-| ETHUSD | 1 | 0.001 | 0.001 |
-| UKOIL | 1,000 | 0.01 | 0.01 |
-| US30 | 1 | 0.01 | 0.01 |
-| USOIL | 1,000 | 0.01 | 0.01 |
-| XAGUSD | 100 | 0.1 | 0.1 |
-| XAUUSD | 100 | 0.01 | 0.01 |
+| Instrument | Contract size | Minimum size | Maximum size | Step size |
+|---|---:|---:|---:|---:|
+| BTCUSD | 1 | 0.01 | 1.00 | 0.01 |
+| ETHUSD | 1 | 0.01 | 1.00 | 0.01 |
+| UKOIL | 1,000 | 0.01 | 1.00 | 0.01 |
+| US30 | 1 | 0.01 | 1.00 | 0.01 |
+| USOIL | 1,000 | 0.01 | 1.00 | 0.01 |
+| XAGUSD | 100 | 0.01 | 1.00 | 0.01 |
+| XAUUSD | 100 | 0.01 | 1.00 | 0.01 |
 
-The instruments API is the runtime source of truth for each instrument's precision,
-minimum, maximum and step size. Do not assume one universal lot increment. Provider
-quote sizes are normalized at the feed boundary; the contract size is applied exactly
-once when calculating notional, position value, PnL and margin. Customer orders execute
-against external Bid/Ask quotes only; there is no internal customer order matching.
+The instruments API remains the runtime source of truth for precision, minimum, maximum
+and step size; clients should read it rather than hardcode the current seed values.
+Provider quote sizes are normalized at the feed boundary; contract size is applied
+exactly once when calculating notional, position value, PnL and margin. Customer orders
+execute against external Bid/Ask quotes only; there is no internal customer order matching.
 
 ## Hedge Mode and position identity
 
