@@ -8,28 +8,32 @@
  * The update model is deliberately mixed, and the split follows what each kind of data
  * actually is:
  *
- *   - **Pushed.** Prices and the tape arrive on the WebSocket and are folded straight
- *     in. They are a stream by nature and polling them would be strictly worse.
+ *   - **Pushed.** Executable Bid/Ask quotes and informational last-trade prints arrive
+ *     on the WebSocket. The chart plots quote midpoint only; last trade stays separate.
  *   - **Invalidated.** Orders, fills, positions and balances are *projections* the
  *     server owns. An event says one changed; the client re-reads it rather than trying
- *     to apply the same state transition a second time. Reimplementing the engine's
- *     bookkeeping in TypeScript to save a round trip is how two systems end up
- *     disagreeing about a position, and only one of them has a ledger behind it.
- *   - **Polled.** Book depth and feed health, on a slow timer, because neither has an
- *     event that announces every change worth seeing.
+ *     to apply the same state transition a second time.
+ *   - **Fetched.** The latest quote is loaded when the app starts or the instrument
+ *     changes; feed health is refreshed independently.
  *
- * Refreshes are coalesced: a cross emits a print and two fills in one step, and three
- * events arriving together should cost one reload, not three.
+ * Refreshes are coalesced so a burst of structural order events costs one portfolio
+ * reload, not one request per event.
  */
 
 import { create } from "zustand";
-import { api, ApiError, currentToken, isSignedIn, signOut as clearSession } from "./lib/api";
+import {
+  api,
+  ApiError,
+  currentToken,
+  isSignedIn,
+  signOut as clearSession,
+  type MarketQuote,
+} from "./lib/api";
 import { EventStream, type StreamStatus } from "./lib/ws";
 import { mergeValuation, valuationPatch } from "./lib/valuation";
 import type {
   Account,
   Balances,
-  Book,
   Fill,
   Health,
   Instrument,
@@ -39,10 +43,8 @@ import type {
   Risk,
   Side,
   StreamEvent,
-  TapePrint,
 } from "./lib/types";
 
-const MAX_TAPE = 80;
 const MAX_SERIES = 2_000;
 
 export interface PricePoint {
@@ -68,8 +70,8 @@ interface State {
   instruments: Instrument[];
   symbol: string;
 
-  book: Book | null;
-  tape: TapePrint[];
+  quote: MarketQuote | null;
+  lastTrade: string | null;
   series: PricePoint[];
   /** This account's own executions, plotted on the chart. */
   markers: Marker[];
@@ -92,7 +94,7 @@ interface State {
   setSymbol: (symbol: string) => void;
   setAccount: (accountId: string) => void;
   refreshPortfolio: () => Promise<void>;
-  refreshBook: () => Promise<void>;
+  refreshQuote: () => Promise<void>;
   refreshHealth: () => Promise<void>;
   signOut: () => void;
   dismissError: () => void;
@@ -101,7 +103,6 @@ interface State {
 
 let stream: EventStream | null = null;
 let portfolioTimer: number | null = null;
-let bookTimer: number | null = null;
 
 export const useStore = create<State>((set, get) => {
   /**
@@ -115,14 +116,6 @@ export const useStore = create<State>((set, get) => {
       portfolioTimer = null;
       void get().refreshPortfolio();
     }, 120);
-  };
-
-  const invalidateBook = () => {
-    if (bookTimer !== null) return;
-    bookTimer = window.setTimeout(() => {
-      bookTimer = null;
-      void get().refreshBook();
-    }, 150);
   };
 
   const pushPrice = (tsNs: number, value: number) => {
@@ -140,10 +133,6 @@ export const useStore = create<State>((set, get) => {
       const next = [...series, { time, value }];
       return { series: next.length > MAX_SERIES ? next.slice(-MAX_SERIES) : next };
     });
-  };
-
-  const pushPrint = (print: TapePrint) => {
-    set((state) => ({ tape: [print, ...state.tape].slice(0, MAX_TAPE) }));
   };
 
   const text = (payload: StreamEvent["payload"], key: string): string | null => {
@@ -167,48 +156,30 @@ export const useStore = create<State>((set, get) => {
     switch (event.event_type) {
       case "market.quote": {
         if (!mine) return;
-        const bid = Number(text(payload, "bid"));
-        const ask = Number(text(payload, "ask"));
-        if (Number.isFinite(bid) && Number.isFinite(ask)) pushPrice(ts, (bid + ask) / 2);
-        // Deliberately no book refetch. A quote is the *outside* market and cannot
-        // change the internal book — only orders and crosses do. A busy feed would
-        // otherwise drive several depth requests a second to learn nothing, and the
-        // quote block in the ladder is covered by the slow poll.
+        const bidText = text(payload, "bid");
+        const askText = text(payload, "ask");
+        const bid = Number(bidText);
+        const ask = Number(askText);
+        if (bidText !== null && askText !== null && Number.isFinite(bid) && Number.isFinite(ask)) {
+          set({
+            quote: {
+              symbol,
+              bid: bidText,
+              ask: askText,
+              bid_size: text(payload, "bid_size"),
+              ask_size: text(payload, "ask_size"),
+              ts_ns: String(ts),
+            },
+          });
+          pushPrice(ts, (bid + ask) / 2);
+        }
         return;
       }
 
       case "market.trade": {
         if (!mine) return;
         const price = text(payload, "price");
-        if (price === null) return;
-        pushPrice(ts, Number(price));
-        pushPrint({
-          id: `m-${ts}-${price}`,
-          ts_ns: ts,
-          price,
-          quantity: text(payload, "size") ?? "0",
-          side: null,
-          origin: "market",
-        });
-        return;
-      }
-
-      case "market.trade_executed": {
-        // A cross between two users of this system. It is the one print that proves the
-        // matching engine is doing something, so the tape marks it as such.
-        if (!mine) return;
-        const price = text(payload, "price");
-        if (price === null) return;
-        pushPrice(ts, Number(price));
-        pushPrint({
-          id: text(payload, "trade_id") ?? `b-${ts}`,
-          ts_ns: ts,
-          price,
-          quantity: text(payload, "quantity") ?? "0",
-          side: (text(payload, "aggressor") as Side | null) ?? null,
-          origin: "book",
-        });
-        invalidateBook();
+        if (price !== null) set({ lastTrade: price });
         return;
       }
 
@@ -228,7 +199,6 @@ export const useStore = create<State>((set, get) => {
           }));
         }
         invalidatePortfolio();
-        invalidateBook();
         return;
       }
 
@@ -237,7 +207,6 @@ export const useStore = create<State>((set, get) => {
       case "order.cancel_rejected":
       case "order.triggered":
         invalidatePortfolio();
-        invalidateBook();
         return;
 
       case "funds.deposited":
@@ -245,12 +214,6 @@ export const useStore = create<State>((set, get) => {
       case "funds.admin_adjusted":
         set((state) => ({ financialRevision: state.financialRevision + 1 }));
         invalidatePortfolio();
-        invalidateBook();
-        return;
-
-      case "option.settled":
-        invalidatePortfolio();
-        invalidateBook();
         return;
 
       case "order.rejected":
@@ -303,8 +266,8 @@ export const useStore = create<State>((set, get) => {
     instruments: [],
     symbol: "AAPL",
 
-    book: null,
-    tape: [],
+    quote: null,
+    lastTrade: null,
     series: [],
     markers: [],
 
@@ -335,7 +298,7 @@ export const useStore = create<State>((set, get) => {
 
         set({ accounts, instruments, accountId, symbol, signedIn: true, ready: true });
         connect();
-        await Promise.all([get().refreshPortfolio(), get().refreshBook(), get().refreshHealth()]);
+        await Promise.all([get().refreshPortfolio(), get().refreshQuote(), get().refreshHealth()]);
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           clearSession();
@@ -348,10 +311,9 @@ export const useStore = create<State>((set, get) => {
 
     setSymbol(symbol) {
       if (symbol === get().symbol) return;
-      // The chart, tape and markers are all per-instrument, so switching starts them
-      // over rather than mixing two instruments' prices into one line.
-      set({ symbol, series: [], tape: [], markers: [], book: null });
-      void get().refreshBook();
+      // Quote, last trade, chart and markers are instrument-specific.
+      set({ symbol, series: [], markers: [], quote: null, lastTrade: null });
+      void get().refreshQuote();
     },
 
     setAccount(accountId) {
@@ -381,17 +343,24 @@ export const useStore = create<State>((set, get) => {
       }
     },
 
-    async refreshBook() {
+    async refreshQuote() {
       const symbol = get().symbol;
       try {
-        const book = await api.book(symbol);
+        const quote = await api.quote(symbol);
         // A slow response for the previously selected instrument must not replace
-        // the book for the instrument the trader is viewing now.
+        // the quote for the instrument the trader is viewing now.
         if (get().symbol !== symbol) return;
-        set({ book });
+        set({ quote });
+        if (quote.bid !== null && quote.ask !== null && quote.ts_ns !== null) {
+          const bid = Number(quote.bid);
+          const ask = Number(quote.ask);
+          const ts = Number(quote.ts_ns);
+          if (Number.isFinite(bid) && Number.isFinite(ask) && Number.isFinite(ts)) {
+            pushPrice(ts, (bid + ask) / 2);
+          }
+        }
       } catch {
-        // A book that cannot be fetched is not worth a banner: the panel shows its own
-        // empty state, and the next poll is a second away.
+        // The feed may not have published a quote yet. Header shows unavailable sides.
       }
     },
 
@@ -418,9 +387,9 @@ export const useStore = create<State>((set, get) => {
         risk: null,
         metrics: null,
         series: [],
-        tape: [],
         markers: [],
-        book: null,
+        quote: null,
+        lastTrade: null,
         status: "idle",
         financialRevision: 0,
       });
