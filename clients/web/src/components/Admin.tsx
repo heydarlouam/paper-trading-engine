@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type AdminFinancialRequest, type AdminUser } from "../lib/api";
+import { useStore } from "../store";
 
 type Tab = "overview" | "users" | "deposits" | "withdrawals";
 const panel = "rounded-xl border border-hairline bg-surface p-4";
@@ -15,6 +16,7 @@ function stamp(ns: number): string {
 }
 
 export function Admin({ onBack }: { onBack: () => void }) {
+  const financialRevision = useStore((state) => state.financialRevision);
   const [tab, setTab] = useState<Tab>("overview");
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [deposits, setDeposits] = useState<AdminFinancialRequest[]>([]);
@@ -44,6 +46,12 @@ export function Admin({ onBack }: { onBack: () => void }) {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  // Keep financial queues and overview counts current when the shared stream reports money movement.
+  useEffect(() => {
+    if (financialRevision === 0) return;
+    void load();
+  }, [financialRevision, load]);
 
   async function run(action: () => Promise<unknown>, success: string) {
     setBusy(true); setError(""); setNotice("");
