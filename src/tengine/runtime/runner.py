@@ -40,6 +40,7 @@ from tengine.core.events import (
     AccountValuationUpdated,
     AdminBalanceAdjusted,
     Event,
+    ForcedPositionCloseRequested,
     FundsDeposited,
     FundsWithdrawn,
     IndexPriceUpdated,
@@ -56,9 +57,10 @@ from tengine.core.events import (
     OrderTriggered,
     OrderType,
     PositionId,
+    Side,
     TimeInForce,
 )
-from tengine.core.fixed import Rounding, div_round
+from tengine.core.fixed import Quantity, Rounding, div_round
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
@@ -271,6 +273,23 @@ class EngineRunner:
             precondition_failure = precondition()
             if precondition_failure is not None:
                 raise SubmissionRefused(precondition_failure)
+
+        # Forced stop-out commands must be an exact, position-bound reduction.
+        # This is checked by the single writer for every caller, not only MarginWatch,
+        # so a stale snapshot or malformed internal command can never reverse a hedge leg.
+        if isinstance(event, ForcedPositionCloseRequested):
+            position = self.books.position_by_id(event.position_id)
+            if position is None or position.is_flat:
+                raise SubmissionRefused("forced close target position is missing or already flat")
+            if (
+                position.account_id != event.account_id
+                or position.instrument_id != event.instrument_id
+            ):
+                raise SubmissionRefused("forced close target does not belong to this account/instrument")
+            expected_side = Side.SELL if position.quantity.is_positive else Side.BUY
+            expected_quantity = Quantity(abs(position.quantity.raw))
+            if event.side is not expected_side or event.quantity != expected_quantity:
+                raise SubmissionRefused("forced close must exactly offset the current position")
 
         # A manual market close and the active SL/TP pair are alternative exits
         # for the same position, not additive close reservations. Attach the close
