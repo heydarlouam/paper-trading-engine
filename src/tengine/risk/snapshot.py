@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from tengine.core.events import AccountId, InstrumentId, PositionId
-from tengine.core.fixed import Money, Price
+from tengine.core.fixed import Money
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.portfolio.state import Marks, mark_for_position
 
