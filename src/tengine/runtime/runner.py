@@ -443,9 +443,7 @@ class EngineRunner:
         # closed; forced stop-out uses that same last executable side.
         if self.risk is not None:
             valuation_accounts = {
-                outcome.account_id
-                for outcome in produced
-                if isinstance(outcome, OrderFilled)
+                outcome.account_id for outcome in produced if isinstance(outcome, OrderFilled)
             }
             if isinstance(event, MarketQuote):
                 for account_id in self.books.account_ids():
