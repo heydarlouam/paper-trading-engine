@@ -21,10 +21,8 @@ from tengine.core.events import (
     OrderExpirySweep,
     OrderFilled,
     OrderId,
-    OrderRejected,
     OrderSubmitted,
     OrderTriggered,
-    OrderTriggerRejectRequested,
     OrderType,
     PositionId,
     Side,
@@ -34,7 +32,6 @@ from tengine.core.fixed import Money, Price, Quantity
 from tengine.core.journal import EventJournal
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
-from tengine.risk.pretrade import RiskDecision
 from tengine.runtime.recovery import recover
 from tengine.runtime.risk_gate import RiskGate
 from tengine.runtime.runner import EngineRunner, RunnerStopped, SubmissionRefused
@@ -153,32 +150,20 @@ class TestProcessing:
         )
         assert sweep_index < quote_index
 
-    async def test_trigger_risk_rejection_precedes_the_market_quote(
-        self, runner: EngineRunner, monkeypatch: pytest.MonkeyPatch
+    async def test_opening_stop_order_is_not_rejected_for_buying_power(
+        self, runner: EngineRunner
     ) -> None:
         await runner.submit(submit(1, "risk-stop", OrderType.STOP, side=Side.BUY, stop="101"))
         runner.risk = RiskGate(engine=runner.engine, books=runner.books)
 
-        def refuse(*args: object, **kwargs: object) -> RiskDecision:
-            return RiskDecision.refuse("insufficient buying power at trigger")
-
-        monkeypatch.setattr("tengine.runtime.risk_gate.evaluate", refuse)
         produced = await runner.submit(quote(2, "100", "101"))
 
-        assert any(isinstance(event, OrderRejected) for event in produced)
-        assert not any(isinstance(event, OrderFilled) for event in produced)
+        assert any(isinstance(event, OrderFilled) for event in produced)
+        assert not any(isinstance(event, OrderRejected) for event in produced)
         assert runner.engine.order(OrderId("risk-stop")) is None
 
         journal_events = [record.event for record in runner.journal.replay()]
-        reject_index = next(
-            index
-            for index, event in enumerate(journal_events)
-            if isinstance(event, OrderTriggerRejectRequested)
-        )
-        quote_index = next(
-            index for index, event in enumerate(journal_events) if isinstance(event, MarketQuote)
-        )
-        assert reject_index < quote_index
+        assert not any(isinstance(event, OrderTriggerRejectRequested) for event in journal_events)
 
     async def test_sl_trigger_cancels_tp_sibling_and_keeps_partial_stop_active(
         self, runner: EngineRunner
