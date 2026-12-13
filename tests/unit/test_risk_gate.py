@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import pytest
-
 from tengine.core.events import (
     HedgeModeActivated,
     InstrumentId,
@@ -14,7 +12,6 @@ from tengine.core.events import (
     PositionId,
     Side,
 )
-from tengine.core.fixed import Money
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.marketdata.staleness import StalenessTracker
