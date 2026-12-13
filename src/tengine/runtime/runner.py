@@ -439,12 +439,6 @@ class EngineRunner:
         for outcome in produced:
             await self.bus.publish(outcome)
 
-        # 6. Day-trade accounting, which needs the fills the step produced.
-        if self.risk is not None:
-            for outcome in produced:
-                if isinstance(outcome, OrderFilled):
-                    self.risk.observe(outcome)
-
         # A quote changes the mark-to-market value of every account holding that
         # instrument. Publish a compact, private valuation after fills from this same
         # quote have been applied. This is derived state, not a journalled business fact.
