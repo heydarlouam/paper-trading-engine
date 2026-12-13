@@ -44,7 +44,7 @@ export function PriceChart() {
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const pins = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
-  const selected = TIMEFRAMES.find((item) => item.id === timeframe) ?? TIMEFRAMES[8];
+  const selected = TIMEFRAMES.find((item) => item.id === timeframe) ?? TIMEFRAMES[8]!;
   const candleData = buildCandles(series, selected);
 
   useEffect(() => {
