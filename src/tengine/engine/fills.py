@@ -13,13 +13,11 @@ code refuses to do:
   what is currently offered to you, and the two differ by at least the spread.
 * **Market orders do not fill on a bare print at all.** With no live quote there is no
   price to take, so they stay queued for the next one.
-* **Limit orders fill only when the market trades *through* their price.** A print
-  exactly at your limit does not fill you, because at that price you are behind
-  everyone already queued there and there is no evidence the queue cleared. Set
-  ``fill_at_limit`` to relax this; the default is the pessimistic reading.
-* **Volume is finite.** Fills are capped by the displayed size, allocated in
-  price-time priority, and a single print is one shared pool -- not one pool per
-  resting order.
+* **Limit orders fill only at an executable quote.** A buy limit fills
+  when Ask is at or below its limit; a sell limit fills when Bid is at or above its
+  limit. A last-trade print is informational and never proves executable liquidity.
+* **Volume is finite.** Fills are capped by the displayed quote size and allocated
+  in price-time priority.
 * **Slippage is adverse**, always. See ``tengine.engine.slippage``.
 
 The model is a pure function of (event, book). It reads the book and returns what
@@ -89,22 +87,13 @@ class FillModel(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class QuoteDrivenFillModel:
-    """Fills resting orders against incoming quotes and prints.
+    """Fills resting orders against fresh two-sided quotes only.
 
-    Mirrors how Alpaca and QuantConnect paper trading actually behave, which makes it
-    the right first model: results are comparable to the platforms a reviewer already
-    knows, and it needs no synthetic counterparty liquidity to work.
+    Trade prints are retained for display and analytics but never supply executable
+    prices or liquidity. No synthetic counterparty is needed.
     """
 
     slippage: SlippageModel = field(default_factory=SpreadImpactSlippage)
-
-    fill_at_limit: bool = False
-    """Allow prints exactly at a limit price to fill it.
-
-    Off by default. Leaving it off models being at the back of the queue at your own
-    price level, which is the honest assumption when nothing simulates queue position.
-    Phase 7's matching engine replaces this approximation with a real queue.
-    """
 
     # ---- entry point --------------------------------------------------------
 
@@ -180,63 +169,9 @@ class QuoteDrivenFillModel:
 
     # ---- prints -------------------------------------------------------------
 
-    def _on_trade(self, trade: MarketTrade, book: OrderBook) -> MatchResult:
-        """Fill resting limit orders that the print traded through.
-
-        Market orders are deliberately absent: a print carries no bid/ask, so there is
-        nothing for them to fill against. They wait for the next quote.
-
-        One print is one transaction, so both sides draw on a **single shared pool**.
-        Giving each side its own copy of the printed size would conjure volume that
-        never existed.
-        """
-        # A trade print has no executable Bid/Ask. It may prove that a resting
-        # limit traded through its price, but it cannot trigger a stop: stop triggers
-        # must be evaluated against the side the order would actually execute on.
-        # In particular, a buy stop watches Ask and a sell stop watches Bid.
-        candidates = [*book.resting(Side.BUY), *book.resting(Side.SELL)]
-        candidates.sort(key=lambda order: self._trade_priority(order, trade.price))
-
-        fills: list[Fill] = []
-        remaining = trade.size
-        for order in candidates:
-            if not remaining.is_positive:
-                break
-            limit = order.effective_limit
-            if limit is None or not self._traded_through(order.side, trade.price, limit):
-                continue
-            fill = self._fill_against(
-                order,
-                reference=trade.price,
-                remaining=remaining,
-                displayed=trade.size,
-            )
-            if fill is not None:
-                fills.append(fill)
-                remaining = remaining - fill.quantity
-
-        return MatchResult(fills=tuple(fills))
-
-    @staticmethod
-    def _trade_priority(order: Order, printed: Price) -> tuple[int, int]:
-        """Most aggressive first, ties broken by arrival.
-
-        Aggression is distance from the print: a bid at 105 against a print at 100 is
-        further in the money than a bid at 101, and would have been at a better price
-        level in a real book -- ahead of the 101 regardless of who arrived first. Using
-        distance rather than raw price makes buys and sells rank symmetrically, which
-        matters because both draw on the same pool here.
-        """
-        limit = order.effective_limit
-        if limit is None:  # pragma: no cover - callers filter these out
-            return (0, order.arrival)
-        return (-abs(limit.raw - printed.raw), order.arrival)
-
-    def _traded_through(self, side: Side, printed: Price, limit: Price) -> bool:
-        """Whether a print at ``printed`` is evidence a limit at ``limit`` would fill."""
-        if side.is_buy:
-            return printed <= limit if self.fill_at_limit else printed < limit
-        return printed >= limit if self.fill_at_limit else printed > limit
+    def _on_trade(self, _trade: MarketTrade, _book: OrderBook) -> MatchResult:
+        """A trade print has no executable Bid/Ask, so it cannot fill or trigger orders."""
+        return MatchResult()
 
     # ---- shared ------------------------------------------------------------
 

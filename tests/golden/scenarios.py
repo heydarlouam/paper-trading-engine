@@ -36,23 +36,25 @@ def market_orders() -> list[Event]:
 
 
 def limit_orders() -> list[Event]:
-    """Limit orders rest until the market trades through them, and never fill worse
-    than their price."""
+    """Limit orders fill only when the executable Bid/Ask reaches their price."""
     return [
         submit(1_000, "bid-100", OrderType.LIMIT, side=Side.BUY, limit="100.00", quantity=50),
         submit(1_100, "bid-101", OrderType.LIMIT, side=Side.BUY, limit="101.00", quantity=50),
         submit(1_200, "ask-105", OrderType.LIMIT, side=Side.SELL, limit="105.00", quantity=50),
-        # A print exactly at 100.00 must not fill bid-100.
+        # Trade prints at and through the bids are informational, not executable quotes.
         trade(2_000, "100.00", 500),
-        # A print through it fills both bids, most aggressive first, sharing one pool.
         trade(3_000, "99.99", 60),
-        # An ask above the resting sell: not marketable, no fill.
-        quote(4_000, "104.00", "104.50", bid_size=500, ask_size=500),
-        # A print through the sell limit fills it.
-        trade(5_000, "105.01", 500),
-        # A marketable buy limit crosses the spread and fills at the ask.
-        submit(6_000, "cross", OrderType.LIMIT, side=Side.BUY, limit="106.00", quantity=25),
-        quote(7_000, "105.00", "105.50", bid_size=500, ask_size=500),
+        # The Ask reaches both buy limits; price priority fills the more aggressive first.
+        quote(4_000, "99.99", "100.00", bid_size=500, ask_size=500),
+        # Neither resting buy is marketable at this higher quote; the sell limit is not yet.
+        quote(5_000, "104.00", "104.50", bid_size=500, ask_size=500),
+        # A print above the sell limit still cannot execute it.
+        trade(6_000, "105.01", 500),
+        # The executable Bid reaches the sell limit.
+        quote(7_000, "105.01", "105.02", bid_size=500, ask_size=500),
+        # A marketable buy limit crosses the spread and fills at the Ask.
+        submit(8_000, "cross", OrderType.LIMIT, side=Side.BUY, limit="106.00", quantity=25),
+        quote(9_000, "105.00", "105.50", bid_size=500, ask_size=500),
     ]
 
 

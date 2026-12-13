@@ -96,24 +96,17 @@ class TestLimitOrders:
         book = booked(order("o1", OrderType.LIMIT, side=Side.BUY, limit="100.00"))
         assert model.on_market_event(trade(1, "100.00", 500), book).fills == ()
 
-    def test_a_print_through_the_limit_fills(self, model: QuoteDrivenFillModel) -> None:
+    def test_a_print_through_the_limit_does_not_fill(self, model: QuoteDrivenFillModel) -> None:
         book = booked(order("o1", OrderType.LIMIT, side=Side.BUY, limit="100.00", quantity=10))
         result = model.on_market_event(trade(1, "99.99", 500), book)
-        assert filled(result) == [("o1", "99.99", "10")]
+        assert result.is_empty
+        assert len(book) == 1
 
-    def test_fill_at_limit_can_be_enabled(self) -> None:
-        relaxed = QuoteDrivenFillModel(slippage=NoSlippage(), fill_at_limit=True)
-        book = booked(order("o1", OrderType.LIMIT, limit="100.00", quantity=10))
-        assert filled(relaxed.on_market_event(trade(1, "100.00", 500), book)) == [
-            ("o1", "100", "10")
-        ]
-
-    def test_a_sell_limit_needs_the_print_above_it(self, model: QuoteDrivenFillModel) -> None:
+    def test_a_sell_limit_never_fills_from_a_trade_print(self, model: QuoteDrivenFillModel) -> None:
         book = booked(order("o1", OrderType.LIMIT, side=Side.SELL, limit="100.00", quantity=10))
-        assert model.on_market_event(trade(1, "100.00", 500), book).fills == ()
-        assert filled(model.on_market_event(trade(2, "100.01", 500), book)) == [
-            ("o1", "100.01", "10")
-        ]
+        assert model.on_market_event(trade(1, "100.00", 500), book).is_empty
+        assert model.on_market_event(trade(2, "100.01", 500), book).is_empty
+        assert len(book) == 1
 
     def test_a_marketable_limit_fills_against_the_quote(self, model: QuoteDrivenFillModel) -> None:
         """A buy limit above the ask is crossing the spread and fills at the ask."""
@@ -125,23 +118,26 @@ class TestLimitOrders:
         book = booked(order("o1", OrderType.LIMIT, limit="98.00", quantity=10))
         assert model.on_market_event(quote(1, "99.00", "101.00"), book).fills == ()
 
-    def test_one_print_is_one_shared_pool(self, model: QuoteDrivenFillModel) -> None:
-        """A single transaction cannot fill two orders for its full size each."""
+    def test_trade_print_does_not_fill_or_consume_size_from_resting_limits(
+        self, model: QuoteDrivenFillModel
+    ) -> None:
         book = booked(
             order("a", OrderType.LIMIT, limit="101.00", quantity=80, arrival=1),
             order("b", OrderType.LIMIT, limit="101.00", quantity=80, arrival=2),
         )
         result = model.on_market_event(trade(1, "100.00", 100), book)
-        assert filled(result) == [("a", "100", "80"), ("b", "100", "20")]
+        assert result.is_empty
+        assert len(book) == 2
 
-    def test_the_more_aggressive_limit_is_filled_first(self, model: QuoteDrivenFillModel) -> None:
-        """Further through the print means a better price level in a real book."""
+    def test_the_more_aggressive_limit_is_filled_first_on_a_quote(
+        self, model: QuoteDrivenFillModel
+    ) -> None:
         book = booked(
             order("near", OrderType.LIMIT, limit="100.50", quantity=100, arrival=1),
             order("far", OrderType.LIMIT, limit="105.00", quantity=100, arrival=2),
         )
-        result = model.on_market_event(trade(1, "100.00", 100), book)
-        assert [name for name, _, _ in filled(result)] == ["far"]
+        result = model.on_market_event(quote(1, "99.00", "100.00", ask_size=100), book)
+        assert filled(result) == [("far", "100", "100")]
 
     def test_slippage_never_breaches_the_limit(self) -> None:
         """The limit is a hard contract: a fill through it would be a fabricated price."""
