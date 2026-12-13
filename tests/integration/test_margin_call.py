@@ -224,9 +224,7 @@ async def test_negative_equity_closes_every_symbol_and_both_hedge_directions(
             ask_size=Quantity.from_int(5000),
         )
     )
-    assert scenario.gate.books.portfolio.position(ACCOUNT, MSFT).quantity == -Quantity.from_int(
-        100
-    )
+    assert scenario.gate.books.portfolio.position(ACCOUNT, MSFT).quantity == -Quantity.from_int(100)
 
     await scenario.quote("40")
     await scenario.runner.submit(
