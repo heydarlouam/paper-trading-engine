@@ -140,7 +140,6 @@ def test_bookkeeper_switches_from_legacy_netting_at_durable_cutover() -> None:
     }
 
 
-
 def test_hedged_positions_use_bid_for_long_and_ask_for_short_valuation() -> None:
     portfolio = HedgePortfolioState()
     portfolio.apply(fill("long-open", Side.BUY, 1, "100", order_id="long-leg"))
