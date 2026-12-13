@@ -7,10 +7,11 @@ from dataclasses import replace
 import pytest
 
 from tengine.core.events import HedgeModeActivated, Side
-from tengine.core.fixed import Price, Quantity
+from tengine.core.fixed import Money, Price, Quantity
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.portfolio.hedge import HedgePortfolioState, PositionId
-from tengine.portfolio.state import PortfolioState
+from tengine.portfolio.state import PortfolioState, QuoteMark
+from tengine.risk.snapshot import snapshot_of
 from tests.support import AAPL, ALICE, fill
 
 
@@ -137,3 +138,32 @@ def test_bookkeeper_switches_from_legacy_netting_at_durable_cutover() -> None:
         Quantity.from_int(2),
         Quantity.from_int(-3),
     }
+
+
+
+def test_hedged_positions_use_bid_for_long_and_ask_for_short_valuation() -> None:
+    portfolio = HedgePortfolioState()
+    portfolio.apply(fill("long-open", Side.BUY, 1, "100", order_id="long-leg"))
+    portfolio.apply(fill("short-open", Side.SELL, 1, "100", order_id="short-leg"))
+    marks = {AAPL: QuoteMark(bid=Price.parse("98"), ask=Price.parse("102"))}
+
+    assert portfolio.market_value(ALICE, marks) == Money.parse("-4")
+    assert portfolio.unrealized_pnl(ALICE, marks) == Money.parse("-4")
+
+
+def test_account_snapshot_uses_executable_close_side_for_each_hedge_leg() -> None:
+    books = Bookkeeper()
+    books.apply(HedgeModeActivated(ts_ns=1, mode_version=1))
+    books.apply(fill("long-open", Side.BUY, 1, "100", order_id="long-leg"))
+    books.apply(fill("short-open", Side.SELL, 1, "100", order_id="short-leg"))
+
+    snapshot = snapshot_of(
+        books,
+        ALICE,
+        {AAPL: QuoteMark(bid=Price.parse("98"), ask=Price.parse("102"))},
+    )
+
+    assert snapshot.long_market_value == Money.parse("98")
+    assert snapshot.short_market_value == Money.parse("102")
+    assert snapshot.equity == Money.parse("-4")
+    assert not snapshot.has_stale_marks
