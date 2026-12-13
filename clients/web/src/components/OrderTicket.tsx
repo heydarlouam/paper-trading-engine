@@ -1,11 +1,9 @@
 /**
  * The order ticket.
  *
- * Two rules shape it. First, **the server validates**: quantity, price and buying power
- * are all checked by the pre-trade risk gate, and duplicating those rules here would
- * create a second, subtly different opinion about what is allowed. The ticket does the
- * one check the server cannot — that the fields a chosen order type needs are present —
- * and otherwise sends the request and shows what comes back.
+ * The server validates order fields and applies the configured CFD execution and risk
+ * policy. The ticket checks only that the fields required by the selected order type are
+ * present, then sends the request and shows the server's response.
  *
  * Second, **money never becomes a number**. The strings typed here go to the API as
  * strings; nothing parses them into a float on the way. The backend keeps money as
@@ -25,10 +23,7 @@ const TIFS: TimeInForce[] = ["DAY", "GTC", "IOC", "FOK"];
 const NEEDS_LIMIT = new Set<OrderType>(["LIMIT", "STOP_LIMIT"]);
 const NEEDS_STOP = new Set<OrderType>(["STOP", "STOP_LIMIT"]);
 
-export function OrderTicket({ limitPrice, onLimitPrice }: {
-  limitPrice: string;
-  onLimitPrice: (value: string) => void;
-}) {
+export function OrderTicket() {
   const accountId = useStore((state) => state.accountId);
   const symbol = useStore((state) => state.symbol);
   const raise = useStore((state) => state.raise);
@@ -37,6 +32,7 @@ export function OrderTicket({ limitPrice, onLimitPrice }: {
   const [orderType, setOrderType] = useState<OrderType>("LIMIT");
   const [tif, setTif] = useState<TimeInForce>("GTC");
   const [quantity, setQuantity] = useState("10");
+  const [limitPrice, setLimitPrice] = useState("");
   const [stopPrice, setStopPrice] = useState("");
   const [pending, setPending] = useState<Side | null>(null);
   // Unresolved order intents. A timeout or network failure keeps its key, so a retry of the
@@ -145,7 +141,7 @@ export function OrderTicket({ limitPrice, onLimitPrice }: {
             inputMode="decimal"
             value={limitPrice}
             disabled={!NEEDS_LIMIT.has(orderType)}
-            onChange={(event) => onLimitPrice(event.target.value)}
+            onChange={(event) => setLimitPrice(event.target.value)}
             placeholder={NEEDS_LIMIT.has(orderType) ? "0.00" : "n/a"}
           />
         </Field>
@@ -181,9 +177,8 @@ export function OrderTicket({ limitPrice, onLimitPrice }: {
       {note && <p className="mt-2 text-[11px] text-ink-3">{note}</p>}
 
       <p className="mt-3 border-t border-hairline pt-2 text-[11px] leading-relaxed text-ink-3">
-        A limit order that crosses a resting one trades at{" "}
-        <span className="text-ink-2">the resting order&rsquo;s price</span>, not yours. Click a
-        level in the book to load its price here.
+        Orders execute against the external market quote. Buy orders use Ask; Sell orders
+        use Bid. Pending-order triggers follow the same executable quote sides.
       </p>
     </Panel>
   );
