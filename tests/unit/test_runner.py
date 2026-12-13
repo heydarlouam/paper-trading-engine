@@ -849,3 +849,84 @@ class TestPreconditions:
 
         produced = await runner.submit(submit(2, "o2", OrderType.MARKET))
         assert [type(event).__name__ for event in produced] == ["OrderAccepted"]
+
+
+
+class TestBurstAndCrashRecovery:
+    async def test_a_concurrent_submission_burst_replays_to_the_same_working_set(
+        self, runner: EngineRunner
+    ) -> None:
+        """A burst must be serialized without loss, duplication, or replay drift."""
+        count = 256
+        produced = await asyncio.gather(
+            *(
+                runner.submit(
+                    submit(
+                        index + 1,
+                        f"burst-{index:04d}",
+                        OrderType.LIMIT,
+                        side=Side.BUY,
+                        limit="1",
+                    )
+                )
+                for index in range(count)
+            )
+        )
+
+        assert len(produced) == count
+        assert runner.processed == count
+        assert runner.journal.last_seq == count * 2
+        live_ids = {str(order.order_id) for order in runner.engine.working_orders()}
+        assert len(live_ids) == count
+
+        replay_engine = EngineState()
+        replay_books = Bookkeeper()
+        report = recover(engine=replay_engine, books=replay_books, journal=runner.journal)
+        replay_ids = {str(order.order_id) for order in replay_engine.working_orders()}
+
+        assert report.events_replayed == count * 2
+        assert replay_ids == live_ids
+
+    async def test_a_crash_after_durable_input_rebuilds_the_missing_output(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """If the input is durable but output append fails, restart must derive the output."""
+        path = tmp_path / "crash-journal.jsonl"
+        journal = EventJournal(path)
+        runner = EngineRunner(
+            engine=EngineState(),
+            books=Bookkeeper(),
+            journal=journal,
+            bus=InProcessBus(),
+            session_factory=None,
+        )
+        await runner.start()
+
+        def fail_output_append(self: EventJournal, events: list[Event]) -> list[object]:
+            raise OSError("simulated crash while persisting derived output")
+
+        monkeypatch.setattr(EventJournal, "append_all", fail_output_append)
+        with pytest.raises(OSError, match="simulated crash"):
+            await runner.submit(submit(1, "crash-after-input", OrderType.LIMIT, limit="1"))
+
+        assert runner.running is False
+        assert journal.last_seq == 1, "only the accepted input reached durable storage"
+        await runner.stop()
+        journal.close()
+        monkeypatch.undo()
+
+        recovered_journal = EventJournal(path)
+        try:
+            recovered_engine = EngineState()
+            recovered_books = Bookkeeper()
+            report = recover(
+                engine=recovered_engine,
+                books=recovered_books,
+                journal=recovered_journal,
+            )
+
+            assert report.events_replayed == 1
+            assert recovered_engine.knows_order(OrderId("crash-after-input"))
+            assert len(recovered_engine.working_orders()) == 1
+        finally:
+            recovered_journal.close()
