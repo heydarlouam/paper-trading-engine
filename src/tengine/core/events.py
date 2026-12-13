@@ -613,8 +613,12 @@ class AccountValuationUpdated(Event):
     EVENT_TYPE: ClassVar[str] = "account.valuation_updated"
 
     account_id: AccountId
+    balance: Money
     cash: Money
     equity: Money
+    used_margin: Money
+    free_margin: Money
+    margin_level_bps: int | None
     unrealized_pnl: Money
     realized_pnl: Money
     fees: Money
