@@ -23,7 +23,7 @@ reason, and the buying power at the moment it was refused.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from tengine.core.events import (
     AccountId,
@@ -50,7 +50,6 @@ from tengine.risk.daytrades import DayTradeCounter
 from tengine.risk.margin import initial_requirement
 from tengine.risk.monitor import MarginAssessment, assess
 from tengine.risk.policy import MarginState, RiskPolicy
-from tengine.risk.pretrade import evaluate
 from tengine.risk.snapshot import AccountSnapshot, snapshot_of
 from tengine.runtime.marks import marks_for
 
