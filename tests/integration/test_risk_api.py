@@ -80,6 +80,9 @@ class TestRiskEndpoint:
         trader = await margin_trader(client, "margin@example.com")
         await trader.place()
         await trader.quote(bid_size="1.00", ask_size="1.00")
+        risk = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
 
         assert Decimal(risk["used_margin"]) > 0
         assert Decimal(risk["free_margin"]) < Decimal(risk["equity"])
@@ -163,6 +166,9 @@ class TestCfdOrderAcceptance:
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "pending-overcommit@example.com")
+        before = (
+            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
+        ).json()
         first = await trader.place(
             symbol="XAUUSD",
             order_type="LIMIT",
@@ -180,6 +186,7 @@ class TestCfdOrderAcceptance:
         risk = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
+        assert risk["free_margin"] == before["free_margin"]
         orders = (await client.get("/orders", headers=trader.headers)).json()
         assert len(orders) == 2
 
