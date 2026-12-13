@@ -236,6 +236,10 @@ export const useStore = create<State>((set, get) => {
       case "order.canceled":
       case "order.cancel_rejected":
       case "order.triggered":
+        invalidatePortfolio();
+        invalidateBook();
+        return;
+
       case "funds.deposited":
       case "funds.withdrawn":
       case "funds.admin_adjusted":
@@ -361,12 +365,15 @@ export const useStore = create<State>((set, get) => {
       try {
         const [balances, positions, orders, fills, risk, metrics] = await Promise.all([
           api.balances(accountId),
-          api.positions(),
-          api.orders(),
-          api.fills(),
+          api.positions(accountId),
+          api.orders({ accountId }),
+          api.fills(accountId),
           api.risk(accountId),
           api.metrics(accountId),
         ]);
+        // A fast account switch can leave an older request in flight. Never let its
+        // response overwrite the portfolio belonging to the newly selected account.
+        if (get().accountId !== accountId) return;
         set({ balances, positions, orders, fills, risk, metrics });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
