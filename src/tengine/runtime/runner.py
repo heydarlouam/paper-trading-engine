@@ -445,9 +445,8 @@ class EngineRunner:
             for account_id in self.books.account_ids():
                 positions = self.books.hedge_positions(account_id)
                 if not any(
-                    position.instrument_id == event.instrument_id
+                    position.position.instrument_id == event.instrument_id
                     for position in positions
-                    if not position.position.is_flat
                 ):
                     continue
                 snapshot = self.risk.snapshot(
