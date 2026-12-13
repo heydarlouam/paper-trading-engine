@@ -582,6 +582,29 @@ class TestRecovery:
         assert books.ledger.balances(ALICE) == live.books.ledger.balances(ALICE)
         assert report.working_orders == 1, "the resting limit order survived the restart"
 
+    async def test_recovery_rebuilds_accounting_if_a_crash_happened_before_fill_output_was_journalled(
+        self, tmp_path: Path
+    ) -> None:
+        """The source quote is durable even if the process dies before appending its fill."""
+        path = tmp_path / "interrupted-journal.jsonl"
+        with EventJournal(path) as journal:
+            journal.append(deposit("100000"))
+            journal.append(submit(1, "interrupted-fill", OrderType.MARKET, quantity=100))
+            # The runner would append OrderFilled after applying this quote. Deliberately
+            # stop at the input boundary to model a process crash in that exact window.
+            journal.append(quote(2, "149.98", "150.02", bid_size=500, ask_size=500))
+
+        engine = EngineState()
+        books = Bookkeeper()
+        with EventJournal(path) as journal:
+            report = recover(engine=engine, books=books, journal=journal)
+
+        position = books.portfolio.positions(ALICE)
+        assert len(position) == 1
+        assert position[0].quantity == Quantity.from_int(100)
+        assert books.cash(ALICE) == Money.parse("84998")
+        assert report.working_orders == 0
+
 
 class TestPreconditions:
     """A checked submission decides against state the writer has already applied.
