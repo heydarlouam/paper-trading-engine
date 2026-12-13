@@ -90,19 +90,9 @@ def assess(snapshot: AccountSnapshot, policy: RiskPolicy) -> MarginAssessment:
 
 
 def _classify(equity: Money, requirement: Money, policy: RiskPolicy) -> MarginState:
-    if requirement.is_zero:
-        # Nothing is being financed, so there is nothing to call -- unless the account
-        # has managed to go cash-negative with no positions, which is a deficit however
-        # it arose.
-        return MarginState.HEALTHY if not equity.is_negative else MarginState.MARGIN_CALL
-
-    if equity < requirement.scale_bps(policy.liquidation_cushion_bps, Rounding.UP):
-        return MarginState.LIQUIDATING
-    if equity < requirement:
-        return MarginState.MARGIN_CALL
-    if equity < requirement.scale_bps(policy.healthy_cushion_bps, Rounding.UP):
-        return MarginState.AT_RISK
-    return MarginState.HEALTHY
+    """The CFD demo has one stop-out rule: liquidate only below zero equity."""
+    del requirement, policy
+    return MarginState.LIQUIDATING if equity.is_negative else MarginState.HEALTHY
 
 
 def _ratio_bps(equity: Money, exposure: Money) -> int | None:
