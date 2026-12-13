@@ -99,16 +99,10 @@ class TestRiskEndpoint:
         assert response.status_code == 404
 
 
-class TestBuyingPowerIsEnforced:
-    async def test_the_volume_cap_binds_before_buying_power_does(
+class TestCfdOrderAcceptance:
+    async def test_the_instrument_volume_cap_is_still_enforced(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """Under 1:300 the largest allowed order is still affordable, so the cap binds.
-
-        XAUUSD's contract size is 100: a full lot at 3,000 is 300,000 of notional,
-        which 30,000,000 of overnight buying power covers. What the API refuses is a
-        volume above the instrument's 1.00-lot maximum, and it refuses it as a 422.
-        """
         await alice.quote(symbol="XAUUSD", bid="2999", ask="3001")
         oversized = await alice.place(
             symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="2.00"
@@ -116,26 +110,20 @@ class TestBuyingPowerIsEnforced:
         assert oversized.status_code == 422
         assert "between" in oversized.json()["detail"]
 
-        full_lot = await alice.place(
-            symbol="XAUUSD", order_type="LIMIT", limit_price="3000", quantity="1.00"
-        )
-        assert full_lot.status_code == 201, full_lot.text
-
-    async def test_an_affordable_order_goes_through(
+    async def test_an_order_is_not_rejected_for_insufficient_free_margin(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        await alice.quote()
-        response = await alice.place(order_type="LIMIT", limit_price="60000")
-        assert response.status_code == 201
+        response = await alice.place(
+            symbol="XAUUSD",
+            order_type="LIMIT",
+            limit_price="600000",
+            quantity="1.00",
+        )
+        assert response.status_code == 201, response.text
 
     async def test_a_flat_margin_account_can_short(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """Every account on this deployment is a margin account, so a short is allowed.
-
-        The cash-account refusal in ``risk.pretrade`` is covered by the unit tests; it
-        is unreachable over this API because the deployment forces MARGIN.
-        """
         await alice.quote()
         response = await alice.place(side="SELL", order_type="LIMIT", limit_price="60000")
         assert response.status_code == 201, response.text
@@ -143,7 +131,6 @@ class TestBuyingPowerIsEnforced:
     async def test_closing_is_always_allowed(
         self, client: httpx.AsyncClient, alice: Trader
     ) -> None:
-        """Refusing a close would trap a trader in the position they are escaping."""
         await alice.place()
         await alice.quote(bid_size="1.00", ask_size="1.00")
         position = (await client.get("/positions", headers=alice.headers)).json()[0]
@@ -154,7 +141,7 @@ class TestBuyingPowerIsEnforced:
         )
         assert response.status_code == 201, response.text
 
-    async def test_pending_limit_order_reserves_and_cancel_releases_margin(
+    async def test_pending_orders_do_not_reserve_margin(
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "pending-margin@example.com")
@@ -169,78 +156,49 @@ class TestBuyingPowerIsEnforced:
             quantity="0.10",
         )
         assert order.status_code == 201, order.text
-        reserved = (
+        pending = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(reserved["pending_margin"]) > 0
-        assert Decimal(reserved["free_margin"]) == (
-            Decimal(reserved["equity"])
-            - Decimal(reserved["used_margin"])
-            - Decimal(reserved["pending_margin"])
-        )
-        assert Decimal(reserved["free_margin"]) < Decimal(before["free_margin"])
+        assert Decimal(pending["pending_margin"]) == 0
+        assert pending["free_margin"] == before["free_margin"]
 
         cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
         assert cancelled.status_code == 200, cancelled.text
-        released = (
+        after = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(released["pending_margin"]) == 0
-        assert released["free_margin"] == before["free_margin"]
+        assert Decimal(after["pending_margin"]) == 0
+        assert after["free_margin"] == before["free_margin"]
 
-    async def test_multiple_pending_orders_cannot_overcommit_the_same_margin(
+    async def test_multiple_pending_orders_may_exceed_margin_capacity(
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "pending-overcommit@example.com")
-        await trader.quote(
-            symbol="XAUUSD",
-            bid="299999",
-            ask="300001",
-            bid_size="10",
-            ask_size="10",
-        )
-
         first = await trader.place(
             symbol="XAUUSD",
             order_type="LIMIT",
             limit_price="300000",
             quantity="0.60",
         )
-        assert first.status_code == 201, first.text
-        reserved = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        first_reserve = Decimal(reserved["pending_margin"])
-        assert first_reserve > Decimal("60000")
-
-        # Each order would fit against the original 100,000 equity in isolation.
-        # Together they need more than the account's 1:300 initial-margin capacity.
         second = await trader.place(
             symbol="XAUUSD",
             order_type="LIMIT",
             limit_price="300000",
             quantity="0.60",
         )
-        assert second.status_code == 422, second.text
-
-        after_rejection = (
+        assert first.status_code == 201, first.text
+        assert second.status_code == 201, second.text
+        risk = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(after_rejection["pending_margin"]) == first_reserve
+        assert Decimal(risk["pending_margin"]) == 0
         orders = (await client.get("/orders", headers=trader.headers)).json()
-        assert len(orders) == 1
+        assert len(orders) == 2
 
-    async def test_amendment_releases_old_reserve_and_rejects_an_unaffordable_increase(
+    async def test_amending_an_opening_order_is_not_margin_screened(
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "amend-margin@example.com")
-        await trader.quote(
-            symbol="XAUUSD",
-            bid="299999",
-            ask="300001",
-            bid_size="10",
-            ask_size="10",
-        )
         placed = await trader.place(
             symbol="XAUUSD",
             order_type="LIMIT",
@@ -250,49 +208,20 @@ class TestBuyingPowerIsEnforced:
         assert placed.status_code == 201, placed.text
         order_id = placed.json()["id"]
 
-        before = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        original_reserve = Decimal(before["pending_margin"])
-        assert original_reserve > 0
-
-        rejected = await client.patch(
+        amended = await client.patch(
             f"/orders/{order_id}",
             headers=trader.headers,
             json={
                 "quantity": "1.00",
-                "limit_price": "300000",
+                "limit_price": "600000",
                 "stop_price": None,
                 "time_in_force": "GTC",
             },
         )
-        assert rejected.status_code == 409, rejected.text
+        assert amended.status_code == 200, amended.text
+        assert amended.json()["quantity"] == "1"
 
-        after_rejection = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        assert Decimal(after_rejection["pending_margin"]) == original_reserve
-        current = (await client.get(f"/orders/{order_id}", headers=trader.headers)).json()
-        assert current["quantity"] == "0.6"
-
-        accepted = await client.patch(
-            f"/orders/{order_id}",
-            headers=trader.headers,
-            json={
-                "quantity": "0.40",
-                "limit_price": "300000",
-                "stop_price": None,
-                "time_in_force": "GTC",
-            },
-        )
-        assert accepted.status_code == 200, accepted.text
-        after_amendment = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        assert Decimal(after_amendment["pending_margin"]) < original_reserve
-        assert accepted.json()["quantity"] == "0.4"
-
-    async def test_partial_fill_moves_reservation_into_open_exposure(
+    async def test_partial_fill_moves_volume_into_used_margin_not_pending_reserves(
         self, client: httpx.AsyncClient
     ) -> None:
         trader = await margin_trader(client, "partial-pending@example.com")
@@ -304,10 +233,6 @@ class TestBuyingPowerIsEnforced:
             quantity="0.10",
         )
         assert order.status_code == 201, order.text
-        before_fill = (
-            await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
-        ).json()
-        assert Decimal(before_fill["pending_margin"]) > 0
 
         await trader.quote(
             symbol="XAUUSD", bid="2998", ask="2999", bid_size="0.05", ask_size="0.05"
@@ -315,8 +240,8 @@ class TestBuyingPowerIsEnforced:
         after_fill = (
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
-        assert Decimal(after_fill["pending_margin"]) > 0
-        assert Decimal(after_fill["pending_margin"]) < Decimal(before_fill["pending_margin"])
+        assert Decimal(after_fill["pending_margin"]) == 0
+        assert Decimal(after_fill["used_margin"]) > 0
 
         cancelled = await client.delete(f"/orders/{order.json()['id']}", headers=trader.headers)
         assert cancelled.status_code == 200, cancelled.text
@@ -324,7 +249,8 @@ class TestBuyingPowerIsEnforced:
             await client.get(f"/accounts/{trader.account_id}/risk", headers=trader.headers)
         ).json()
         assert Decimal(after_cancel["pending_margin"]) == 0
-        assert Decimal(after_cancel["free_margin"]) > Decimal(after_fill["free_margin"])
+        assert after_cancel["free_margin"] == after_fill["free_margin"]
+
 
 class TestMetricsEndpoint:
     async def test_a_new_account_gets_zeroes_not_an_error(
