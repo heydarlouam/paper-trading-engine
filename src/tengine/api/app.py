@@ -145,7 +145,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             cleanup.append(("journal", _close_journal))
             # CFD accounts execute only against the external market-data feed.
             # Customer orders are never counterparties to one another.
-            engine = EngineState(fee_model=PerLotFees(), matcher=NoCrossing())
+            engine = EngineState(fee_model=PerLotFees(), matcher=NoCrossing(), multipliers=multipliers)
             books = Bookkeeper(multipliers)
 
             report = recover(engine=engine, books=books, journal=journal)
