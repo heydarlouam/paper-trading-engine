@@ -117,7 +117,7 @@ function Positions() {
     if (!protectionTarget || !accountId || savingProtection) return;
     const openQuantity = Math.abs(Number(protectionTarget.quantity));
     const requestedQuantity = Number(editQuantity.trim());
-    if (!/^\\d+(\\.\\d+)?$/.test(editQuantity.trim()) ||
+    if (!/^\d+(\.\d+)?$/.test(editQuantity.trim()) ||
         !Number.isFinite(requestedQuantity) || requestedQuantity <= 0 ||
         requestedQuantity > openQuantity) {
       raise(`New volume must be positive and no greater than the current ${fmtQuantity(String(openQuantity))} lots. Increase volume by opening another position.`);
@@ -130,7 +130,7 @@ function Positions() {
         take_profit: takeProfit.trim() || null,
       });
       if (requestedQuantity < openQuantity) {
-        const closeQuantity = (openQuantity - requestedQuantity).toFixed(8).replace(/\\.?0+$/, "");
+        const closeQuantity = (openQuantity - requestedQuantity).toFixed(8).replace(/\.?0+$/, "");
         if (editCloseRequest.current?.quantity !== closeQuantity) {
           editCloseRequest.current = { quantity: closeQuantity, key: crypto.randomUUID() };
         }
