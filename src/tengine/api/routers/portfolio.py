@@ -28,6 +28,7 @@ from tengine.api.schemas import (
     LedgerEntryOut,
     OrderOut,
     PositionOut,
+    TradeResultOut,
 )
 from tengine.core.clock import LiveClock
 from tengine.core.events import (
@@ -42,7 +43,7 @@ from tengine.core.events import (
     Side,
     TimeInForce,
 )
-from tengine.core.fixed import Quantity
+from tengine.core.fixed import Money, Quantity
 from tengine.engine.state import EngineState
 from tengine.ledger.bookkeeper import Bookkeeper
 from tengine.persistence import models
@@ -147,6 +148,45 @@ async def positions(
             )
         )
     return out
+
+
+@router.get("/accounts/{account_id}/trade-results", response_model=list[TradeResultOut])
+async def trade_results(
+    account_id: str,
+    tenant: TenantContext = Depends(get_tenant),
+    session: AsyncSession = Depends(get_session),
+) -> list[TradeResultOut]:
+    """Return lifetime realised PnL and fees for each fully closed Hedge Mode position.
+
+    Gross realised PnL comes from the persisted position projection; fees are summed
+    from every append-only fill for that position. The browser never reconstructs PnL.
+    """
+    account = AccountId(account_id)
+    if not tenant.owns(account):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown account")
+
+    positions = await PortfolioRepository(session, tenant).hedge_positions(
+        account, include_closed=True
+    )
+    fills = await OrderRepository(session, tenant).all_fills(account)
+    fees_by_position: dict[str, Money] = {}
+    for fill in fills:
+        if fill.position_id is None:
+            continue
+        fees_by_position[fill.position_id] = (
+            fees_by_position.get(fill.position_id, Money.zero()) + fill.fees
+        )
+
+    return [
+        TradeResultOut(
+            position_id=row.position_id,
+            realized_pnl=str(row.realized_pnl),
+            fees=str(fees_by_position.get(row.position_id, Money.zero())),
+            net_pnl=str(row.realized_pnl - fees_by_position.get(row.position_id, Money.zero())),
+        )
+        for row in positions
+        if row.quantity.is_zero
+    ]
 
 
 @router.post(

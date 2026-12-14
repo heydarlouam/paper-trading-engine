@@ -27,6 +27,7 @@ import type {
   Risk,
   Side,
   TimeInForce,
+  TradeResult,
   Tokens,
   User,
 } from "./types";
@@ -244,6 +245,8 @@ export const api = {
     if (accountId) query.set("account_id", accountId);
     return get<Fill[]>(`/orders/fills?${query.toString()}`);
   },
+  tradeResults: (accountId: string) =>
+    get<TradeResult[]>(`/accounts/${encodeURIComponent(accountId)}/trade-results`),
   ledger: (accountId: string, limit = 200) =>
     get<LedgerEntry[]>(`/accounts/${encodeURIComponent(accountId)}/ledger?limit=${limit}`),
   risk: (accountId: string) => get<Risk>(`/accounts/${accountId}/risk`),

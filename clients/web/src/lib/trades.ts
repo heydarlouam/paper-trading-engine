@@ -26,7 +26,22 @@ export interface TradeCycle {
   openedAtNs: number;
   closedAtNs: number;
   entryQuantity: string;
+  exitQuantity: string;
+  entryPrice: string;
+  exitPrice: string;
   fills: Fill[];
+}
+
+function weightedAveragePrice(fills: Fill[]): string {
+  let quantity = 0n;
+  let notional = 0n;
+  for (const fill of fills) {
+    const size = scaled(fill.quantity);
+    quantity += size;
+    notional += scaled(fill.price) * size;
+  }
+  if (quantity === 0n) return "0";
+  return decimal(notional / quantity);
 }
 
 /**
@@ -62,9 +77,16 @@ export function buildTradeCycles(fills: Fill[]): TradeCycle[] {
     const hasExit = sorted.some((fill) => fill.side === exitSide);
     if (!first.position_id || !hasEntry || !hasExit || net !== 0n) continue;
 
-    const entryQuantity = sorted
-      .filter((fill) => fill.side === entrySide)
-      .reduce((total, fill) => total + scaled(fill.quantity), 0n);
+    const entryFills = sorted.filter((fill) => fill.side === entrySide);
+    const exitFills = sorted.filter((fill) => fill.side === exitSide);
+    const entryQuantity = entryFills.reduce(
+      (total, fill) => total + scaled(fill.quantity),
+      0n,
+    );
+    const exitQuantity = exitFills.reduce(
+      (total, fill) => total + scaled(fill.quantity),
+      0n,
+    );
 
     cycles.push({
       id: key,
@@ -74,6 +96,9 @@ export function buildTradeCycles(fills: Fill[]): TradeCycle[] {
       openedAtNs: first.executed_at_ns,
       closedAtNs: last.executed_at_ns,
       entryQuantity: decimal(entryQuantity),
+      exitQuantity: decimal(exitQuantity),
+      entryPrice: weightedAveragePrice(entryFills),
+      exitPrice: weightedAveragePrice(exitFills),
       fills: sorted,
     });
   }

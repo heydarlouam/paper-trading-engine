@@ -49,6 +49,19 @@ describe("buildTradeCycles", () => {
     assert.equal(cycles[0].fills.length, 3);
   });
 
+  it("collapses partial entry and exit executions into one VWAP entry and exit", () => {
+    const cycles = buildTradeCycles([
+      { ...fill("entry-a", "BUY", "0.10", 100), price: "100" },
+      { ...fill("entry-b", "BUY", "0.10", 110), price: "110" },
+      { ...fill("exit", "SELL", "0.20", 200), price: "120" },
+    ]);
+    assert.equal(cycles.length, 1);
+    assert.equal(cycles[0].entryQuantity, "0.2");
+    assert.equal(cycles[0].exitQuantity, "0.2");
+    assert.equal(cycles[0].entryPrice, "105");
+    assert.equal(cycles[0].exitPrice, "120");
+  });
+
   it("does not mark an open or partially closed position as completed", () => {
     assert.equal(buildTradeCycles([
       fill("open", "BUY", "0.10", 100),

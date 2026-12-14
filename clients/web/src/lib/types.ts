@@ -107,6 +107,13 @@ export interface Fill {
   position_id: string | null;
 }
 
+export interface TradeResult {
+  position_id: string;
+  realized_pnl: string;
+  fees: string;
+  net_pnl: string;
+}
+
 export interface Risk {
   account_id: string;
   balance: string;

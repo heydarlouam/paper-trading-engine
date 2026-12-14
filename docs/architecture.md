@@ -177,11 +177,16 @@ The web terminal is a compact CFD workflow:
 
 The web blotter keeps three execution-oriented views (open positions, working/terminal orders,
 and individual fills) and adds a **Trade History** view. Trade History groups the append-only
-fills by their stable `position_id`, so the entry and all exit executions for one Hedge Mode
-position appear as one completed trade. Expanding a trade reveals its underlying executions;
-the Orders and Fills views remain available for operational inspection and audit. Only a
-position with both entry and exit executions and an exactly flat signed fill quantity is
-classified as completed. Fills without a `position_id` are not guessed into a trade.
+fills by their stable `position_id`, so each Hedge Mode position appears as one completed
+trade with one weighted-average Entry and one weighted-average Exit, regardless of partial
+executions. The row shows the position's total entry size and server-authoritative net PnL.
+Gross realised PnL comes from the persisted closed-position projection; fees are summed
+across the position's complete fill history before net PnL is returned by the API. The
+browser does not independently calculate financial results. Expanding a trade reveals
+the underlying executions, while Orders and Fills remain available for operational
+inspection and audit. Only a position with both entry and exit executions and an exactly
+flat signed fill quantity is classified as completed. Fills without a `position_id` are
+not guessed into a trade.
 
 Depth Ladder and Tape are not rendered because the selected feed does not supply verified
 depth or a public tape. The web client does not calculate financial values; it applies

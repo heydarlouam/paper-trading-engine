@@ -52,6 +52,7 @@ __all__ = [
     "RefreshRequest",
     "Registration",
     "TokenOut",
+    "TradeResultOut",
     "UserOut",
     "UserStatusChangeIn",
     "UserStatusEventOut",
@@ -499,6 +500,15 @@ class PositionOut(Base):
     realized_pnl: str
     unrealized_pnl: str | None = None
     mark: str | None = None
+
+
+class TradeResultOut(Base):
+    """Server-authoritative closed-position result, gross and net of execution fees."""
+
+    position_id: str
+    realized_pnl: str
+    fees: str
+    net_pnl: str
 
 
 class LedgerEntryOut(Base):

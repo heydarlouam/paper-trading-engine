@@ -183,6 +183,15 @@ class OrderRepository(ScopedRepository):
             statement = statement.where(Fill.account_id == str(self._tenant.require(account_id)))
         return (await self._session.execute(self._scoped(statement))).scalars().all()
 
+    async def all_fills(self, account_id: AccountId) -> Sequence[Fill]:
+        """All executions for one owned account, used for complete lifetime fee totals."""
+        statement = (
+            select(Fill)
+            .where(Fill.account_id == str(self._tenant.require(account_id)))
+            .order_by(Fill.executed_at_ns, Fill.id)
+        )
+        return (await self._session.execute(self._scoped(statement))).scalars().all()
+
 
 class PortfolioRepository(ScopedRepository):
     __slots__ = ()

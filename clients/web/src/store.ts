@@ -43,6 +43,7 @@ import type {
   Risk,
   Side,
   StreamEvent,
+  TradeResult,
 } from "./lib/types";
 
 const MAX_SERIES = 2_000;
@@ -80,6 +81,7 @@ interface State {
   positions: Position[];
   orders: Order[];
   fills: Fill[];
+  tradeResults: TradeResult[];
   risk: Risk | null;
   metrics: Metrics | null;
   health: Health | null;
@@ -275,6 +277,7 @@ export const useStore = create<State>((set, get) => {
     positions: [],
     orders: [],
     fills: [],
+    tradeResults: [],
     risk: null,
     metrics: null,
     health: null,
@@ -325,18 +328,19 @@ export const useStore = create<State>((set, get) => {
       const accountId = get().accountId;
       if (!accountId) return;
       try {
-        const [balances, positions, orders, fills, risk, metrics] = await Promise.all([
+        const [balances, positions, orders, fills, tradeResults, risk, metrics] = await Promise.all([
           api.balances(accountId),
           api.positions(accountId),
           api.orders({ accountId }),
-          api.fills(accountId),
+          api.fills(accountId, 500),
+          api.tradeResults(accountId),
           api.risk(accountId),
           api.metrics(accountId),
         ]);
         // A fast account switch can leave an older request in flight. Never let its
         // response overwrite the portfolio belonging to the newly selected account.
         if (get().accountId !== accountId) return;
-        set({ balances, positions, orders, fills, risk, metrics });
+        set({ balances, positions, orders, fills, tradeResults, risk, metrics });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return;
         set({ error: error instanceof Error ? error.message : String(error) });
@@ -384,6 +388,7 @@ export const useStore = create<State>((set, get) => {
         positions: [],
         orders: [],
         fills: [],
+        tradeResults: [],
         risk: null,
         metrics: null,
         series: [],
