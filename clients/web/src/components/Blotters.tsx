@@ -7,7 +7,7 @@
  * would be a second implementation of the accounting, and eventually a second answer.
  */
 
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { api, ApiError } from "../lib/api";
 import type { Order, TimeInForce } from "../lib/types";
 import { buildTradeCycles } from "../lib/trades";
@@ -70,6 +70,8 @@ function Positions() {
   const raise = useStore((state) => state.raise);
   const [closing, setClosing] = useState<string | null>(null);
   const [savingProtection, setSavingProtection] = useState(false);
+  const [editQuantity, setEditQuantity] = useState("");
+  const editCloseRequest = useRef<{ quantity: string; key: string } | null>(null);
   const [closeTarget, setCloseTarget] = useState<(typeof positions)[number] | null>(null);
   const [closeQuantity, setCloseQuantity] = useState("");
   const [protectionTarget, setProtectionTarget] = useState<(typeof positions)[number] | null>(null);
@@ -104,20 +106,43 @@ function Positions() {
   function beginProtection(position: (typeof positions)[number]) {
     const current = protectionFor(position.position_id);
     setProtectionTarget(position);
+    setEditQuantity(String(Math.abs(Number(position.quantity))));
     setStopLoss(current.stop);
     setTakeProfit(current.take);
+    editCloseRequest.current = null;
   }
 
   async function saveProtection(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!protectionTarget || savingProtection) return;
+    if (!protectionTarget || !accountId || savingProtection) return;
+    const openQuantity = Math.abs(Number(protectionTarget.quantity));
+    const requestedQuantity = Number(editQuantity.trim());
+    if (!/^\d+(\.\d+)?$/.test(editQuantity.trim()) ||
+        !Number.isFinite(requestedQuantity) || requestedQuantity <= 0 ||
+        requestedQuantity > openQuantity) {
+      raise(`New volume must be positive and no greater than the current ${fmtQuantity(String(openQuantity))} lots. Increase volume by opening another position.`);
+      return;
+    }
     setSavingProtection(true);
     try {
       await api.setPositionProtection(protectionTarget.position_id, {
         stop_loss: stopLoss.trim() || null,
         take_profit: takeProfit.trim() || null,
       });
+      if (requestedQuantity < openQuantity) {
+        const closeQuantity = (openQuantity - requestedQuantity).toFixed(8).replace(/\.?0+$/, "");
+        if (editCloseRequest.current?.quantity !== closeQuantity) {
+          editCloseRequest.current = { quantity: closeQuantity, key: crypto.randomUUID() };
+        }
+        await api.closePosition(
+          protectionTarget.position_id,
+          accountId,
+          closeQuantity,
+          editCloseRequest.current.key,
+        );
+      }
       setProtectionTarget(null);
+      editCloseRequest.current = null;
       await refresh();
     } catch (error) {
       raise(error instanceof ApiError ? error.message : String(error));
@@ -165,7 +190,7 @@ function Positions() {
                 </Td>
                 <Td right>
                   <div className="flex justify-end gap-1">
-                    <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => beginProtection(position)}>SL / TP</Button>
+                    <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => beginProtection(position)}>Edit</Button>
                     <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => { setCloseTarget(position); setCloseQuantity(""); }}>Partial</Button>
                     <Button variant="ghost" disabled={!accountId || closing !== null} onClick={() => void close(position.position_id, position.symbol)}>
                       {closing === position.position_id ? "Closing…" : "Close"}
@@ -209,8 +234,11 @@ function Positions() {
       {protectionTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form className="w-full max-w-sm space-y-3 rounded-lg border border-hairline bg-surface p-4 shadow-xl" onSubmit={(event) => void saveProtection(event)}>
-            <h3 className="text-sm font-semibold">Position protection · {protectionTarget.symbol}</h3>
-            <p className="text-[11px] text-ink-3">Set levels for this exact Hedge Mode position. Leave a field empty to remove that protection leg.</p>
+            <h3 className="text-sm font-semibold">Edit position · {protectionTarget.symbol}</h3>
+            <p className="text-[11px] text-ink-3">Adjust the remaining volume and protection for this exact position. Volume can be reduced here; to increase exposure, place another order.</p>
+            <label className="block text-xs text-ink-3">Open volume (lots)
+              <input autoFocus className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" inputMode="decimal" value={editQuantity} onChange={(event) => setEditQuantity(event.target.value)} required />
+            </label>
             <label className="block text-xs text-ink-3">Stop loss
               <input className="mt-1 w-full rounded border border-edge bg-plane p-2 text-sm text-ink" inputMode="decimal" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} placeholder="Disabled" />
             </label>
@@ -219,7 +247,7 @@ function Positions() {
             </label>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={() => setProtectionTarget(null)}>Cancel</Button>
-              <Button variant="primary" type="submit" disabled={savingProtection}>{savingProtection ? "Saving…" : "Save protection"}</Button>
+              <Button variant="primary" type="submit" disabled={savingProtection}>{savingProtection ? "Saving…" : "Save changes"}</Button>
             </div>
           </form>
         </div>

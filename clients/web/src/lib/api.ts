@@ -324,10 +324,10 @@ export const api = {
   }),
 
 
-  closePosition: (positionId: string, accountId: string, quantity?: string) =>
+  closePosition: (positionId: string, accountId: string, quantity?: string, idempotencyKey?: string) =>
     request<Order>(`/positions/${encodeURIComponent(positionId)}/close`, {
       method: "POST",
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": idempotencyKey ?? crypto.randomUUID() },
       body: JSON.stringify({ account_id: accountId, ...(quantity ? { quantity } : {}) }),
     }),
   setPositionProtection: (positionId: string, input: { stop_loss: string | null; take_profit: string | null }) =>

@@ -167,10 +167,11 @@ flag so the client can distinguish last-known valuation from fresh executable pr
 
 The web terminal is a compact CFD workflow:
 
-- instrument chart and current Bid/Ask;
+- instrument candlestick chart with selectable live aggregation intervals (1m through 1M) and current Bid/Ask; historical OHLC backfill is not yet exposed by the API, so candles are built only from the bounded live quote buffer;
+- account overview with Balance, Equity, Floating PnL, Realised PnL, Used Margin, Free Margin and percentage Margin Level;
 - Market / Limit / Stop / Stop-Limit order ticket;
 - account Balance, Equity, Used Margin, Free Margin and Margin Level;
-- open positions, pending orders and trade history;
+- open positions with an editor for remaining volume (reduce-only) and server-managed SL/TP protection, pending orders and trade history;
 - User Center for profile and clearly labelled virtual demo-fund requests;
 - Admin Console for account administration and virtual balance adjustments.
 
